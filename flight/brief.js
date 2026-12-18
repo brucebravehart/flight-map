@@ -1,4 +1,4 @@
-// Step 2: weather, official sources, daylight, airfields, ICAO flight plan
+// Stage 2: weather, official sources, daylight, airfields, ICAO flight plan
 
 import { button, h, toast } from './../ui.js';
 import { describeSurface } from './airfields.js';
@@ -6,19 +6,15 @@ import { buildFlightPlanText, computePlan, OFFICIAL_CHECKS } from './calculation
 import { app, events, getField, updateFlight } from './context.js';
 import { formatClock, sunTimes, windComponents } from './nav.js';
 import { format, formatNumber } from './../units.js';
+import { createTasksCard } from './tasks.js';
 import { describeWeatherIssues, fetchForecast, fetchMetars, formatVisibility, formatWind } from './weather.js';
 
 export function renderBrief(root, signal) {
-    if (app.flight.route.length < 2) {
-        root.append(h('div', { class: 'card' }, h('p', { class: 'secondary-text' }, 'The briefing needs a route.'),
-            button('Plan a route', { className: 'primary', onClick: () => app.showPhase('plan') })));
-        return;
-    }
     const weather = h('div', { class: 'stack' });
     const checks = h('div', { class: 'card' });
     const places = h('div', { class: 'stack' });
     const filing = h('div', { class: 'card' });
-    root.append(weather, checks, places, filing);
+    root.append(createTasksCard('brief', signal), weather, checks, places, filing);
     const refresh = () => {
         renderWeather(weather);
         renderChecks(checks);
@@ -66,7 +62,7 @@ export async function loadBriefing() {
             qnh: reports[0]?.qnh ?? at(0)?.qnh ?? null
         };
         isLoading = false;
-        if (app.flight === flight) await updateFlight({ briefing });
+        await updateFlight({ briefing }, flight);
         if (forecasts.status === 'rejected' || metars.status === 'rejected') {
             toast(metars.status === 'rejected' ? 'METARs could not be loaded.' : 'The forecast could not be loaded.', { type: 'error' });
         }

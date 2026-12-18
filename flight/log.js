@@ -1,33 +1,21 @@
-// Step 5: debriefing with replay, and the logbook
+// Stage 5: debriefing with replay, and the logbook
 
 import { button, confirmDialog, downloadFile, field, h, perFrame, selectField, toast } from './../ui.js';
 import { computePlan, countRecentLandings } from './calculations.js';
 import { createChart } from './charts.js';
-import { app, getAircraft, getPilot, getRouteName } from './context.js';
+import { app, deleteFlight, getAircraft, getFlights, getPilot, getRouteName, getStage, updateFlight } from './context.js';
 import { createInkImage } from './ink.js';
 import { formatClock, formatDuration, isNight } from './nav.js';
+import { getDebriefTasks } from './tasks.js';
 import { format, toUnit, unitField, unitOf } from './../units.js';
 
 const DAY = 86400000;
-let openFlightRecord = null; // Shown in the debriefing, the list otherwise
-let editedEntry = null;
 
-export function openDebrief(flight) {
-    openFlightRecord = flight;
-    editedEntry = null;
-}
-
-export function renderLog(root, signal) {
-    signal.addEventListener('abort', () => app.map.setTrack([]));
-    show(root);
-}
-
-async function show(root) {
-    app.map.setTrack([]);
-    if (editedEntry) return root.replaceChildren(...createEntryForm(root));
-    if (openFlightRecord) return renderDebrief(root, openFlightRecord);
-    const flights = (await app.storage.getAll('flights')).filter(f => f.status === 'done').sort((a, b) => b.created.localeCompare(a.created));
-    root.replaceChildren(createTotals(), createFlightList(root, flights), createLogbook(root));
+// Totals, flown flights and the entries of the logbook
+export async function renderLogbook(root, signal) {
+    const edit = (entry) => root.replaceChildren(...createEntryForm(entry, () => renderLogbook(root, signal)));
+    const flights = (await getFlights()).filter(f => getStage(f) === 'closed').sort((a, b) => b.created.localeCompare(a.created));
+    if (!signal.aborted) root.replaceChildren(createTotals(), createLogbook(edit), createFlightList(flights));
 }
 
 const countLandings = (entry) => (entry.landingsDay || 0) + (entry.landingsNight || 0);
@@ -49,41 +37,67 @@ function createTotals() {
         h('p', { class: 'small secondary-text' }, recent < 3 ? 'Carrying passengers needs 3 take-offs and landings in 90 days on the same class or type.' : 'Counts all aircraft. The 90-day rule applies per class or type.'));
 }
 
-function createFlightList(root, flights) {
+function createFlightList(flights) {
     return h('div', { class: 'card' },
         h('h3', {}, 'Recorded flights'),
         flights.length
             ? h('ul', { class: 'leg-list' }, flights.map(f => h('li', {},
                 h('span', { class: 'grow' }, h('b', {}, getRouteName(f)), h('small', { class: 'secondary-text' },
-                    [(f.times.offBlock || f.created).slice(0, 10), getAircraft(f)?.registration, app.logbook.some(e => e.id === f.id) ? 'in the logbook' : 'not in the logbook yet'].filter(Boolean).join(', '))),
-                button('Open', { onClick: () => { openDebrief(f); show(root); } }))))
-            : h('p', { class: 'secondary-text' }, 'Flights appear here after you end them in Fly.'));
+                    [(f.times.offBlock || f.created).slice(0, 10), getAircraft(f)?.registration, app.logbook.some(e => e.id === f.id) ? 'in the logbook' : 'not in the logbook'].filter(Boolean).join(', '))),
+                button('Open', { onClick: () => app.showFlight(f) }))))
+            : h('p', { class: 'secondary-text' }, 'Flights appear here after their debriefing.'));
 }
 
-function createLogbook(root) {
+function createLogbook(edit) {
     const entries = app.logbook.toSorted((a, b) => `${b.date}${b.departureTime}`.localeCompare(`${a.date}${a.departureTime}`));
     return h('div', { class: 'card' },
         h('h3', {}, 'Logbook'),
         h('div', { class: 'button-row' },
-            button('Add entry', { iconName: 'plus', onClick: () => { editedEntry = createEntry(); show(root); } }),
+            button('Add entry', { iconName: 'plus', onClick: () => edit(createEntry()) }),
             entries.length > 0 && button('Export CSV', { iconName: 'download', onClick: exportCsv })),
         h('ul', { class: 'leg-list' }, entries.map(e => h('li', {},
             h('span', { class: 'grow' },
                 h('b', {}, `${e.date}  ${e.departure || '?'} – ${e.arrival || '?'}`),
                 h('small', { class: 'secondary-text' }, `${formatDuration(entryMinutes(e))}, ${e.registration || 'no aircraft'}, ${e.role}, ${countLandings(e)} landing${countLandings(e) === 1 ? '' : 's'}`)),
-            button('Edit', { onClick: () => { editedEntry = { ...e }; show(root); } })))));
+            button('Edit', { onClick: () => edit({ ...e }) })))));
 }
 
 // --- Debriefing ---
 
-async function renderDebrief(root, flight) {
+export async function renderDebrief(root, signal) {
+    const { flight } = app;
+    signal.addEventListener('abort', () => app.map.setTrack([]));
     const [saved, ink] = await Promise.all(['tracks', 'ink'].map(store => app.storage.get(store, flight.id)));
+    if (signal.aborted) return;
     const points = saved?.points || [];
-    const back = button('All flights', { className: 'quiet back', iconName: 'back', onClick: () => { openFlightRecord = null; show(root); } });
+    const isInLogbook = app.logbook.some(e => e.id === flight.id);
     const save = async (change) => {
-        Object.assign(flight, change);
-        await app.storage.put('flights', flight);
+        const stored = updateFlight(change, flight);
         renderComparison();
+        renderTasks();
+        await stored;
+    };
+    const tasks = h('div', { class: 'card tasks' });
+    const renderTasks = () => {
+        const open = getDebriefTasks(flight);
+        tasks.replaceChildren(h('h3', {}, open.length ? 'Still to do' : 'Debrief is complete'),
+            ...(open.length ? [h('ul', { class: 'issue-list' }, open.map(text => h('li', { class: 'task' }, text)))] : []));
+    };
+    const edit = () => {
+        const open = getDebriefTasks(flight);
+        if (open.length) {
+            toast(`${open[0]} first.`, { type: 'error' });
+            tasks.scrollIntoView();
+            return;
+        }
+        const existing = app.logbook.find(e => e.id === flight.id);
+        const entry = { ...existing, ...createEntry(flight, points), ...(existing && { role: existing.role, pic: existing.pic, remarks: existing.remarks }) };
+        root.replaceChildren(...createEntryForm(entry, async (isSaved) => {
+            if (!isSaved) return app.showFlight(flight);
+            await updateFlight({ closed: true }, flight);
+            app.showList();
+        }));
+        root.scrollTop = 0;
     };
     const comparison = h('div', { class: 'card' });
     const renderComparison = () => comparison.replaceChildren(...createComparison(flight));
@@ -96,9 +110,7 @@ async function renderDebrief(root, flight) {
     const replay = points.length > 1 ? createReplay(points) : h('p', { class: 'card secondary-text' }, 'No track was recorded.');
 
     root.replaceChildren(
-        back,
-        h('h3', {}, `${getRouteName(flight)}, ${(flight.times.offBlock || flight.created).slice(0, 10)}`),
-        replay,
+        tasks, replay,
         h('div', { class: 'card' },
             h('h3', {}, 'Times and fuel'),
             h('div', { class: 'fields' },
@@ -116,24 +128,25 @@ async function renderDebrief(root, flight) {
             ink && createInkImage(ink.strokes),
             createDefectForm(flight)),
         h('div', { class: 'button-row' },
-            button(app.logbook.some(e => e.id === flight.id) ? 'Update logbook' : 'Save to logbook', {
-                className: 'primary', iconName: 'log', onClick: () => {
-                    const existing = app.logbook.find(e => e.id === flight.id);
-                    editedEntry = { ...existing, ...createEntry(flight, points), ...(existing && { role: existing.role, pic: existing.pic, remarks: existing.remarks }) };
-                    show(root);
+            button(isInLogbook ? 'Update logbook' : 'Save to logbook', { className: 'primary', iconName: 'log', onClick: edit }),
+            getStage(flight) === 'log' && button('Close without logbook', {
+                onClick: async () => {
+                    if (!await confirmDialog({ title: 'Close without a logbook entry?', text: 'You can still open the flight in the logbook and add it later.', confirm: 'Close flight' })) return;
+                    await updateFlight({ closed: true }, flight);
+                    app.showList();
                 }
             }),
             points.length > 1 && button('Export GPX', { iconName: 'download', onClick: () => exportGpx(flight, points) }),
             button('Delete', {
                 className: 'danger', onClick: async () => {
                     if (!await confirmDialog({ title: 'Delete this flight?', text: 'The track and review are lost. The logbook entry stays.', confirm: 'Delete', danger: true })) return;
-                    await Promise.all(['flights', 'tracks', 'ink'].map(store => app.storage.remove(store, flight.id)));
-                    openFlightRecord = null;
-                    show(root);
+                    await deleteFlight(flight);
+                    app.showList();
                 }
             }))
     );
     renderComparison();
+    renderTasks();
 }
 
 function createComparison(flight) {
@@ -282,8 +295,8 @@ function createEntry(flight, points = []) {
     };
 }
 
-function createEntryForm(root) {
-    const entry = editedEntry;
+// onClose gets true if the entry was saved
+function createEntryForm(entry, onClose) {
     const isNew = !app.logbook.some(e => e.id === entry.id);
     const text = (label, key, options) => field(label, entry[key], (v) => { entry[key] = v; }, options);
     const minutes = field('Total time (h:mm)', entry.minutes ? formatDuration(entry.minutes) : '', (value) => {
@@ -297,7 +310,6 @@ function createEntryForm(root) {
         minutes.querySelector('input').value = formatDuration(entry.minutes);
     };
     const time = (label, key) => field(label, entry[key], (v) => { entry[key] = v; updateTotal(); }, { type: 'time' });
-    const close = () => { editedEntry = null; show(root); };
     return [
         h('h3', {}, isNew ? 'New logbook entry' : 'Logbook entry'),
         h('div', { class: 'card fields' },
@@ -322,17 +334,16 @@ function createEntryForm(root) {
                     await app.storage.put('logbook', entry);
                     app.logbook = [...app.logbook.filter(e => e.id !== entry.id), entry];
                     toast('Saved to the logbook');
-                    openFlightRecord = null;
-                    close();
+                    onClose(true);
                 }
             }),
-            button('Cancel', { onClick: close }),
+            button('Cancel', { onClick: () => onClose(false) }),
             !isNew && button('Delete', {
                 className: 'danger', onClick: async () => {
                     if (!await confirmDialog({ title: 'Delete this entry?', text: `${entry.date} ${entry.departure} – ${entry.arrival}`, confirm: 'Delete', danger: true })) return;
                     await app.storage.remove('logbook', entry.id);
                     app.logbook = app.logbook.filter(e => e.id !== entry.id);
-                    close();
+                    onClose(false);
                 }
             }))
     ];

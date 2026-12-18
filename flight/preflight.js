@@ -1,19 +1,18 @@
-// Step 3: open points, fuel and load, mass and balance, runway distances, checklists
+// Stage 3: open points, fuel and load, mass and balance, runway distances, checklists
 
 import { button, field, h, selectField } from './../ui.js';
-import { computeBalance, computePlan, computeRunway, findOpenPoints, SURFACE_NAMES } from './calculations.js';
+import { computeBalance, computePlan, computeRunway, SURFACE_NAMES } from './calculations.js';
 import { createChart } from './charts.js';
 import { app, events, getAircraft, updateFlight } from './context.js';
 import { formatDuration } from './nav.js';
+import { getGroundChecklists } from './phases.js';
 import { createReadyCard } from './prepare.js';
+import { createTasksCard } from './tasks.js';
 import { format, formatNumber, toUnit, unitField, unitOf } from './../units.js';
-
-const PHASE_NAMES = { plan: 'Plan', brief: 'Brief', preflight: 'Preflight' };
 
 export function renderPreflight(root, signal) {
     const { flight } = app;
     const aircraft = getAircraft();
-    const points = h('div', { class: 'card' });
     const balance = h('div');
     const runways = h('div');
 
@@ -26,7 +25,7 @@ export function renderPreflight(root, signal) {
                 v => updateFlight({ loads: { ...flight.loads, [i]: v } }), { note: station.max ? `, max. ${formatNumber('mass', station.max, { round: Math.floor })}` : '' }))));
 
     root.append(
-        points, createReadyCard(signal, true), loading, balance, runways,
+        createTasksCard('preflight', signal), createReadyCard(signal, true), loading, balance, runways,
         h('div', { class: 'card' },
             h('h3', {}, 'Pilot'),
             h('p', { class: 'secondary-text' }, 'Illness, medication, stress, alcohol, fatigue, eating: is everything fine?'),
@@ -34,28 +33,14 @@ export function renderPreflight(root, signal) {
                 type: 'checkbox', class: 'tick', checked: Boolean(flight.checks.fit),
                 onchange: e => updateFlight({ checks: { ...flight.checks, fit: e.target.checked ? new Date().toISOString() : null } })
             }), h('span', {}, 'I am fit to fly'))),
-        createChecklists(),
-        button('Go to Fly', { className: 'primary', iconName: 'plane', onClick: () => app.showPhase('fly') })
+        createChecklists(getGroundChecklists(flight).map(list => list.index))
     );
     const refresh = () => {
-        renderPoints(points);
         balance.replaceChildren(createBalanceCard());
         runways.replaceChildren(createRunwayCard());
     };
     refresh();
     events.addEventListener('flight', refresh, { signal });
-}
-
-function renderPoints(root) {
-    const points = findOpenPoints();
-    const serious = points.filter(p => p.isSerious).length;
-    root.replaceChildren(
-        h('h3', {}, points.length ? `${points.length} open point${points.length > 1 ? 's' : ''}${serious ? `, ${serious} serious` : ''}` : 'No open points'),
-        h('p', { class: 'secondary-text small' }, points.length ? 'Tap one to go there.' : 'Nothing in the app speaks against this flight. The decision is yours.'),
-        h('ul', { class: 'issue-list' }, points.map(p => h('li', { class: p.isSerious ? 'serious' : 'caution' }, p.phase === 'preflight'
-            ? p.text
-            : h('button', { type: 'button', onclick: () => app.showPhase(p.phase) }, p.text, h('small', {}, PHASE_NAMES[p.phase])))))
-    );
 }
 
 function createBalanceCard() {
@@ -113,8 +98,9 @@ function createRunwayCard() {
 
 /**
  * Checklists of the aircraft. Ticks belong to the flight.
+ * @param {number[]} only - Indexes of the lists to show
  */
-export function createChecklists() {
+export function createChecklists(only = null, isOpen = false) {
     const { flight } = app;
     const aircraft = getAircraft();
     const card = h('div', { class: 'card checklists' }, h('h3', {}, 'Checklists'));
@@ -123,6 +109,7 @@ export function createChecklists() {
         return card;
     }
     aircraft.checklists.forEach((list, l) => {
+        if (only && !only.includes(l)) return;
         const getDone = () => flight.checklists[l] || [];
         const count = h('small', { class: 'secondary-text' });
         const update = () => { count.textContent = `${getDone().length} of ${list.items.length}`; };
@@ -142,7 +129,7 @@ export function createChecklists() {
             }
         });
         update();
-        card.append(h('details', {}, h('summary', {}, list.name, count), boxes, reset));
+        card.append(h('details', { open: isOpen }, h('summary', {}, list.name, count), boxes, reset));
     });
     return card;
 }

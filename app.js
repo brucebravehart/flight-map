@@ -1,12 +1,16 @@
 import { airspacesToGeoJson } from './flight/airspaces.js';
 import { renderBrief } from './flight/brief.js';
-import { app, events, getAircraft, loadContext } from './flight/context.js';
-import { onGps, renderFly, renderStrip, setupFly } from './flight/fly.js';
-import { renderLog } from './flight/log.js';
+import {
+    app, createFlight, emit, events, getAircraft, getRouteName, getStage, loadContext, openFlight, STAGES, toWaypoint, updateFlight
+} from './flight/context.js';
+import { renderFlights } from './flight/flights.js';
+import { endFlight, onGps, renderFly, renderStrip, setupFly, startFlight } from './flight/fly.js';
+import { renderDebrief } from './flight/log.js';
 import { closeMapCard, openMapCard } from './flight/mapCard.js';
 import { loadInk, setupNotes } from './flight/notes.js';
 import { renderPlan } from './flight/plan.js';
 import { renderPreflight } from './flight/preflight.js';
+import { getPoints } from './flight/tasks.js';
 import { GpsTracker, LONG_TROUBLE } from './gps.js';
 import { MapManager } from './mapManager.js';
 import { StorageManager } from './storageManager.js';
@@ -16,18 +20,14 @@ import { button, confirmDialog, h, toast, update } from './ui.js';
 const $ = (id) => document.getElementById(id);
 let mapUI = null;
 let gps = null;
-const PHASES = {
-    plan: { title: 'Plan', render: renderPlan },
-    brief: { title: 'Brief', render: renderBrief },
-    preflight: { title: 'Preflight', render: renderPreflight },
-    fly: { title: 'Fly', render: renderFly },
-    log: { title: 'Log', render: renderLog }
-};
-let phase = null; // The chosen step, also while its panel is closed
+const RENDER = { plan: renderPlan, brief: renderBrief, preflight: renderPreflight, fly: renderFly, log: renderDebrief };
+const GROUND_STAGES = ['plan', 'brief', 'preflight'];
+let hasLoaded = false;
+let view = null; // 'list' or 'flight', null while the panel is closed
 let phaseCleanup = null;
 let sheetOpener = null; // The button to return to when the menu or layers are closed
 
-setupNotes(() => { if (phase) showPhase(phase, false); }, () => mapUI?.map.resize());
+setupNotes(() => closePanel(), () => mapUI?.map.resize());
 setupSheets();
 setupUpdates();
 const setScreenOn = keepScreenOn();
@@ -45,36 +45,42 @@ try {
 }
 mapUI = new MapManager('map', storage, {
     onFollowChange: showFollowing,
-    onChartsChange: renderLayers,
+    onChartsChange: () => {
+        renderLayers();
+        renderExtraLayers();
+        emit('charts');
+    },
     onChartError: (title) => toast(`${title} could not be shown.`, { type: 'error' }),
     onMapStatus: (status) => {
         $('map-status').hidden = status === 'ready';
         if (status === 'failed') $('map-status').textContent = 'The map could not be loaded. Check your connection.';
     },
     onMapClick: (position, fieldId) => {
-        if (app.flight) openMapCard(position, fieldId);
+        if (hasLoaded) openMapCard(position, fieldId);
     }
 }, chartToShow);
 showFollowing(mapUI.following);
+renderLayers();
 renderExtraLayers();
 
-Object.assign(app, { storage, map: mapUI, showPhase });
+Object.assign(app, { storage, map: mapUI, showList, showFlight, showStage, newFlight });
 events.addEventListener('data', () => {
     mapUI.setAirfields(app.fields.toGeoJson());
     mapUI.setAirspaces(airspacesToGeoJson(app.airspaces));
 });
 // Before all other listeners, the panels already need the units of the aircraft
 events.addEventListener('flight', () => {
-    const aircraft = getAircraft();
+    const aircraft = getAircraft(app.active || app.flight); // The instruments in the air come first
     useAircraftUnits(aircraft, (units) => {
         aircraft.units = units;
         storage.put('aircraft', aircraft).catch(err => console.error(err));
     });
 });
 events.addEventListener('flight', () => {
-    const { route, activeLeg, direct, status } = app.flight;
-    mapUI.setRoute(route, activeLeg, direct, status === 'flying');
-    if (status === 'flying' && gps?.parked) gps.start();
+    const { route = [], activeLeg, direct = null } = app.flight || {};
+    mapUI.setRoute(route, activeLeg, direct, isFlying() && app.flight === app.active);
+    showPlanButton();
+    if (isFlying() && gps?.parked) gps.start();
     else if (app.gps) showPosition(app.gps); // Problems matter more in flight
     updateScreen();
 });
@@ -82,7 +88,8 @@ try {
     await loadContext();
     await loadInk(storage);
     await setupFly();
-    setupPhases();
+    hasLoaded = true;
+    setupPanel();
 } catch (err) {
     console.error(err);
     toast('Your flights could not be opened. Close the app and open it again.', { type: 'error' });
@@ -90,7 +97,7 @@ try {
 
 gps = new GpsTracker((state) => {
     if (!document.hidden) showPosition(state); // Nobody sees it otherwise
-    if (app.flight) onGps(state).catch(err => console.error(err));
+    if (hasLoaded) onGps(state).catch(err => console.error(err));
     updateScreen();
 }, isFlying);
 gps.start();
@@ -102,9 +109,9 @@ onUnitsChange(() => {
     if (app.gps) showPosition(app.gps);
     renderStrip();
     mapUI.setAirspaces(airspacesToGeoJson(app.airspaces));
-    if (!phase) return;
+    if (!view) return;
     const { scrollTop } = $('phase-content');
-    showPhase(phase, !$('phase-panel').hidden);
+    renderPanel();
     $('phase-content').scrollTop = scrollTop;
 });
 
@@ -166,7 +173,7 @@ function showPosition({ status, age, fix, track, trouble }) {
 }
 
 function isFlying() {
-    return app.flight?.status === 'flying';
+    return Boolean(app.active);
 }
 
 // The screen needs the most power. It only has to stay on in flight and while taxiing.
@@ -186,37 +193,148 @@ function showFollowing(following) {
     $('btn-center').querySelector('span').textContent = following ? 'Following' : 'Center';
 }
 
-// --- Steps of the flight ---
+// --- Flights and their stages ---
 
-function setupPhases() {
-    document.querySelectorAll('[data-phase]').forEach(element => element.addEventListener('click', () => {
-        const name = element.dataset.phase;
-        // A second tap on the chosen step closes its panel
-        showPhase(name, name !== phase || $('phase-panel').hidden);
-    }));
-    $('btn-phase-close').addEventListener('click', () => showPhase(phase, false));
-    if (app.flight.status === 'flying') showPhase('fly', false);
-    else showPhase('plan', !chartToShow && app.flight.route.length > 0);
+function setupPanel() {
+    $('btn-plan').addEventListener('click', () => {
+        if (view) closePanel();
+        else if (app.flight) showFlight(app.flight);
+        else showList();
+    });
+    $('btn-phase-back').addEventListener('click', showList);
+    $('btn-phase-close').addEventListener('click', closePanel);
+    // Coming back from the settings to a flight that is being prepared
+    if (app.flight && !isFlying() && !chartToShow) showFlight(app.flight);
 }
 
-function showPhase(name, open = true) {
+function showPlanButton() {
+    const name = app.flight?.route.length ? getRouteName(app.flight) : 'Plan';
+    update($('btn-plan').querySelector('span'), { textContent: isFlying() ? 'Flight' : name });
+}
+
+// All flights. Leaves the opened one, the map shows the flight in the air or nothing.
+function showList() {
+    cleanPanel();
+    openFlight(null);
+    app.stage = isFlying() ? 'fly' : null;
+    view = 'list';
+    renderPanel();
+}
+
+function showFlight(flight) {
+    const stage = getStage(flight);
+    cleanPanel();
+    openFlight(flight);
+    showStage(stage === 'closed' ? 'log' : stage);
+}
+
+function showStage(stage) {
+    app.stage = stage;
+    view = 'flight';
+    renderPanel();
+}
+
+// From the home airfield, unless another one was chosen on the map
+async function newFlight(start = null) {
+    const home = JSON.parse(localStorage.getItem('flighttrack_home') || 'null');
+    const record = home && (app.fields.byIdent.get(home.ident) || app.fields.byIdent.get(home.name));
+    const first = start || (record && toWaypoint(record));
+    const flight = createFlight();
+    if (first) flight.route = [first];
+    cleanPanel();
+    openFlight(flight);
+    showStage('plan');
+    if (start) await updateFlight({}, flight);
+}
+
+function cleanPanel() {
     phaseCleanup?.abort();
     phaseCleanup = null;
-    phase = name;
-    document.querySelectorAll('[data-phase]').forEach((element) => {
-        if (element.dataset.phase === name) element.setAttribute('aria-current', 'step');
-        else element.removeAttribute('aria-current');
-    });
     closeMapCard();
-    if (open) $('notes-panel').hidden = true;
-    $('phase-panel').hidden = !open;
-    $('phase-title').textContent = PHASES[name].title;
+}
+
+function closePanel() {
+    cleanPanel();
+    view = null;
+    $('phase-panel').hidden = true;
+    // In flight the map belongs to this flight
+    if (isFlying() && app.flight !== app.active) openFlight(null);
+    if (isFlying()) app.stage = 'fly';
+    mapUI.map.resize();
+}
+
+function renderPanel() {
+    cleanPanel();
+    const isList = view === 'list';
+    $('notes-panel').hidden = true;
+    $('btn-notes').setAttribute('aria-expanded', 'false');
+    $('phase-panel').hidden = false;
+    $('btn-phase-back').hidden = isList;
+    $('phase-title').textContent = isList ? 'Flights' : STAGES.find(s => s.id === app.stage).name;
     $('phase-content').replaceChildren();
     mapUI.map.resize();
-    if (!open) return;
     phaseCleanup = new AbortController();
-    PHASES[name].render($('phase-content'), phaseCleanup.signal);
+    const { signal } = phaseCleanup;
+    const showName = () => update($('phase-subtitle'), { textContent: isList ? '' : getRouteName(app.flight) });
+    showName();
+    events.addEventListener('flight', showName, { signal });
+    $('phase-footer').hidden = isList || app.stage === 'log';
+    if (isList) {
+        Promise.resolve(renderFlights($('phase-content'), signal)).catch(err => console.error(err));
+    } else {
+        renderFooter(signal);
+        Promise.resolve(RENDER[app.stage]($('phase-content'), signal)).catch(err => console.error(err));
+    }
     $('phase-content').scrollTop = 0;
+}
+
+// The next stage opens once nothing is left to do in this one and the ones before
+function renderFooter(signal) {
+    const { stage } = app;
+    const footer = $('phase-footer');
+    if (stage === 'fly') {
+        footer.replaceChildren(button('End flight', {
+            className: 'danger', onClick: async () => {
+                const flight = await endFlight();
+                if (flight) showFlight(flight);
+            }
+        }));
+        return;
+    }
+    if (stage === 'log') return;
+    const index = GROUND_STAGES.indexOf(stage);
+    const previous = STAGES[index - 1];
+    const following = STAGES[index + 1];
+    const label = following.id === 'fly' ? 'Start flight' : `Continue to ${following.name}`;
+    const next = button(label, {
+        className: 'primary', iconName: following.id === 'fly' ? 'plane' : undefined, onClick: async () => {
+            const { open } = getPoints(stage);
+            if (open.length) {
+                $('phase-content').scrollTop = 0;
+                toast(open.length === 1 ? 'One point is still open.' : `${open.length} points are still open.`, { type: 'error' });
+                return;
+            }
+            if (following.id !== 'fly') {
+                if (GROUND_STAGES.indexOf(getStage(app.flight)) <= index) await updateFlight({ stage: following.id });
+                showStage(following.id);
+            } else if (isFlying()) {
+                toast('Another flight is in the air. End it first.', { type: 'error' });
+            } else {
+                await startFlight();
+                app.stage = 'fly';
+                closePanel();
+            }
+        }
+    });
+    footer.replaceChildren(...(previous ? [button(previous.name, { iconName: 'back', onClick: () => showStage(previous.id) })] : []), next);
+    // The button itself stays, so a tap right after typing isn't lost
+    const refresh = () => {
+        const count = getPoints(stage).open.length;
+        next.classList.toggle('blocked', count > 0);
+        update(next.lastChild, { textContent: count ? `${label} (${count} open)` : label });
+    };
+    refresh();
+    for (const name of ['flight', 'tasks']) events.addEventListener(name, refresh, { signal });
 }
 
 // --- Menu and layers ---

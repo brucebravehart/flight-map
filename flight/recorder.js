@@ -1,4 +1,4 @@
-// Records the track of the current flight and detects take-off and landing.
+// Records the track of the flight in the air and detects take-off and landing.
 // Track points: [time in ms, lng, lat, altitude ft|null, ground speed kt|null, track deg|null]
 
 import { app, updateFlight } from './context.js';
@@ -27,13 +27,13 @@ export class FlightRecorder {
     }
 
     static async resume() {
-        const { id } = app.flight;
+        const { id } = app.active;
         const [saved, chunks] = await Promise.all([app.storage.get('tracks', id), app.storage.getByPrefix('tracks', `${id}#`)]);
         return new FlightRecorder([...(saved?.points || []), ...chunks.flatMap(chunk => chunk.points)]);
     }
 
     get isAirborne() {
-        const { takeoff, landing } = app.flight.times;
+        const { takeoff, landing } = app.active?.times || {};
         return Boolean(takeoff) && !landing;
     }
 
@@ -58,24 +58,25 @@ export class FlightRecorder {
     }
 
     async _detect(time, speed) {
-        const { times, landings } = app.flight;
+        if (!app.active) return; // Ended meanwhile
+        const { times, landings } = app.active;
         const iso = (t) => new Date(t).toISOString();
         if (speed > TAXI_SPEED) {
             this.lastMoved = time;
-            if (!times.offBlock) await updateFlight({ times: { ...times, offBlock: iso(time) } });
+            if (!times.offBlock) await updateFlight({ times: { ...times, offBlock: iso(time) } }, app.active);
         }
         if (!this.isAirborne) {
             this.fastSince = speed >= TAKEOFF_SPEED ? this.fastSince ?? time : null;
             if (this.fastSince && time - this.fastSince >= 4000) {
                 // After a stop on the way the first take-off counts
-                await updateFlight({ times: { ...app.flight.times, takeoff: times.takeoff || iso(this.fastSince), landing: null } });
+                await updateFlight({ times: { ...app.active.times, takeoff: times.takeoff || iso(this.fastSince), landing: null } }, app.active);
                 this.slowSince = null;
             }
         } else {
             const isLow = this.height === null || this.height < MIN_HEIGHT;
             this.slowSince = speed < LANDING_SPEED && isLow ? this.slowSince ?? time : null;
             if (this.slowSince && time - this.slowSince >= 8000) {
-                await updateFlight({ times: { ...app.flight.times, landing: iso(this.slowSince) }, landings: landings + 1 });
+                await updateFlight({ times: { ...app.active.times, landing: iso(this.slowSince) }, landings: landings + 1 }, app.active);
                 this.fastSince = null;
             }
         }
@@ -88,15 +89,15 @@ export class FlightRecorder {
             const points = this.points.slice(start, start + CHUNK_SIZE);
             // A chunk that isn't full yet is written again with more points next time
             if (points.length === CHUNK_SIZE) this.savedCount += CHUNK_SIZE;
-            await app.storage.put('tracks', { id: `${app.flight.id}#${String(start).padStart(7, '0')}`, points });
+            await app.storage.put('tracks', { id: `${app.active.id}#${String(start).padStart(7, '0')}`, points });
             if (points.length < CHUNK_SIZE) break;
         }
     }
 
     async finish() {
-        const { id } = app.flight;
+        const { id } = app.active;
         await app.storage.mergeInto('tracks', { id, points: this.points }, `${id}#`);
-        const { times } = app.flight;
+        const { times } = app.active;
         const last = this.lastMoved || this.points.at(-1)?.[0] || Date.now();
         return { ...times, offBlock: times.offBlock || null, onBlock: new Date(last).toISOString() };
     }

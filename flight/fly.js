@@ -1,16 +1,17 @@
-// Step 4: next waypoint, warnings, nearest airfields, direct-to, recording
+// Stage 4: the current phase, next waypoint, warnings, nearest airfields, direct-to, recording.
+// Everything here belongs to app.active. Meanwhile another flight can be open in the panel.
 
 import { button, confirmDialog, h, toast, update } from './../ui.js';
 import { describeSurface, longestRunway } from './airfields.js';
 import { findAirspacesAt, findCrossings, formatLimits, isInAirspace, samplesAhead } from './airspaces.js';
-import { computePlan, findOpenPoints } from './calculations.js';
-import { app, createFlight, events, getAircraft, getField, openFlight, updateFlight } from './context.js';
-import { openDebrief } from './log.js';
-import { bearing, destination, distance, FEET, formatClock, formatDirection, formatDuration, turn } from './nav.js';
+import { computePlan } from './calculations.js';
+import { app, events, getAircraft, getField, updateFlight } from './context.js';
+import { bearing, distance, FEET, formatClock, formatDirection, formatDuration, turn } from './nav.js';
 import { finishNotes } from './notes.js';
+import { detectPhase, FLIGHT_PHASES, getCurrentPhase, getEnd, getPhase, getPhaseSetup } from './phases.js';
 import { createChecklists } from './preflight.js';
 import { FlightRecorder } from './recorder.js';
-import { createReadyCard, loadTerrain } from './prepare.js';
+import { loadTerrain } from './prepare.js';
 import { getElevation } from './terrain.js';
 import { format, formatNumber } from './../units.js';
 
@@ -28,10 +29,11 @@ let lastCheck = 0;
 let lastTarget = { key: null, distance: Infinity };
 let currentAlert = null;
 const snoozed = new Map(); // Alert key -> time until it stays quiet
-let tab = 'route';
+let tab = 'now';
+let setup = { key: null }; // What belongs to the current phase
 
 export async function setupFly() {
-    if (app.flight.status === 'flying') {
+    if (isFlying()) {
         recorder = await FlightRecorder.resume();
         loadTerrain();
     }
@@ -40,24 +42,26 @@ export async function setupFly() {
         currentAlert?.onConfirm?.();
         showAlert(null);
     });
-    $('nav-strip').addEventListener('click', () => app.showPhase('fly'));
-    events.addEventListener('flight', renderStrip);
+    for (const id of ['nav-strip', 'phase-strip']) {
+        $(id).addEventListener('click', () => { tab = 'now'; app.showFlight(app.active); });
+    }
+    for (const name of ['flight', 'charts', 'data']) events.addEventListener(name, followPhase);
     // The system may end the app in the background
     document.addEventListener('visibilitychange', () => { if (document.hidden && isFlying()) recorder?.save(); });
-    renderStrip();
+    followPhase();
 }
 
-const isFlying = () => app.flight.status === 'flying';
+const isFlying = () => Boolean(app.active);
 const isCurrent = () => app.gps && ['live', 'inaccurate'].includes(app.gps.status);
 
 // --- Navigation ---
 
 // The departure doesn't count, nothing of the route is left to fly from there. -1 if not found.
-const findOnRoute = ({ lng, lat }) => app.flight.route.findIndex((w, i) => i > 0 && w.lng === lng && w.lat === lat);
+const findOnRoute = ({ lng, lat }) => app.active.route.findIndex((w, i) => i > 0 && w.lng === lng && w.lat === lat);
 
 // The waypoint ahead and the direction from which it is approached
 function getTarget() {
-    const { route, direct, activeLeg } = app.flight;
+    const { route, direct, activeLeg } = app.active;
     if (direct) return { ...direct, index: findOnRoute(direct.to) };
     return route.length > 1 ? { from: route[activeLeg - 1], to: route[activeLeg], index: activeLeg } : null;
 }
@@ -69,7 +73,7 @@ function getGuidance() {
     const left = distance(fix, target.to);
     const speed = (fix.speed || 0) * KNOTS;
     const rest = target.index > 0
-        ? app.flight.route.slice(target.index + 1).reduce((sum, w, i) => sum + distance(app.flight.route[target.index + i], w), 0)
+        ? app.active.route.slice(target.index + 1).reduce((sum, w, i) => sum + distance(app.active.route[target.index + i], w), 0)
         : 0;
     const minutes = (nm) => (speed > 20 ? (nm / speed) * 60 : null);
     return { target, left, bearing: bearing(fix, target.to), minutes: minutes(left), totalMinutes: minutes(left + rest), totalLeft: left + rest };
@@ -78,7 +82,7 @@ function getGuidance() {
 // Switches to the next leg once the waypoint is reached or passed abeam
 function advance() {
     const guidance = getGuidance();
-    const { route } = app.flight;
+    const { route } = app.active;
     if (!guidance?.left || guidance.target.index < 0 || guidance.target.index >= route.length - 1) return;
     const key = JSON.stringify(guidance.target.to);
     const isLeaving = lastTarget.key === key && guidance.left > lastTarget.distance;
@@ -86,7 +90,7 @@ function advance() {
     const isPassed = Math.abs(turn(course, guidance.bearing)) > 90;
     lastTarget = { key, distance: guidance.left };
     if (guidance.left < 0.3 || (guidance.left < 2.5 && isPassed && isLeaving)) {
-        updateFlight({ activeLeg: guidance.target.index + 1, direct: null });
+        updateFlight({ activeLeg: guidance.target.index + 1, direct: null }, app.active);
     }
 }
 
@@ -97,9 +101,43 @@ export function flyDirect(waypoint) {
     }
     const { lng, lat } = app.gps.fix;
     const index = findOnRoute(waypoint);
-    updateFlight({ direct: { from: { lng, lat }, to: waypoint }, ...(index > 0 && { activeLeg: index }) });
+    updateFlight({ direct: { from: { lng, lat }, to: waypoint }, ...(index > 0 && { activeLeg: index }) }, app.active);
     app.map.centerOnAircraft();
     toast(`Direct to ${waypoint.name}`);
+}
+
+// --- Phases ---
+
+function updatePhase(fix) {
+    const flight = app.active;
+    if (!flight) return; // Ended meanwhile
+    const phase = detectPhase(flight, {
+        position: fix, altitude: fix.altitude === null ? null : fix.altitude * FEET, time: fix.time, isAirborne: recorder.isAirborne
+    });
+    if (phase === flight.phase) return;
+    updateFlight({ phase, chosenPhase: null }, flight);
+    navigator.vibrate?.(150);
+}
+
+const choosePhase = (id) => updateFlight({ chosenPhase: id === app.active.phase ? null : { id, during: app.active.phase } }, app.active);
+
+// Looks up what belongs to the phase once it changes, and shows its charts. Charts switched by hand stay until then.
+function followPhase() {
+    const flight = app.active;
+    if (flight) {
+        const id = getCurrentPhase(flight);
+        const key = JSON.stringify([flight.id, id, getEnd(flight), flight.route, flight.phases, app.map.charts.length, app.fields.all.length]);
+        if (key !== setup.key) {
+            const charts = setup.shown;
+            setup = { key, id, ...getPhaseSetup(flight, id) };
+            setup.shown = JSON.stringify([id, setup.charts, setup.icao, setup.glider]);
+            if (setup.shown !== charts) app.map.setCharts({ icao: setup.icao, glider: setup.glider, charts: setup.charts });
+        }
+    } else if (setup.key) {
+        setup = { key: null };
+        app.map.setCharts(); // The normal map again
+    }
+    renderStrip();
 }
 
 // --- Every GPS update ---
@@ -109,6 +147,7 @@ export async function onGps(state) {
     if (isFlying() && recorder && isCurrent()) {
         advance();
         await recorder.add(state.fix, state.track);
+        updatePhase(state.fix);
     }
     if (!isFlying()) {
         if (currentAlert) showAlert(null);
@@ -123,9 +162,14 @@ export async function onGps(state) {
 
 export function renderStrip() {
     update($('nav-strip'), { hidden: !isFlying() });
+    update($('phase-strip'), { hidden: !isFlying() });
     if (!isFlying()) return;
-    const guidance = getGuidance();
     const set = (id, text) => update($(id), { textContent: String(text ?? '--') });
+    const { name, end } = getPhase(setup.id);
+    set('phase-name', end && setup.waypoint ? `${name} ${setup.waypoint.name}` : name);
+    set('phase-frequencies', setup.frequencies.slice(0, 2).map(f => `${f.name.replace(`${setup.waypoint?.name} `, '')} ${f.mhz.toFixed(3)}`.replaceAll(' ', '\u00a0')).join(' \u2002'));
+    set('phase-notes', setup.notes);
+    const guidance = getGuidance();
     set('nav-next', guidance?.target.to.name);
     set('nav-bearing', guidance?.left !== undefined ? `${formatDirection(guidance.bearing)}°` : null);
     set('nav-distance', guidance?.left !== undefined ? formatNumber('distance', guidance.left) : null);
@@ -143,7 +187,7 @@ async function checkAlerts() {
     if (!isFlying() || speed < MIN_SPEED || !recorder?.isAirborne) return showAlert(null);
     const altitude = fix.altitude * FEET;
     const alerts = [];
-    const qnh = app.flight.briefing?.qnh ?? undefined;
+    const qnh = app.active.briefing?.qnh ?? undefined;
 
     if (track !== null) {
         const ahead = samplesAhead(fix, track, speed, AIRSPACE_MINUTES);
@@ -163,12 +207,12 @@ async function checkAlerts() {
             });
         }
     }
-    const interval = getAircraft()?.fuelReminder;
-    const { takeoff } = app.flight.times;
+    const interval = getAircraft(app.active)?.fuelReminder;
+    const { takeoff } = app.active.times;
     if (interval && takeoff) {
         const due = Math.floor((Date.now() - Date.parse(takeoff)) / 60000 / interval);
-        if (due > (app.flight.fuelChecks || 0)) {
-            alerts.push({ key: `fuel-${due}`, text: 'Check fuel and tank selector', onConfirm: () => updateFlight({ fuelChecks: due }) });
+        if (due > (app.active.fuelChecks || 0)) {
+            alerts.push({ key: `fuel-${due}`, text: 'Check fuel and tank selector', onConfirm: () => updateFlight({ fuelChecks: due }, app.active) });
         }
     }
     showAlert(alerts.find(a => !(snoozed.get(a.key) > Date.now())) || null);
@@ -192,20 +236,28 @@ function showAlert(alert) {
 
 export function renderFly(root, signal) {
     const content = h('div', { class: 'stack' });
-    const tabs = h('div', { class: 'segmented', role: 'group' }, [['route', 'Route'], ['nearest', 'Nearest'], ['checklists', 'Checklists']].map(([id, name]) => {
+    const now = h('div', { class: 'stack' }); // The phase, only built again when it changes
+    const tabs = h('div', { class: 'segmented', role: 'group' }, [['now', 'Now'], ['route', 'Route'], ['nearest', 'Nearest'], ['checklists', 'Lists']].map(([id, name]) => {
         const element = h('button', { type: 'button', onclick: () => { tab = id; select(); } }, name);
         element.dataset.tab = id;
         return element;
     }));
+    let shownPhase = null;
     const select = () => {
         tabs.childNodes.forEach(b => b.setAttribute('aria-pressed', b.dataset.tab === tab));
-        if (tab === 'checklists') content.replaceChildren(createChecklists());
-        else refresh();
+        shownPhase = null;
+        now.replaceChildren();
+        content.replaceChildren(...(tab === 'checklists' ? [createChecklists()] : []));
+        refresh();
     };
     const refresh = () => {
         // Checklists keep their open and closed sections
-        if (tab === 'checklists') return;
-        const views = h('div', {}, tab === 'route' ? createRouteView() : createNearestView());
+        if (!isFlying() || tab === 'checklists') return;
+        if (tab === 'now' && shownPhase !== setup.key) {
+            shownPhase = setup.key;
+            now.replaceChildren(...createPhaseView());
+        }
+        const views = h('div', {}, { now: () => [createProgress()], route: createRouteView, nearest: createNearestView }[tab]());
         const isSame = views.childNodes.length === content.childNodes.length &&
             [...views.childNodes].every((view, i) => view.isEqualNode(content.childNodes[i]));
         if (!isSame) content.replaceChildren(...views.childNodes);
@@ -222,70 +274,107 @@ export function renderFly(root, signal) {
         shownState = state;
         refresh();
     };
-    const control = h('div');
-    const renderControl = () => control.replaceChildren(isFlying()
-        ? button('End flight', { onClick: endFlight })
-        : h('div', { class: 'card' },
-            h('p', { class: 'secondary-text' }, (count => (count ? `${count} open point${count > 1 ? 's' : ''} in Preflight.` : 'No open points.'))(findOpenPoints().length)),
-            h('p', { class: 'small secondary-text' }, 'Keep the app open and the screen on, otherwise nothing is recorded. Warnings help, but never replace looking out, the official chart and your own navigation.'),
-            button('Start flight', { className: 'primary', iconName: 'plane', onClick: startFlight })));
-    // Goes away when the flight starts
-    root.append(tabs, content, ...(isFlying() ? [] : [createReadyCard(signal, true)]), control);
+    root.append(tabs, now, content);
     select();
-    renderControl();
-    events.addEventListener('flight', () => { refresh(); renderControl(); }, { signal });
+    events.addEventListener('flight', refresh, { signal });
     const timer = setInterval(refreshIfNeeded, 5000);
     signal.addEventListener('abort', () => clearInterval(timer));
 }
 
-async function startFlight() {
+// Everything that was prepared for the current phase
+function createPhaseView() {
+    const { id, waypoint, field, frequencies, notes, checklist } = setup;
+    const { name, end } = getPhase(id);
+    const index = FLIGHT_PHASES.findIndex(p => p.id === id);
+    const step = (offset, label, iconName) => {
+        const other = FLIGHT_PHASES[index + offset];
+        const element = button(other ? `${label}: ${other.name}` : label, { className: 'quiet', iconName, iconOnly: true, onClick: () => choosePhase(other.id) });
+        element.disabled = !other;
+        return element;
+    };
+    const isChosen = id !== app.active.phase;
+    const charts = app.map.charts.filter(c => setup.charts.includes(c.id));
+    return [
+        h('div', { class: 'card phase-card' },
+            h('div', { class: 'row' }, step(-1, 'Previous phase', 'back'),
+                h('h3', { class: 'grow' }, end && waypoint ? `${name} ${waypoint.name}` : name), step(1, 'Next phase', 'next')),
+            isChosen && h('div', { class: 'row' }, h('span', { class: 'grow secondary-text small' }, 'Chosen by you until the next phase begins.'),
+                button('Automatic', { onClick: () => choosePhase(app.active.phase) })),
+            frequencies.length
+                ? h('ul', { class: 'frequency-list' }, frequencies.map(f => h('li', {}, h('span', { class: 'grow' }, f.name), h('b', { class: 'frequency' }, f.mhz.toFixed(3)))))
+                : h('p', { class: 'secondary-text' }, 'No frequency prepared.'),
+            end && field && h('p', { class: 'secondary-text' }, [
+                field.elevation !== null && `Elevation ${format('altitude', field.elevation)}`,
+                field.runways.length && `Runway ${field.runways.map(r => r.ends.map(e => e.ident).join('/')).join(', ')}`
+            ].filter(Boolean).join(', ')),
+            notes && h('p', { class: 'phase-notes' }, notes),
+            charts.length > 0 && h('div', { class: 'button-row' }, charts.map(c => button(c.title, { iconName: 'chart', onClick: () => app.map.showChart(c.id) })))),
+        checklist >= 0 && getAircraft(app.active)?.checklists[checklist] && createChecklists([checklist], true)
+    ].filter(Boolean);
+}
+
+export async function startFlight() {
+    const { flight } = app;
     recorder = new FlightRecorder();
     snoozed.clear();
-    await updateFlight({ status: 'flying', times: {}, landings: 0, activeLeg: 1, direct: null, fuelChecks: 0 });
+    tab = 'now';
+    app.active = flight;
+    await updateFlight({
+        status: 'flying', times: {}, landings: 0, activeLeg: 1, direct: null, fuelChecks: 0, phase: 'taxi', chosenPhase: null
+    }, flight);
     app.map.centerOnAircraft();
-    app.showPhase('fly', false);
     toast('Recording. Off-block time is taken when you start to move.');
 }
 
-async function endFlight() {
-    const { flight } = app;
+/**
+ * @returns {Promise<object|null>} The flight that has ended, null if the pilot changed their mind
+ */
+export async function endFlight() {
+    const flight = app.active;
+    const isInAir = recorder.isAirborne;
     if (!await confirmDialog({
         title: 'End the flight?',
-        text: flight.checks.filed ? 'Recording stops. You filed a flight plan: close it now.' : 'Recording stops and the flight moves to the log.',
+        text: `${isInAir ? 'No landing was detected yet. ' : ''}${flight.checks.filed ? 'Recording stops. You filed a flight plan: close it now.' : 'Recording stops and the debriefing begins.'}`,
         confirm: 'End flight'
-    })) return;
+    })) return null;
     const times = await recorder.finish();
     const notes = await finishNotes(flight.id);
-    await updateFlight({ status: 'done', times, notes });
     recorder = null;
+    app.active = null;
     showAlert(null);
-    openFlight(createFlight());
-    openDebrief(flight);
-    app.showPhase('log');
+    await updateFlight({ status: 'done', times, notes }, flight);
+    return flight;
 }
 
-function createRouteView() {
-    const { flight } = app;
+// Where the flight stands compared with the plan
+function createProgress() {
+    const flight = app.active;
     const guidance = getGuidance();
-    const plan = computePlan();
-    if (!guidance) return [h('p', { class: 'card secondary-text' }, 'No route. Tap an airfield on the map and choose "Direct to", or use Nearest.')];
+    if (!guidance) return h('p', { class: 'card secondary-text' }, 'No route. Tap an airfield on the map and choose "Direct to", or use Nearest.');
+    const plan = computePlan(flight);
     const now = Date.now();
-    const views = [];
     const row = (label, value) => h('div', { class: 'value-row' }, h('span', {}, label), h('b', {}, value));
-    const aircraft = getAircraft();
+    const aircraft = getAircraft(flight);
     const start = flight.times.offBlock;
     const burned = aircraft?.fuelFlow && start ? (aircraft.taxiFuel || 0) + (flight.times.takeoff ? ((now - Date.parse(flight.times.takeoff)) / 3600000) * aircraft.fuelFlow : 0) : 0;
     const endName = (guidance.target.index < 0 ? guidance.target.to : flight.route.at(-1)).name;
-    views.push(h('div', { class: 'card' },
+    return h('div', { class: 'card' },
         row(`Distance to ${endName}`, guidance.totalLeft === undefined ? '--' : format('distance', guidance.totalLeft)),
         row('Arrival', guidance.totalMinutes == null ? '--' : `${formatClock(now + guidance.totalMinutes * 60000)} UTC`),
         plan.arrival && start && row('Planned arrival', `${formatClock(Date.parse(start) + plan.minutes * 60000)} UTC`),
         flight.times.takeoff && row('In the air', formatDuration((now - Date.parse(flight.times.takeoff)) / 60000)),
         flight.fuelOnBoard !== null && aircraft?.fuelFlow && start && row('Fuel, calculated', format('fuel', Math.max(0, flight.fuelOnBoard - burned))),
-        flight.direct && button('Back to the route', { onClick: () => updateFlight({ direct: null }) })));
+        flight.direct && button('Back to the route', { onClick: () => updateFlight({ direct: null }, flight) }));
+}
+
+function createRouteView() {
+    const flight = app.active;
+    const guidance = getGuidance();
+    const plan = computePlan(flight);
+    const views = guidance ? [] : [h('p', { class: 'card secondary-text' }, 'No route. Tap an airfield on the map and choose "Direct to", or use Nearest.')];
     if (flight.route.length > 1) {
         views.push(h('ol', { class: 'card leg-list' }, flight.route.slice(1).map((waypoint, i) => {
-            const isActive = guidance.target.index === i + 1;
+            const isActive = guidance?.target.index === i + 1;
             const leg = plan.legs[i];
             const field = getField(waypoint);
             return h('li', { class: isActive ? 'active' : '' },

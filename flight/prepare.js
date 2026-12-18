@@ -6,7 +6,7 @@
 
 import { button, h } from './../ui.js';
 import { loadBriefing } from './brief.js';
-import { app, events, updateFlight } from './context.js';
+import { app, emit, events, updateFlight } from './context.js';
 import { samplePath } from './nav.js';
 import { prepareTerrain, TERRAIN_ZOOM } from './terrain.js';
 import { getTiles, getTileUrls, storeTiles } from './tiles.js';
@@ -23,10 +23,12 @@ let state = { key: null, maps: 'none' };
 function setState(change) {
     Object.assign(state, change);
     changes.dispatchEvent(new Event('change'));
+    if (change.maps) emit('tasks');
 }
 
 // Points to load the surroundings of: the route with the alternate, or the own position
 function getArea() {
+    if (!app.flight) return null;
     const { route, alternate } = app.flight;
     const fix = app.gps?.fix;
     const points = route.length ? [...route, ...(alternate ? [alternate] : [])] : fix ? [fix] : [];
@@ -36,6 +38,13 @@ function getArea() {
     const way = samplePath(points, 2);
     const isLocal = way.length < 2 || way.at(-1).d < 5;
     return { key, way: way.length ? way : points, ends: points, width: isLocal ? LOCAL_WIDTH : WIDTH };
+}
+
+// Where maps can be stored, the flight should not start without them
+export function areMapsMissing() {
+    const area = getArea();
+    if (!area || !navigator.serviceWorker?.controller) return false;
+    return app.flight.stored?.key !== area.key && !(state.key === area.key && state.maps === 'stored');
 }
 
 // Also after a restart in the air, where the stored tiles only have to be read again
@@ -61,14 +70,14 @@ export async function prepareFlight({ retry = false } = {}) {
     await Promise.all([loadTerrain(), app.map.prepareCharts()]);
 
     if (!navigator.serviceWorker?.controller) return state === current && setState({ maps: 'impossible' });
-    const { stored } = app.flight;
+    const { stored } = flight;
     const isStored = stored?.key === area.key && Date.now() - Date.parse(stored.time) < MAX_AGE;
-    const missing = isStored ? 0 : await storeTiles(getTileUrls(area, app.map.getBaseTileUrl(), app.map.getChartTileUrls()), {
+    const missing = isStored ? 0 : await storeTiles(getTileUrls(area, app.map.getBaseTileUrl(), app.map.getChartTileUrls(Object.values(flight.phases || {}).some(p => p?.glider))), {
         isCurrent: () => state === current, onProgress: progress => setState({ progress })
     });
     if (state !== current) return; // The route has changed meanwhile
     setState({ maps: missing ? 'incomplete' : 'stored', missing });
-    if (!missing && !isStored && app.flight === flight) updateFlight({ stored: { key: area.key, time: new Date().toISOString() } });
+    if (!missing && !isStored) updateFlight({ stored: { key: area.key, time: new Date().toISOString() } }, flight);
 }
 
 /**

@@ -23,14 +23,17 @@ export async function openMapCard({ lng, lat }, fieldId) {
     const airfield = fieldId && app.fields.all.find(f => f.id === fieldId);
     const position = airfield || { lng, lat };
     const waypoint = airfield ? toWaypoint(airfield) : { name: formatIcaoPosition(position), lng, lat };
-    const { route, status } = app.flight;
+    // The route is changed in Plan or in flight
+    const isFlying = Boolean(app.active) && app.flight === app.active;
+    const isPlanning = app.flight && app.stage === 'plan';
     const ground = h('span', {}, '');
     const spaces = findAirspacesAt(app.airspaces, position);
     const from = app.gps?.fix;
     const act = (action) => () => { closeMapCard(); action(); };
 
-    const add = button('Add to route', { className: status === 'flying' ? '' : 'primary', iconName: 'plus', onClick: act(() => addToRoute(waypoint, distance)) });
-    const direct = status === 'flying' && button('Direct to', { className: 'primary', onClick: act(() => flyDirect(waypoint)) });
+    const add = (isFlying || isPlanning) && button('Add to route', { className: isFlying ? '' : 'primary', iconName: 'plus', onClick: act(() => addToRoute(waypoint, distance)) });
+    const create = !app.flight && airfield && button('Plan a flight from here', { className: 'primary', iconName: 'plan', onClick: act(() => app.newFlight(waypoint)) });
+    const direct = isFlying && button('Direct to', { className: 'primary', onClick: act(() => flyDirect(waypoint)) });
     card.replaceChildren(
         h('div', { class: 'row' },
             h('h2', { class: 'grow' }, airfield ? `${airfield.ident} ${airfield.name}` : 'Position'),
@@ -40,8 +43,8 @@ export async function openMapCard({ lng, lat }, fieldId) {
                 from && `${formatDirection(bearing(from, position))}°T, ${format('distance', distance(from, position))} from you`),
             airfield && createFieldDetails(airfield),
             spaces.length > 0 && h('ul', { class: 'plain-list' }, spaces.map(s => h('li', {}, h('b', {}, s.name), h('span', { class: 'secondary-text' }, formatLimits(s)))))),
-        h('div', { class: 'button-row' }, direct, add,
-            airfield && route.length > 1 && status !== 'flying' && button('As alternate', { onClick: act(() => updateFlight({ alternate: waypoint })) }))
+        h('div', { class: 'button-row' }, direct, add, create,
+            airfield && isPlanning && app.flight.route.length > 1 && button('As alternate', { onClick: act(() => updateFlight({ alternate: waypoint })) }))
     );
     card.hidden = false;
     app.map.setSelection(position);

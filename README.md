@@ -4,7 +4,8 @@ This is both a website and Progressive Web-App (PWA) to plan and execute flights
 
 ## Features:
 
-- The whole flight in five steps: Plan, Brief, Preflight, Fly, Log (see [docs/WORKFLOW.md](docs/WORKFLOW.md))
+- Plan several flights. Each one goes through Plan, Brief, Preflight, Fly and Debrief, and only moves on when everything is done (see [docs/WORKFLOW.md](docs/WORKFLOW.md))
+- In flight, the app follows the phases (departure, en route, arrival, landing) by itself and shows the prepared frequencies, charts, notes and checklist
 - Official ICAO and glider chart of Switzerland, airspaces, airfields and navaids
 - Route with wind, times, fuel, terrain profile and airspaces
 - METAR, forecast, daylight, runway wind and ICAO flight plan text
@@ -128,6 +129,16 @@ server, a contract or a native app, see [What is still missing](docs/WORKFLOW.md
 - [ ] German, French and Italian (M)
 - [ ] Charts and airspaces of the neighbouring countries, and Swiss restricted and danger areas (L, ?)
 - [ ] Automatic tests before each deployment (M)
+
+* **3D Synthetic Vision Technology (SVT):** Real-time 3D rendering of surrounding terrain, obstacles, bodies of water, runway markings, and "highway-in-the-sky" flight path boxes overlaid directly onto the primary flight display.
+* **Runway & Surface Safety Alerting:** Audio and visual warning systems (such as Garmin SurfaceWatch, ROA, and ROAAS) that alert pilots if the aircraft is aligned with a taxiway, the wrong runway, a runway too short for takeoff/landing performance, or at risk of a runway overrun or traffic conflict.
+* **3D Airport Moving Maps:** Interactive, high-detail airport surface diagrams (such as Garmin 3D SafeTaxi) that display taxiways, runways, hangars, and the aircraft's exact real-time position on the ground.
+* **Integrated Weather & Traffic Overlays:** Real-time display of onboard Doppler weather radar, satellite weather feeds, terrain awareness warnings (TAWS), ADS-B traffic, and collision avoidance advisories (TCAS).
+* **Global Performance-Based Navigation & Data Comm:** Support for precision satellite approaches (LPV/ILS) and text-based air traffic control messaging (such as CPDLC, FANS 1/A+, and ACARS) to reduce voice radio workload.
+* **All-in-One Integrated Comms & Audio:** Avionics displays (such as the Garmin AXIS series) that build IFR GPS, navigation/communication radios, a multi-place intercom, dual-frequency monitoring, radio playback, and a dedicated emergency button directly into the screen bezel.
+* **Sensor-Linked Electronic Checklists & System Synoptics:** Interactive digital checklists that automatically verify aircraft sensor states alongside real-time schematic diagrams for fuel, electrical, hydraulic, environmental, and engine systems.
+* **Turbulence-Stabilized Touchscreens & Voice Control:** Multi-touch displays engineered with finger-resting bezels and radial menus for accuracy in rough air, paired with cockpit voice recognition (such as Garmin Telligence) to tune radios or change displays hands-free.
+* **Wire & Obstacle Detection (Helicopters):** Specialized terrain and hazard alerting systems (such as Garmin WireAware) that map power lines and low-altitude obstacles for rotorcraft operations.
 
 ### Design Conception
 

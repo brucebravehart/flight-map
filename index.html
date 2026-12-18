@@ -61,6 +61,10 @@
                         <span><small>TIME</small><b id="nav-time">--</b></span>
                         <span><small><span data-unit="altitude">ft</span> AGL</small><b id="nav-height">--</b></span>
                     </button>
+                    <button id="phase-strip" class="data-strip phase-strip" type="button" hidden>
+                        <span class="row"><b id="phase-name"></b><b id="phase-frequencies" class="frequency"></b></span>
+                        <small id="phase-notes"></small>
+                    </button>
                     <div id="flight-alert" class="gps-banner" hidden>
                         <span id="alert-text" role="alert"></span>
                         <button id="alert-ok" class="btn" type="button">OK</button>
@@ -78,8 +82,11 @@
                 </div>
             </div>
 
-            <button id="btn-notes" class="btn map-btn notes-btn" type="button" data-icon="notes" aria-expanded="false"
-                aria-controls="notes-panel"><span>Notes</span></button>
+            <div class="map-actions">
+                <button id="btn-plan" class="btn map-btn primary" type="button" data-icon="plan" aria-controls="phase-panel"><span>Plan</span></button>
+                <button id="btn-notes" class="btn map-btn" type="button" data-icon="notes" aria-expanded="false"
+                    aria-controls="notes-panel"><span>Notes</span></button>
+            </div>
             <button id="btn-center" class="btn map-btn center-btn" type="button" data-icon="locate"
                 disabled><span>Center</span></button>
             <section id="map-card" class="map-card" aria-label="Selected place" hidden></section>
@@ -87,11 +94,17 @@
 
         <section id="phase-panel" class="side-panel" aria-labelledby="phase-title" hidden>
             <div class="row">
-                <h2 id="phase-title" class="grow"></h2>
+                <button id="btn-phase-back" class="btn quiet icon-only" type="button" data-icon="back"
+                    aria-label="All flights"></button>
+                <div class="grow">
+                    <h2 id="phase-title"></h2>
+                    <p id="phase-subtitle" class="small secondary-text"></p>
+                </div>
                 <button id="btn-phase-close" class="btn quiet icon-only" type="button" data-icon="close"
                     aria-label="Close panel"></button>
             </div>
             <div id="phase-content" class="stack phase-content"></div>
+            <div id="phase-footer" class="phase-footer" hidden></div>
         </section>
 
         <section id="notes-panel" class="side-panel notes-panel" aria-label="Notes" hidden>
@@ -116,14 +129,6 @@
             </div>
         </section>
     </div>
-
-    <nav class="phase-bar" aria-label="Steps of the flight">
-        <button type="button" data-phase="plan" data-icon="plan">Plan</button>
-        <button type="button" data-phase="brief" data-icon="brief">Brief</button>
-        <button type="button" data-phase="preflight" data-icon="check">Preflight</button>
-        <button type="button" data-phase="fly" data-icon="plane">Fly</button>
-        <button type="button" data-phase="log" data-icon="log">Log</button>
-    </nav>
 
     <div id="scrim" class="scrim" hidden></div>
 

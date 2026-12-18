@@ -40,8 +40,11 @@ export class MapManager {
         const camera = load(CAMERA_KEY, { center: [8.23, 46.8], zoom: 7 }); // Switzerland
         this.storage = storage;
         this.events = events;
-        this.layers = load(LAYERS_KEY, { hidden: [], opacity: 0.7, extras: {} });
-        this.extras = { icao: true, glider: false, airspaces: true, airfields: true, ...this.layers.extras };
+        this.layers = load(LAYERS_KEY, { opacity: 0.7, extras: {} });
+        // The normal map has no charts on it. They are switched on by hand or by the phase of the flight, and never remembered.
+        const { airspaces = true, airfields = true } = this.layers.extras;
+        this.extras = { icao: false, glider: false, airspaces, airfields };
+        this.visibleCharts = new Set(chartToShow ? [chartToShow] : []);
         this.data = {}; // Latest data of the flight layers, also before the map is ready
         this.charts = [];
         this.aircraft = null;
@@ -374,23 +377,35 @@ export class MapManager {
         return template ? fillTemplate(template) : null;
     }
 
-    getChartTileUrls() {
+    getChartTileUrls(hasGlider = false) {
         const { icao, glider } = OFFICIAL_CHARTS;
-        return [icao, ...(this.extras.glider ? [glider] : [])].map(layer => fillTemplate(getOfficialUrl(layer)));
+        return [icao, ...(hasGlider ? [glider] : [])].map(layer => fillTemplate(getOfficialUrl(layer)));
     }
 
     // --- Charts ---
 
     isChartVisible(id) {
-        return !this.layers.hidden.includes(id);
+        return this.visibleCharts.has(id);
     }
 
     async setChartVisible(id, visible) {
-        const hidden = this.layers.hidden.filter(other => other !== id);
-        this._saveLayers({ hidden: visible ? hidden : [...hidden, id] });
+        if (visible) this.visibleCharts.add(id);
+        else this.visibleCharts.delete(id);
         const chart = this.charts.find(other => other.id === id);
-        if (visible) await this._drawChart(chart);
-        if (chart.corners) this.map.setLayoutProperty(`lyr-${id}`, 'visibility', this.isChartVisible(id) ? 'visible' : 'none');
+        if (visible && chart) await this._drawChart(chart);
+        if (chart?.corners) this.map.setLayoutProperty(`lyr-${id}`, 'visibility', this.isChartVisible(id) ? 'visible' : 'none');
+    }
+
+    /**
+     * Shows exactly these charts, for a phase of the flight. Without them it is the normal map again.
+     */
+    setCharts({ icao = false, glider = false, charts = [] } = {}) {
+        for (const [name, isOn] of Object.entries({ icao, glider })) if (this.extras[name] !== isOn) this.setExtra(name, isOn);
+        const ids = new Set([...this.visibleCharts, ...charts]);
+        for (const id of ids) {
+            if (this.isChartVisible(id) !== charts.includes(id)) this.setChartVisible(id, charts.includes(id)).catch(err => console.error(err));
+        }
+        this.events.onChartsChange();
     }
 
     setChartOpacity(opacity) {

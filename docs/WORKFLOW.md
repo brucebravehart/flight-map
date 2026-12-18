@@ -117,48 +117,71 @@ The installed app starts with a guided setup through these steps. Each one can b
 
 ## How the app follows this workflow
 
-### One flight, five steps
+### Flights and their stages
 
-Everything belongs to a **flight**. It is created in Plan, carried through every step and ends up in Log.
+The **Plan** button on the map opens all flights: the one in the air, those waiting for their debriefing and the planned
+ones. A new flight starts there, or with a tap on an airfield.
+
+Every flight has a stage:
+
+```text
+Plan  ->  Brief  ->  Preflight  ->  Fly  ->  Debrief  ->  Logbook
+```
+
+- **One after the other.** The next stage opens once nothing is open in this one and the ones before. If something
+  changes later (a new route, old weather), its point is open again.
+- **Two kinds of open points.** Tasks have to be done: route, aircraft, flight phases, official sources, enough fuel,
+  mass and balance within the limits, fit to fly. Everything else (for example low cloud or a missing alternate) has to
+  be accepted by the pilot, one by one. The app never says "Go".
+- **Only one flight in the air.** Others can be planned or debriefed at the same time, also while flying.
+- **End flight** is the only way out of Fly. It opens the debriefing and brings back the normal map.
+
 Nothing is typed twice: the route gives the weather locations, the fuel plan gives the mass, and the recorded track
 gives the logbook times.
 
-A bar at the bottom of the map always shows the five steps:
+### Phases in flight
 
-```text
-┌──────────────────────────────┬───────────────┐
-│                              │               │
-│            Map               │  Panel of the │
-│   stays visible all the time │  current step │
-│                              │               │
-├──────────────────────────────┴───────────────┤
-│   Plan     Brief    Preflight    Fly    Log  │
-└──────────────────────────────────────────────┘
-```
+While flying, the app finds out the phase from position, height, take-off and landing:
+
+| Phase | Begins |
+|---|---|
+| Before take-off | With Start flight |
+| Departure | At take-off |
+| En route | 5 NM from the departure |
+| Arrival | 12 NM before the destination |
+| Landing | 4 NM before the destination and below 2500 ft above it |
+| After landing | At touchdown |
+
+On short routes the distances shrink. A round trip only arrives on its last leg. After a Direct-to to another airfield,
+arrival and landing belong to that airfield.
+
+Each phase has its frequencies, charts, notes and checklist. Plan suggests them from the airfield data, from PDF charts
+that carry the ICAO code in their name or cover the airfield, and from the checklists of the aircraft. The pilot changes
+what doesn't fit and confirms the phases. The distances can be changed there too.
+
+When a phase begins, its frequencies and notes appear below the next waypoint and its charts are switched on, all others
+off. The pilot can choose another phase by hand, it stays until the next one begins.
 
 ### Rules for every screen
 
-1. **The map never disappears.** Steps open next to it, or below it on an upright screen.
-2. **Free order.** The steps are a guide, not a wizard. The pilot can jump to any of them at any time.
-3. **Flying needs the least.** In Fly the panel starts closed. The next waypoint, height above ground and warnings
-   sit on the map. Everything else is at most two taps away.
-4. **Say what is missing.** Preflight collects every open point of the earlier steps in one list, and each one leads to
-   the place where it is solved. The app never says "Go", it lists what speaks against it.
+1. **The map never disappears.** Panels open next to it, or below it on an upright screen.
+2. **The normal map is simple:** airfields and airspaces. Charts are added by the phase, or by hand under Layers.
+3. **Flying needs the least.** The panel starts closed. The next waypoint, the phase and warnings sit on the map.
+4. **Say what is missing,** and lead to the place where it is solved.
 5. **Never pretend.** Old or missing data is shown as such. An estimate is called an estimate.
-6. **Automatic, but correctable.** Take-off and landing are detected, and every time can be edited afterwards.
+6. **Automatic, but correctable.** Phase, take-off and landing are detected, and can be corrected.
 7. **Works without a connection.** Only new weather and new data need one.
 8. **Made for a battery, a finger and a pen.** Nothing runs without a reason, targets are large, and a pen can write,
    erase and read charts.
 
 ### What a typical flight looks like
 
-1. **At home:** open Plan, tap the airfields and turning points on the chart, choose the aircraft, get the wind.
-   Open Preflight once with a good connection: maps, terrain and charts of the route are then loaded by themselves.
-2. **Before leaving:** open Brief, read the weather, open the NOTAM and DABS and tick them off.
-3. **At the aircraft:** open Preflight, enter fuel and people, work through the open points and the checklist.
-4. **In the air:** tap Start flight. The app records, shows the next waypoint and warns. Direct-to and Nearest are one
-   tap away.
-5. **After parking:** tap End flight, check the times, write the remarks, save to the logbook.
+1. **At home:** tap Plan, New flight. Choose the route, the aircraft and the alternate, then check the phases.
+2. **Before leaving:** read the weather in Brief, open the NOTAM and DABS and tick them off.
+3. **At the aircraft:** in Preflight, enter fuel and load and do the checklists. Maps and terrain load by themselves,
+   so open it once with a good connection.
+4. **In the air:** tap Start flight. The app records, follows the phases and warns.
+5. **After parking:** tap End flight, check the times, enter the fuel and save to the logbook.
 
 ## What is still missing
 

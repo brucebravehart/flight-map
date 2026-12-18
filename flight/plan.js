@@ -1,4 +1,4 @@
-// Step 1: route, times, fuel, terrain and airspaces
+// Stage 1: route, times, fuel, terrain and airspaces
 
 import { createAircraftPicture } from './../aircraftPicture.js';
 import { button, confirmDialog, field, h, selectField, setCodeInput, toast } from './../ui.js';
@@ -7,11 +7,13 @@ import { longestRunway } from './airfields.js';
 import { computePlan, getRouteKey, getWindKey } from './calculations.js';
 import { createChart } from './charts.js';
 import {
-    addToRoute, app, createFlight, emitData, events, getAircraft, getField, getRouteName, openFlight, setRoute, toWaypoint, updateFlight
+    addToRoute, app, deleteFlight, emitData, events, getAircraft, getField, getRouteName, setRoute, toWaypoint, updateFlight
 } from './context.js';
 import { downloadFlightData } from './flightData.js';
 import { distance, formatClock, formatDirection, formatDuration, parsePosition } from './nav.js';
+import { createPhaseEditor } from './phaseEditor.js';
 import { createReadyCard } from './prepare.js';
+import { createTasksCard } from './tasks.js';
 import { getProfile } from './terrain.js';
 import { format, formatNumber, toUnit, unitField, unitOf } from './../units.js';
 import { fetchForecast, formatWind } from './weather.js';
@@ -19,7 +21,6 @@ import { fetchForecast, formatWind } from './weather.js';
 let profile = { key: null, samples: null }; // Also "loading", the promise of the samples
 
 export function renderPlan(root, signal) {
-    const header = h('div');
     const route = h('div', { class: 'card' });
     const results = h('div', { class: 'stack' });
     const data = h('div');
@@ -38,7 +39,7 @@ export function renderPlan(root, signal) {
     }, { type: 'datetime-local' });
 
     root.append(
-        header, data, route,
+        createTasksCard('plan', signal), data, route,
         h('div', { class: 'card fields' },
             h('div', { class: 'wide' }, offBlock),
             app.aircraft.length
@@ -60,7 +61,14 @@ export function renderPlan(root, signal) {
                         updateFlight({ variation: v ?? 0 });
                     }, { type: 'number', unit: '°', min: -180 })
                 ))),
-        results, createReadyCard(signal, false)
+        createPhaseEditor(signal), results, createReadyCard(signal, false),
+        button('Delete this flight', {
+            className: 'danger', iconName: 'trash', onClick: async () => {
+                if (!await confirmDialog({ title: 'Delete this flight?', text: getRouteName(app.flight), confirm: 'Delete', danger: true })) return;
+                await deleteFlight(app.flight);
+                app.showList();
+            }
+        })
     );
 
     const refresh = () => {
@@ -75,31 +83,9 @@ export function renderPlan(root, signal) {
         data.replaceChildren(...(app.fields.isEmpty ? [createDataCard()] : []));
         refresh();
     };
-    renderHeader(header);
     refreshData();
     events.addEventListener('flight', refresh, { signal });
     events.addEventListener('data', refreshData, { signal });
-}
-
-async function renderHeader(root) {
-    const planned = (await app.storage.getAll('flights')).filter(f => f.status !== 'done' && f.id !== app.flight.id);
-    const options = [[app.flight.id, 'This flight'], ...planned.map(f => [f.id, `${getRouteName(f)}, ${f.offBlock.slice(0, 10)}`])];
-    root.replaceChildren(
-        planned.length > 0 && selectField('Saved flights', app.flight.id, options, (id) => {
-            openFlight(planned.find(f => f.id === id));
-            app.showPhase('plan');
-        }) || '',
-        h('div', { class: 'button-row' },
-            button('New flight', { iconName: 'plus', onClick: () => { openFlight(createFlight()); app.showPhase('plan'); } }),
-            app.flight.route.length > 0 && button('Delete', {
-                className: 'danger', onClick: async () => {
-                    if (!await confirmDialog({ title: 'Delete this flight?', text: getRouteName(app.flight), confirm: 'Delete', danger: true })) return;
-                    await app.storage.remove('flights', app.flight.id);
-                    openFlight(createFlight());
-                    app.showPhase('plan');
-                }
-            }))
-    );
 }
 
 export function createDataCard() {
@@ -139,12 +125,15 @@ function renderRoute(root) {
         button(`Remove ${waypoint.name}`, { className: 'quiet', iconName: 'close', iconOnly: true, onClick: () => setRoute(route.toSpliced(i, 1)) })
     ));
     const list = h('ol', { class: 'route-list' }, rows);
+    const isLocal = route.length === 2 && distance(route[0], route[1]) < 0.1;
+    const local = route.length === 1 ? h('div', { class: 'button-row local' }, button('Only around this airfield', { onClick: () => setRoute([route[0], route[0]]) }))
+        : isLocal && h('div', { class: 'local' }, field('Time in the air', app.flight.localMinutes, v => updateFlight({ localMinutes: v || null }), { type: 'number', unit: 'min', step: 1, max: 600 }));
     const tools = route.length > 1 && h('div', { class: 'button-row' },
         button('Reverse', { onClick: () => setRoute(route.toReversed()) }),
         button('Show on map', { onClick: () => app.map.showPoints(route) }));
     if (!search.isConnected) root.append(h('h3', {}, 'Route'), search);
-    root.querySelectorAll('.route-list, .button-row').forEach(e => e.remove());
-    root.append(list, ...(tools ? [tools] : []));
+    root.querySelectorAll('.route-list, .button-row, .local').forEach(e => e.remove());
+    root.append(...[list, local, tools].filter(Boolean));
 }
 
 function createSearch() {
@@ -201,8 +190,8 @@ async function loadWinds() {
         }));
         const forecasts = await fetchForecast(points, flight.altitude);
         const winds = forecasts.map(f => f?.wind || null);
-        if (winds.every(Boolean) && app.flight === flight && getWindKey(flight) === key) {
-            await updateFlight({ legWinds: { key, winds, loaded: new Date().toISOString() } });
+        if (winds.every(Boolean) && getWindKey(flight) === key) {
+            await updateFlight({ legWinds: { key, winds, loaded: new Date().toISOString() } }, flight);
         }
     } catch (err) {
         console.warn('No wind forecast:', err); // The results say that the wind is missing
@@ -211,8 +200,9 @@ async function loadWinds() {
 }
 
 async function loadProfile(onReady) {
-    const { route } = app.flight;
-    const key = getRouteKey(app.flight);
+    const { flight } = app;
+    const { route } = flight;
+    const key = getRouteKey(flight);
     if (profile.key === key && profile.samples) return;
     if (profile.key !== key) profile = { key, samples: null, loading: route.length > 1 ? getProfile(route) : null };
     if (!profile.loading) return;
@@ -223,7 +213,7 @@ async function loadProfile(onReady) {
     const known = samples.filter(s => s.ground !== null);
     const highest = Math.round(Math.max(...known.map(s => s.ground)));
     // Kept with the flight for the open points
-    if (known.length && app.flight.highestGround?.value !== highest) updateFlight({ highestGround: { key, value: highest } });
+    if (known.length && (flight.highestGround?.value !== highest || flight.highestGround.key !== key)) updateFlight({ highestGround: { key, value: highest } }, flight);
     onReady();
     if (samples.every(s => s.ground === null)) profile = { key: null, samples: null }; // Offline, try again later
 }

@@ -22,7 +22,6 @@ body { display: flex; flex-direction: column; }
 }
 
 .app {
-  --safe-bottom: 0px; /* The bar below takes care of it */
   display: flex;
   flex: 1;
   width: 100%;
@@ -142,10 +141,12 @@ body { display: flex; flex-direction: column; }
 .gps-banner .btn { margin-left: auto; border-color: #fff; background: transparent; color: inherit; }
 .gps-age { font-variant-numeric: tabular-nums; }
 
-.notes-btn,
+.map-actions,
 .center-btn { position: absolute; }
 
-.notes-btn { bottom: calc(var(--edge) + var(--safe-bottom)); left: calc(var(--edge) + var(--safe-left)); }
+.map-actions { bottom: calc(var(--edge) + var(--safe-bottom)); left: calc(var(--edge) + var(--safe-left)); display: flex; gap: 12px; }
+.map-actions .primary { background: var(--accent); }
+#btn-plan span { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Above the map attribution */
 .center-btn { right: calc(var(--edge) + var(--safe-right)); bottom: calc(48px + var(--safe-bottom)); }
 .center-btn.following { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
@@ -185,41 +186,60 @@ body { display: flex; flex-direction: column; }
 .side-panel .card > * + * { margin-top: 8px; }
 .side-panel .card.fields > * { margin-top: 0; }
 
-/* The five steps, always in the same place */
-.phase-bar {
-  display: flex;
-  flex-shrink: 0;
-  padding: 0 var(--safe-right) var(--safe-bottom) var(--safe-left);
-  border-top: 1px solid var(--divider);
-  background: var(--surface);
-}
+/* The way to the next stage */
+.phase-footer { display: flex; gap: 12px; margin: 8px 0 0; }
+.phase-footer[hidden] { display: none; }
+.phase-content:has(+ .phase-footer:not([hidden])) { margin-bottom: 0; }
+.phase-footer .primary,
+.phase-footer .danger { flex: 1; }
+.phase-footer .danger { border-color: currentColor; }
+.phase-footer .blocked { border-color: var(--border); background: var(--raised); color: var(--text-2); }
+#phase-title,
+#phase-subtitle { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.phase-bar button {
+/* Messages must not cover the buttons at the bottom */
+.toasts { bottom: calc(88px + var(--safe-bottom)); }
+
+/* Flights */
+.flight-row {
   display: flex;
-  flex: 1;
-  flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 2px;
-  min-width: 0;
-  min-height: 60px;
-  padding: 4px 0;
-  border: 0;
-  border-top: 3px solid transparent;
-  background: transparent;
-  color: var(--text-2);
-  font: 600 13px/1.2 var(--font);
+  gap: 16px;
+  width: 100%;
+  border: 1px solid var(--border);
+  color: inherit;
+  font: inherit;
+  text-align: left;
   cursor: pointer;
-  touch-action: manipulation;
-  -webkit-tap-highlight-color: transparent;
 }
 
-.phase-bar button:focus-visible { outline-offset: -3px; }
-.phase-bar button[aria-current] { border-top-color: var(--accent); color: var(--text); }
-.phase-bar button[aria-current] .icon { color: var(--accent); }
+.flight-row:active { background: var(--raised); }
+.flight-row.fly { border-color: var(--accent); }
+.side-panel .flight-row > * { margin-top: 0; }
+.flight-row .grow { display: flex; flex: 1; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.flight-row .no-aircraft { width: 112px; color: var(--text-2); font-size: 14px; }
+.stage-chip { margin-top: 4px; padding: 2px 10px; border-radius: 12px; background: var(--raised); font-size: 14px; font-weight: 600; }
+.flight-row.fly .stage-chip { background: var(--accent); color: var(--on-accent); }
 
-/* Messages must not cover the steps */
-.toasts { bottom: calc(76px + var(--safe-bottom)); }
+/* Phases in flight */
+.frequency { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.frequency-list { margin: 0; padding: 0; list-style: none; }
+.frequency-list li { display: flex; align-items: center; gap: 12px; min-height: 40px; }
+.frequency-list .grow { flex: 1; min-width: 0; }
+.frequency-list .frequency { font-size: 24px; }
+.phase-card h3 { text-align: center; font-size: 18px; }
+.phase-notes { white-space: pre-wrap; overflow-wrap: anywhere; }
+.phase-form { padding-bottom: 12px; }
+.phase-form h4 { margin: 0; font-size: 15px; }
+.add-frequency { gap: 8px; }
+.add-frequency input { flex: 1; width: 0; min-width: 0; }
+#phases .check-line { min-height: 48px; }
+
+.phase-strip { flex-direction: column; padding: 8px 14px; color: var(--text); font-family: var(--font); text-align: left; cursor: pointer; }
+.phase-strip .row { flex-wrap: wrap; justify-content: space-between; gap: 0 12px; }
+.phase-strip b { font-size: 17px; line-height: 24px; white-space: normal; } /* A frequency must never be cut off */
+.phase-strip #phase-notes { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.phase-strip #phase-notes:empty { display: none; }
 
 /* Content of the steps */
 .aircraft-choice .field { flex: 1; }
@@ -280,10 +300,14 @@ body { display: flex; flex-direction: column; }
 
 .issue-list li { padding: 10px 12px; border-left: 4px solid var(--warn); border-radius: 4px; background: var(--raised); }
 .issue-list li + li { margin-top: 6px; }
+.issue-list li:has(.btn) { display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 12px; }
+.issue-list li .grow { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.issue-list li .btn { flex-shrink: 0; }
+.issue-list li.task { border-left-color: var(--accent); }
+.issue-list li.done { border-left-color: var(--ok); }
 .issue-list li.serious { border-left-color: var(--danger); font-weight: 600; }
 .issue-list small { color: var(--accent); font-weight: 600; white-space: nowrap; }
 
-.issue-list button,
 .search-results button {
   display: flex;
   align-items: center;
@@ -298,7 +322,6 @@ body { display: flex; flex-direction: column; }
   cursor: pointer;
 }
 
-.issue-list button { justify-content: space-between; width: calc(100% + 24px); margin: -10px -12px; padding: 10px 12px; }
 .search-results button { padding: 4px 8px; border-bottom: 1px solid var(--divider); }
 .search-results button:active { background: var(--raised); }
 .search-results b { flex: 0 0 64px; }
@@ -433,8 +456,12 @@ body { display: flex; flex-direction: column; }
 
 /* Phones, upright or turned: icons only, the names stay readable for screen readers */
 @media (max-width: 600px), (max-height: 500px) {
-  .map-buttons .map-btn { padding: 0; }
-  .map-buttons .map-btn span {
+  .map-buttons .map-btn,
+  #btn-notes,
+  .center-btn { padding: 0; }
+  .map-buttons .map-btn span,
+  #btn-notes span,
+  .center-btn span {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -463,7 +490,6 @@ body { display: flex; flex-direction: column; }
 @media (max-height: 500px) and (orientation: landscape) {
   .side-panel { width: calc(320px + var(--safe-right)); }
   .app:has(.side-panel:not([hidden])) .map-buttons { display: none; }
-  .phase-bar button { flex-direction: row; gap: 8px; min-height: 48px; }
 }
 
 /* Operational flight plan on paper */
@@ -471,7 +497,8 @@ body { display: flex; flex-direction: column; }
   html,
   body { position: static; display: block; height: auto; overflow: visible; background: #fff; }
   .map-area,
-  .phase-bar,
+  .phase-footer,
+  .tasks,
   .notes-panel,
   .toasts,
   .side-panel > .row,
