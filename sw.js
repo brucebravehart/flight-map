@@ -1,4 +1,4 @@
-const VERSION = '0.0.24'
+const VERSION = '0.0.25'
 // One app cache per version, so an update can't overwrite the files of the running version
 const CACHE_PREFIX = 'flight-tracker-';
 const CACHE_NAME = `${CACHE_PREFIX}${VERSION}`;
@@ -17,6 +17,9 @@ const ASSETS_TO_CACHE = [
     `${REPO_NAME}index.html`,
     `${REPO_NAME}style.css`,
     `${REPO_NAME}app.js`,
+    `${REPO_NAME}theme.css`,
+    `${REPO_NAME}ui.js`,
+    `${REPO_NAME}gps.js`,
     `${REPO_NAME}mapManager.js`,
     `${REPO_NAME}chartGeometry.js`,
     `${REPO_NAME}storageManager.js`,
@@ -25,14 +28,10 @@ const ASSETS_TO_CACHE = [
     `${REPO_NAME}setup/style.css`,
     `${REPO_NAME}setup/app.js`,
     `${REPO_NAME}settings/index.html`,
-    `${REPO_NAME}settings/style.css`,
     `${REPO_NAME}settings/app.js`,
     `${REPO_NAME}settings/documents/index.html`,
     `${REPO_NAME}settings/documents/style.css`,
     `${REPO_NAME}settings/documents/app.js`,
-    `${REPO_NAME}settings/overlays/index.html`,
-    `${REPO_NAME}settings/overlays/style.css`,
-    `${REPO_NAME}settings/overlays/app.js`,
     `${REPO_NAME}settings/overlays/edit/index.html`,
     `${REPO_NAME}settings/overlays/edit/style.css`,
     `${REPO_NAME}settings/overlays/edit/app.js`,

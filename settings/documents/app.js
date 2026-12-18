@@ -1,172 +1,132 @@
 import { StorageManager } from '../../storageManager.js';
+import { button, chartTitle, confirmDialog, toast } from '../../ui.js';
 
+const EDITOR = './../overlays/edit/';
+const $ = (id) => document.getElementById(id);
 const storage = new StorageManager();
 
-// DOM References
-const pdfList = document.getElementById('pdf-list');
-const addPdfBtn = document.getElementById('add-pdf-btn');
-const fileInput = document.getElementById('pdf-file-input');
-const statusMessage = document.getElementById('status-message');
+$('btn-add').addEventListener('click', () => $('file-input').click());
+$('file-input').addEventListener('change', addChart);
 
-// Initialize Storage and load interface
-document.addEventListener('DOMContentLoaded', async () => {
-    try {
-        await storage.init();
-        await renderChartList();
-    } catch (err) {
-        showStatus('Failed to connect to local database storage.', 'error');
-    }
-});
-
-// Setup File Selection Hooks
-addPdfBtn.addEventListener('click', () => fileInput.click());
-fileInput.addEventListener('change', handleFileUpload);
-
-/**
- * Reads all documents out of IndexedDB and renders them to the UI
- */
-async function renderChartList() {
-    pdfList.innerHTML = '';
-
-    try {
-        // 1. Get the list of all stored keys
-        const chartNames = await storage.getAllPDFNames();
-
-        if (chartNames.length === 0) {
-            pdfList.innerHTML = '<li class="loading-state">No charts downloaded yet. Click above to add your first PDF.</li>';
-            return;
-        }
-
-        // 2. Build rows for each record
-        for (const name of chartNames) {
-            // Fetch object directly to inspect the actual binary Blob payload length
-            const transaction = storage.db.transaction(['pdf_charts'], 'readonly');
-            const store = transaction.objectStore('pdf_charts');
-
-            store.get(name).onsuccess = (event) => {
-                const record = event.target.result;
-                if (!record) return;
-
-                const sizeString = formatBytes(record.blob.size);
-                createChartRow(name, sizeString);
-            };
-        }
-    } catch (err) {
-        showStatus('Error pulling saved chart configurations.', 'error');
-    }
+try {
+    await storage.init();
+    await renderCharts();
+} catch (err) {
+    console.error(err);
+    showNote('The charts could not be loaded. Close the app and open it again.');
+    $('btn-add').disabled = true;
 }
 
-/**
- * Compiles a list row with metadata indicators and custom button listeners
- */
-function createChartRow(name, sizeString) {
-    const li = document.createElement('li');
-    li.className = 'pdf-item';
-
-    li.innerHTML = `
-        <div class="pdf-info">
-            <div class="pdf-name">${escapeHTML(name)}</div>
-            <div class="pdf-meta">Storage: <strong>${sizeString}</strong></div>
-        </div>
-        <div class="pdf-actions">
-            <button class="btn action-btn overlay-btn" data-action="overlay">Overlay on Map</button>
-            <button class="btn action-btn compress-btn" data-action="compress">Compress PDF</button>
-            <button class="btn action-btn delete-btn" data-action="delete">Delete</button>
-        </div>
-    `;
-
-    // Map Button Direct Action Delegates
-    li.querySelector('[data-action="overlay"]').addEventListener('click', () => {
-        executeMapOverlayAction(name);
-    });
-
-    li.querySelector('[data-action="compress"]').addEventListener('click', () => {
-        executeCompressionPlaceholder(name);
-    });
-
-    li.querySelector('[data-action="delete"]').addEventListener('click', async () => {
-        if (confirm(`Remove "${name}" and its map overlays from offline application storage?`)) {
-            try {
-                await storage.deletePDF(name);
-                showStatus(`Successfully deleted ${name}`, 'success');
-                await renderChartList();
-            } catch (err) {
-                showStatus('Could not clear file selection.', 'error');
-            }
-        }
-    });
-
-    pdfList.appendChild(li);
+function showNote(message) {
+    $('empty-note').hidden = !message;
+    $('empty-note').textContent = message;
 }
 
-/**
- * Event: Upload and store binary file structure
- */
-async function handleFileUpload(event) {
-    const file = event.target.files[0];
+async function renderCharts() {
+    const items = [];
+    for (const name of await storage.getAllPDFNames()) {
+        const [blob, placements] = await Promise.all([storage.getPDF(name), storage.getConfigsForPDF(name)]);
+        items.push(createItem(name, blob.size, placements));
+    }
+    showNote(items.length ? '' : 'No charts yet. Add a PDF to place it on the map.');
+    $('chart-list').replaceChildren(...items);
+}
+
+function createItem(name, size, placements) {
+    const title = document.createElement('h2');
+    title.textContent = chartTitle(name);
+    const status = document.createElement('p');
+    status.className = 'secondary-text';
+    status.textContent = `${placements.length ? 'On map' : 'Not placed yet'} · ${(size / 1e6).toFixed(1)} MB`;
+    const info = document.createElement('div');
+    info.className = 'chart-info';
+    info.append(title, status);
+
+    const actions = document.createElement('div');
+    actions.className = 'button-row';
+    if (!placements.length) {
+        actions.append(button('Place on map', { onClick: () => openEditor({ pdf: name }) }));
+    }
+    // Normally one. Charts placed several times with an earlier version keep all their positions.
+    placements.forEach(({ configId }, i) => {
+        const number = placements.length > 1 ? ` ${i + 1}` : '';
+        actions.append(
+            button(`Adjust position${number}`, { onClick: () => openEditor({ configId }) }),
+            button(`Remove from map${number}`, { className: 'quiet', onClick: () => removePlacement(name, configId) })
+        );
+    });
+    actions.append(button(`Delete ${chartTitle(name)}`, {
+        className: 'danger', iconName: 'trash', iconOnly: true, onClick: () => deleteChart(name)
+    }));
+
+    const item = document.createElement('li');
+    item.className = 'card';
+    item.append(info, actions);
+    return item;
+}
+
+function openEditor(params) {
+    window.location.href = `${EDITOR}?${new URLSearchParams(params)}`;
+}
+
+async function addChart() {
+    const file = $('file-input').files[0];
+    $('file-input').value = '';
     if (!file) return;
-
-    if (file.type !== 'application/pdf') {
-        showStatus('Invalid format. Please select an authentic .pdf file extension.', 'error');
-        fileInput.value = ''; // clear input
+    if (file.type !== 'application/pdf' && !/\.pdf$/i.test(file.name)) {
+        toast('This is not a PDF. Choose a PDF file.', { type: 'error' });
         return;
     }
-
-    showStatus(`Saving ${file.name} directly to offline device partition...`, 'success');
-
+    $('btn-add').disabled = true;
+    toast(`Saving ${chartTitle(file.name)}…`);
     try {
-        // Store name string alongside the raw binary file context object
         await storage.savePDF(file.name, file);
-        showStatus(`Successfully locked ${file.name} to persistent storage!`, 'success');
-        fileInput.value = ''; // reset file picker element
-        await renderChartList();
+        // A newer issue of a chart that is already placed keeps its position, which may need adjusting
+        const [placement] = await storage.getConfigsForPDF(file.name);
+        openEditor(placement ? { configId: placement.configId } : { pdf: file.name });
     } catch (err) {
-        showStatus('Database write transaction allocation faulted.', 'error');
         console.error(err);
+        toast('The chart could not be saved. Check the free storage and try again.', { type: 'error' });
+    }
+    $('btn-add').disabled = false;
+}
+
+async function removePlacement(name, configId) {
+    try {
+        const placement = await storage.getChartConfig(configId);
+        await storage.deleteChartConfig(configId);
+        await renderCharts();
+        toast(`${chartTitle(name)} removed from the map`, {
+            duration: 6000,
+            action: {
+                label: 'Undo',
+                onClick: async () => {
+                    await storage.saveChartConfig(placement);
+                    await renderCharts();
+                }
+            }
+        });
+    } catch (err) {
+        console.error(err);
+        toast('The chart could not be removed from the map.', { type: 'error' });
     }
 }
 
-/**
- * Trigger Action: Overlay PDF Map Contextual Identifier Hook
- */
-function executeMapOverlayAction(identifier) {
-    window.location.href = `./../overlays/edit/?pdf=${encodeURIComponent(identifier)}`;
-}
-
-/**
- * Trigger Action: Compressed Structural Optimization Placeholder
- */
-function executeCompressionPlaceholder(identifier) {
-    console.log(`Triggered file compression utility request configuration profile mapping for: ${identifier}`);
-    alert(`Compression processing utility framework initialized for: "${identifier}"`);
-}
-
-/**
- * Utility: File size calculation parser
- */
-function formatBytes(bytes, decimals = 2) {
-    if (bytes === 0) return '0 Bytes';
-    const k = 1024;
-    const dm = decimals < 0 ? 0 : decimals;
-    const sizes = ['Bytes', 'KB', 'MB', 'GB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return parseFloat((bytes / Math.pow(k, i)).toFixed(dm)) + ' ' + sizes[i];
-}
-
-/**
- * Utility: Sanitization Helper
- */
-function escapeHTML(str) {
-    return str.replace(/[&<>'"]/g,
-        tag => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[tag] || tag)
-    );
-}
-
-/**
- * Utility: UI banner alerts
- */
-function showStatus(msg, type) {
-    statusMessage.textContent = msg;
-    statusMessage.className = `status-msg ${type}`;
-    setTimeout(() => statusMessage.className = 'status-msg hidden', 4000);
+async function deleteChart(name) {
+    const title = chartTitle(name);
+    const confirmed = await confirmDialog({
+        title: `Delete ${title}?`,
+        text: 'It will also be removed from the map.',
+        confirm: 'Delete',
+        danger: true
+    });
+    if (!confirmed) return;
+    try {
+        await storage.deletePDF(name);
+        await renderCharts();
+        toast(`${title} deleted`);
+    } catch (err) {
+        console.error(err);
+        toast('The chart could not be deleted.', { type: 'error' });
+    }
 }

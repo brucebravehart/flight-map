@@ -1,107 +1,66 @@
 import { StorageManager } from './../storageManager.js';
+import { chartTitle, toast } from './../ui.js';
 
+const $ = (id) => document.getElementById(id);
 const storage = new StorageManager();
-await storage.init();
+const storageReady = storage.init();
+storageReady.catch(err => console.error(err)); // Reported when a chart is added
+const addedCharts = [];
 
-// State Management Engine
-const setupState = {
-    identityValid: false,
-    locationValid: false
-};
-
-// DOM Node Cache
-const elements = {
-    username: document.getElementById('username'),
-    stepIdentity: document.getElementById('step-identity'),
-    btnLocation: document.getElementById('btn-location'),
-    stepLocation: document.getElementById('step-location'),
-    btnFinish: document.getElementById('btn-finish'),
-    pdfInput: document.getElementById('setup-pdf-input'),
-    chartList: document.getElementById('chart-list'),
-    stepCharts: document.getElementById('step-charts')
-};
-let uploadedChartNames = [];
-
-// 1. Monitor Input Event (Callsign Setup)
-elements.username.addEventListener('input', () => {
-    const value = elements.username.value.trim();
-
-    if (value.length >= 3 && !setupState.identityValid) {
-        setupState.identityValid = true;
-        elements.stepIdentity.classList.add('completed');
-        evalGlobalState();
-    } else if (value.length < 3 && setupState.identityValid) {
-        setupState.identityValid = false;
-        elements.stepIdentity.classList.remove('completed');
-        evalGlobalState();
+$('btn-location').addEventListener('click', () => {
+    const show = (message, style) => {
+        $('location-status').textContent = message;
+        $('location-status').className = style;
+    };
+    if (!('geolocation' in navigator)) {
+        show('This device has no location service. You can still use the map.', 'error-text');
+        return;
     }
-});
-
-// 2. Hardware Access Authorization (Location Setup)
-elements.btnLocation.addEventListener('click', () => {
+    $('btn-location').disabled = true;
+    show('Waiting for GPS…', 'secondary-text');
     navigator.geolocation.getCurrentPosition(
         () => {
-            setupState.locationValid = true;
-            elements.btnLocation.disabled = true;
-            elements.btnLocation.textContent = "Telemetry Link Active";
-            elements.stepLocation.classList.add('completed');
-            evalGlobalState();
+            $('btn-location').hidden = true;
+            show('Location is on', 'ok-text');
         },
         (error) => {
-            console.warn("Hardware Access Refused:", error);
-            alert("Permission failed. Location tracking is required for live telemetry maps.");
+            $('btn-location').disabled = false;
+            if (error.code === 1) {
+                show('Location is off. Allow it in your device settings to see your position. You can still use the map.', 'error-text');
+            } else {
+                show('No GPS signal yet. The map keeps searching for it.', 'secondary-text');
+            }
         },
-        { enableHighAccuracy: true }
+        { enableHighAccuracy: true, timeout: 15000 }
     );
 });
 
-elements.pdfInput.addEventListener('change', (event) => {
-    const files = event.target.files;
-    if (files.length === 0) return;
-
-    // Clear previous items in list array
-    uploadedChartNames = [];
-    elements.chartList.innerHTML = "";
-
-    // Append each filename to the display UI list
-    for (let i = 0; i < files.length; i++) {
-        uploadedChartNames.push(files[i].name);
-
-        const li = document.createElement('li');
-        li.textContent = `📄 ${files[i].name}`;
-        li.style.marginTop = "4px";
-        elements.chartList.appendChild(li);
+$('btn-charts').addEventListener('click', () => $('chart-input').click());
+$('chart-input').addEventListener('change', async (e) => {
+    const files = [...e.target.files];
+    $('btn-charts').disabled = $('btn-finish').disabled = true;
+    for (const file of files) {
+        try {
+            await storageReady;
+            await storage.savePDF(file.name, file);
+            if (addedCharts.includes(file.name)) continue;
+            addedCharts.push(file.name);
+            const item = document.createElement('li');
+            item.textContent = chartTitle(file.name);
+            $('chart-list').append(item);
+        } catch (err) {
+            console.error(err);
+            toast('The chart could not be saved. Check the free storage and try again.', { type: 'error' });
+        }
     }
-
-
-
-    elements.stepCharts.classList.add('completed');
+    e.target.value = '';
+    $('btn-charts').disabled = $('btn-finish').disabled = false;
+    $('btn-finish').textContent = addedCharts.length ? 'Place chart on map' : 'Open map';
 });
 
-// 3. Evaluate Step Compliance Matrix
-function evalGlobalState() {
-    if (setupState.identityValid && setupState.locationValid) {
-        elements.btnFinish.disabled = false;
-    } else {
-        elements.btnFinish.disabled = true;
-    }
-}
-
-// 4. State Flash Writing and Safe Application Handoff
-elements.btnFinish.addEventListener('click', async () => {
-
-    // Convert FileList → Array so we can loop cleanly
-    const files = [...elements.pdfInput.files];
-
-    // Await each save operation
-    for (const file of files) {
-        await storage.savePDF(file.name, file);
-    }
-
-    // Write configurations to non-volatile LocalStorage
+$('btn-finish').addEventListener('click', () => {
     localStorage.setItem('flighttrack_setup_complete', 'true');
-    localStorage.setItem('flighttrack_username', elements.username.value.trim());
-
-    // Pull out of setup folder and move back to main index application root
-    window.location.replace('./../');
+    window.location.replace(addedCharts.length
+        ? `./../settings/overlays/edit/?pdf=${encodeURIComponent(addedCharts[0])}`
+        : './../');
 });

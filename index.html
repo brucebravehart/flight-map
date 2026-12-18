@@ -7,133 +7,114 @@
         content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
 
     <script>
+        // The installed app starts with the setup
         if (localStorage.getItem('flighttrack_setup_complete') !== 'true' && (window.matchMedia('(display-mode: standalone)').matches
             || window.navigator.standalone === true)) {
-            // Only enforce setup configuration if they are inside the installed app
-
             window.location.replace('./setup/');
-
         }
     </script>
-    <title>Aviation PWA Map</title>
+    <title>FlightTrack</title>
 
     <link rel="manifest" href="manifest.json">
-    <link rel="icon" href="data:,">
+    <link rel="icon" href="./img/icon192.png">
 
+    <meta name="theme-color" content="#1a2129">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="FlightTrack">
     <link rel="apple-touch-icon" href="./img/icon192.png">
 
     <link href="https://unpkg.com/maplibre-gl@4.5.0/dist/maplibre-gl.css" rel="stylesheet" />
-
+    <link rel="stylesheet" href="theme.css">
     <link rel="stylesheet" href="style.css">
 
     <script src="https://unpkg.com/maplibre-gl@4.5.0/dist/maplibre-gl.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" crossorigin="anonymous"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.9.2/proj4.js"></script>
-
-    <script>
-        if ('serviceWorker' in navigator) {
-            window.addEventListener('load', () => {
-                let newWorker;
-
-                navigator.serviceWorker.register('./sw.js', { scope: "./" })
-                    .then(reg => {
-                        console.log('Service Worker Registered Offline: ', reg.scope);
-
-                        // 1. Check if there's already an update waiting in the background
-                        if (reg.waiting) {
-                            newWorker = reg.waiting;
-                            showUpdateBanner(newWorker);
-                        }
-
-                        // 2. Listen for future updates found while the app is running
-                        reg.addEventListener('updatefound', () => {
-                            const installingWorker = reg.installing;
-
-                            installingWorker.addEventListener('statechange', () => {
-                                // If the new worker finishes installing, it enters the 'waiting' state
-                                if (installingWorker.state === 'installed') {
-                                    if (navigator.serviceWorker.controller) {
-                                        newWorker = installingWorker;
-                                        showUpdateBanner(newWorker);
-                                    }
-                                }
-                            });
-                        });
-                    })
-                    .catch(err => console.error('Service Worker Fault: ', err));
-
-                // 3. Listen for the controlling service worker changing to reload the page automatically
-                navigator.serviceWorker.addEventListener('controllerchange', () => {
-                    window.location.reload();
-                });
-            });
-        }
-
-        // Function to reveal UI banner and bind click event to the waiting worker
-        function showUpdateBanner(worker) {
-            const banner = document.getElementById('update-banner');
-            const updateBtn = document.getElementById('btn-apply-update');
-
-            banner.style.display = 'block'; // Make the hidden button visible
-
-            updateBtn.addEventListener('click', () => {
-                // Post the message to the service worker to execute self.skipWaiting()
-                worker.postMessage({ type: 'SKIP_WAITING' });
-            });
-        }
-    </script>
 </head>
 
 <body>
-    <div class="app-viewport">
-        <div class="map-wrapper">
+    <div class="app">
+        <main class="map-area">
             <div id="map"></div>
+            <p id="map-status" class="map-status" role="status">Loading map…</p>
 
-            <div id="ui-layer">
-                <button class="btn" id="btn-plan-flight">Plan Flight</button>
-                <button class="btn" id="btn-layer-menu">Layers</button>
-                <button class="btn" id="btn-menu-toggle">☰ Menu</button>
-
-                <div id="update-banner"
-                    style="display: none; position: fixed; top: 20px; right: 20px; background: #1c1c1e; border: 1px solid #00ff00; padding: 15px; border-radius: 8px; z-index: 10000;">
-                    <p style="margin: 0 0 10px 0; font-size: 14px; color: #fff;">App update available!</p>
-                    <button id="btn-apply-update" class="btn" style="padding: 6px 12px; font-size: 12px;">Update
-                        Now</button>
+            <div class="top-bar">
+                <div class="flight-info">
+                    <dl class="data-strip">
+                        <div>
+                            <dt>GS</dt>
+                            <dd><span id="value-speed">--</span> <small>kt</small></dd>
+                        </div>
+                        <div>
+                            <dt>TRK</dt>
+                            <dd><span id="value-track">--</span><small>°T</small></dd>
+                        </div>
+                        <div>
+                            <dt>GPS ALT</dt>
+                            <dd><span id="value-altitude">--</span> <small>ft</small></dd>
+                        </div>
+                    </dl>
+                    <div id="gps-banner" class="gps-banner" hidden>
+                        <span id="gps-message" role="status"></span>
+                        <span id="gps-age" class="gps-age"></span>
+                        <button id="btn-gps-help" class="btn" type="button">How to fix</button>
+                    </div>
+                </div>
+                <div class="map-buttons">
+                    <button id="btn-layers" class="btn map-btn" type="button" data-icon="layers"><span>Layers</span></button>
+                    <button id="btn-menu" class="btn map-btn" type="button" data-icon="menu"><span>Menu</span><i
+                            id="update-dot" class="update-dot" hidden></i></button>
                 </div>
             </div>
-        </div>
 
-        <div class="panel-control-bar">
-            <button id="btn-toggle-panel" class="panel-toggle-btn">▲ Show Notes</button>
-        </div>
+            <button id="btn-notes" class="btn map-btn notes-btn" type="button" data-icon="notes" aria-expanded="false"
+                aria-controls="notes-panel"><span>Notes</span></button>
+            <button id="btn-center" class="btn map-btn center-btn" type="button" data-icon="locate"
+                disabled><span>Center</span></button>
+        </main>
 
-        <div id="notes-panel" class="notes-panel collapsed">
-            <textarea id="aviation-notes"
-                placeholder="Enter logs, clearance text, or squawk instructions here..."></textarea>
-        </div>
-
-        <footer class="footer-navigation">
-            <button class="nav-arrow" id="nav-prev">◀</button>
-            <button class="nav-arrow" id="nav-next">▶</button>
-        </footer>
+        <section id="notes-panel" class="notes-panel" aria-label="Notes" hidden>
+            <div class="row">
+                <h2 class="grow">Notes</h2>
+                <span id="notes-saved" class="secondary-text small" role="status"></span>
+                <button id="btn-notes-clear" class="btn quiet" type="button">Clear</button>
+                <button id="btn-notes-close" class="btn quiet icon-only" type="button" data-icon="close"
+                    aria-label="Close notes"></button>
+            </div>
+            <textarea id="notes" aria-label="Notes" placeholder="Clearance, squawk, frequencies…"></textarea>
+        </section>
     </div>
 
-    <div id="nav-drawer" class="nav-drawer">
-        <div class="drawer-header">
-            <h3>FlightTrack Menu</h3>
-            <button id="btn-menu-close">✕</button>
+    <div id="scrim" class="scrim" hidden></div>
+
+    <aside id="menu-sheet" class="sheet" aria-label="Menu" inert>
+        <div class="row">
+            <h2 class="grow">Menu</h2>
+            <button class="btn quiet icon-only" type="button" data-close data-icon="close" aria-label="Close menu"></button>
         </div>
-        <nav class="drawer-links">
-            <a href="#" class="active">🗺️ Primary Map Workspace</a>
-            <button class="menu-placeholder-btn">📂 Saved Flight Logs</button>
-            <button class="menu-placeholder-btn">🛰️ GNSS Diagnostics</button>
-            <button class="menu-placeholder-btn">🛠️ Instrument Options</button>
-            <a href="./settings/">⚙️ Settings</a>
+        <nav>
+            <a class="btn quiet" href="./settings/documents/" data-icon="chart">Charts</a>
+            <a class="btn quiet" href="./settings/" data-icon="settings">Settings<span id="update-hint"
+                    class="update-hint" hidden>Update ready</span></a>
         </nav>
-    </div>
+    </aside>
+
+    <aside id="layers-sheet" class="sheet" aria-label="Layers" inert>
+        <div class="row">
+            <h2 class="grow">Layers</h2>
+            <button class="btn quiet icon-only" type="button" data-close data-icon="close" aria-label="Close layers"></button>
+        </div>
+        <div id="no-charts">
+            <p class="secondary-text">No charts on the map yet.</p>
+            <a class="btn primary" href="./settings/documents/" data-icon="plus">Add a chart</a>
+        </div>
+        <div id="chart-layers" hidden>
+            <label class="small secondary-text" for="chart-opacity">Chart opacity</label>
+            <input id="chart-opacity" type="range" min="0.2" max="1" step="0.05">
+            <ul id="chart-list"></ul>
+        </div>
+    </aside>
 
     <script type="module" src="app.js"></script>
 </body>

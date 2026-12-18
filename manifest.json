@@ -1,6 +1,6 @@
 {
   "short_name": "FlightTrack",
-  "name": "Aviation Flight Tracker PWA",
+  "name": "FlightTrack",
   "description":"",
   "categories":[],
   "icons": [
@@ -16,8 +16,8 @@
     }
   ],
   "start_url": "./index.html",
-  "background_color": "#000000",
-  "theme_color": "#000000",
+  "background_color": "#0f1419",
+  "theme_color": "#1a2129",
   "display": "standalone",
   "display_override": ["fullscreen", "minimal-ui"],
   "orientation": "any",

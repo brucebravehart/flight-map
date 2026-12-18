@@ -3,6 +3,7 @@ import {
     fitChart, fitSwissChart, fromMercator, getGridCorners, getManualCorners, toMercator
 } from './../../../chartGeometry.js';
 import { detectSwissChart } from './chartDetection.js';
+import { chartTitle, collapseMapCredits, toast } from './../../../ui.js';
 
 const storage = new StorageManager();
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
@@ -11,6 +12,7 @@ const urlParams = new URLSearchParams(window.location.search);
 const targetConfigId = urlParams.get('configId') || `cfg-${Date.now()}`;
 let targetPdfName = urlParams.get('pdf');
 
+const CHARTS_PAGE = '../../documents/';
 const SOURCE_ID = 'overlay-preview-source';
 const LAYER_ID = 'overlay-preview-layer';
 const CHART_ID = 'chart-page';
@@ -26,9 +28,9 @@ let points = []; // Matched landmarks: { page: [x, y], map: [lng, lat] }, the la
 let pageAspectRatio = 1; // Page width / height
 let pageLoaded = false;
 let markers = [];
+let side = 'map'; // The side shown on phones: 'chart' or 'map'
 
 const $ = (id) => document.getElementById(id);
-const pdfSelector = $('pdf-selector');
 const sliderScale = $('slider-scale');
 const sliderRotate = $('slider-rotate');
 
@@ -39,7 +41,8 @@ const map = new maplibregl.Map({
     style: 'https://tiles.openfreemap.org/styles/bright',
     center: [8.541, 47.374], // Zurich
     zoom: 8,
-    maxTileCacheSize: 50
+    maxTileCacheSize: 50,
+    attributionControl: { compact: true }
 });
 // The chart pane is a second map showing only the page. That gives it the same pan and pinch zoom.
 const chart = new maplibregl.Map({
@@ -53,7 +56,9 @@ const chart = new maplibregl.Map({
 });
 for (const m of [map, chart]) m.touchZoomRotate.disableRotation();
 
-const loaded = (m) => new Promise(resolve => m.once('load', resolve));
+map.once('load', () => collapseMapCredits(map));
+// 'load' would wait for the tiles, which may never come without a connection
+const loaded = (m) => new Promise(resolve => m.once('style.load', resolve));
 
 Promise.all([storage.init(), loaded(map), loaded(chart)]).then(async () => {
     const config = urlParams.get('configId') && await storage.getChartConfig(targetConfigId);
@@ -73,89 +78,60 @@ Promise.all([storage.init(), loaded(map), loaded(chart)]).then(async () => {
         drawOverlay();
     });
 
-    await populatePdfSelectorDropdown();
-    if (targetPdfName) {
-        $('pdf-dropdown-container').classList.add('hidden');
-        await loadChart();
-    } else {
-        $('target-pdf-display').textContent = 'Awaiting document selection...';
-        update();
+    if (!targetPdfName) {
+        window.location.replace(CHARTS_PAGE); // Nothing to place
+        return;
     }
+    $('chart-title').textContent = `Place ${chartTitle(targetPdfName)}`;
+    await loadChart();
 }).catch((err) => {
     console.error(err);
-    alert('The overlay editor could not be started.');
+    $('load-status').textContent = 'The chart could not be loaded.';
 });
-
-async function populatePdfSelectorDropdown() {
-    for (const name of await storage.getAllPDFNames()) {
-        pdfSelector.add(new Option(name, name, false, name === targetPdfName));
-    }
-    pdfSelector.addEventListener('change', () => {
-        targetPdfName = pdfSelector.value;
-        points = [];
-        placement = null;
-        hasSavedPlacement = false;
-        loadChart();
-    });
-}
 
 /**
  * Renders page 1 and shows it in the chart pane and, once placed, on the map
  */
 async function loadChart() {
-    const name = targetPdfName;
-    pageLoaded = false;
-    swissChart = null;
-    for (const [m, id] of [[map, LAYER_ID], [chart, CHART_ID]]) if (m.getLayer(id)) m.removeLayer(id);
-    for (const [m, id] of [[map, SOURCE_ID], [chart, CHART_ID]]) if (m.getSource(id)) m.removeSource(id);
-    $('target-pdf-display').textContent = name ? `Document: ${name}` : 'Awaiting document selection...';
+    const blob = await storage.getPDF(targetPdfName);
+    if (!blob) throw new Error(`"${targetPdfName}" is not stored on this device`);
+    const pdf = await pdfjsLib.getDocument({ data: await blob.arrayBuffer() }).promise;
+    const page = await pdf.getPage(1);
+    const size = page.getViewport({ scale: 1 });
+    const viewport = page.getViewport({ scale: RENDER_SIZE / Math.max(size.width, size.height) });
+    const canvas = document.createElement('canvas');
+    canvas.width = viewport.width;
+    canvas.height = viewport.height;
+    await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+    const detected = await detectSwissChart(page).catch((err) => {
+        console.warn('Could not read the printed coordinates:', err);
+        return null;
+    });
+
+    const url = canvas.toDataURL('image/png');
+    // Must match the main map, which also uses the unrounded page size
+    pageAspectRatio = size.width / size.height;
+
+    const pageCorners = [[0, 0], [1, 0], [1, 1], [0, 1]].map(fromPage);
+    chart.addSource(CHART_ID, { type: 'image', url, coordinates: pageCorners });
+    chart.addLayer({ id: CHART_ID, type: 'raster', source: CHART_ID, paint: { 'raster-fade-duration': 0 } });
+
+    map.addSource(SOURCE_ID, { type: 'image', url, coordinates: pageCorners });
+    map.addLayer({
+        id: LAYER_ID,
+        type: 'raster',
+        source: SOURCE_ID,
+        layout: { visibility: 'none' },
+        paint: { 'raster-opacity': 0.5 }
+    });
+    swissChart = detected;
+    if (!swissChart?.grid && mode === 'auto') mode = 'match';
+    if (!hasSavedPlacement) mode = swissChart?.grid ? 'auto' : 'match';
+    side = mode === 'match' ? 'chart' : 'map';
+    update(); // Gives the panes their final size, before a placement depends on the map center
+    pageLoaded = true;
+    showPlacement();
     update();
-    if (!name) return;
-
-    try {
-        const blob = await storage.getPDF(name);
-        if (!blob) throw new Error(`"${name}" is not in the local storage.`);
-        const pdf = await pdfjsLib.getDocument({ data: await blob.arrayBuffer() }).promise;
-        const page = await pdf.getPage(1);
-        const size = page.getViewport({ scale: 1 });
-        const viewport = page.getViewport({ scale: RENDER_SIZE / Math.max(size.width, size.height) });
-        const canvas = document.createElement('canvas');
-        canvas.width = viewport.width;
-        canvas.height = viewport.height;
-        await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
-        const detected = await detectSwissChart(page).catch((err) => {
-            console.warn('Could not read the printed coordinates:', err);
-            return null;
-        });
-        if (name !== targetPdfName) return; // Another chart was chosen in the meantime
-
-        const url = canvas.toDataURL('image/png');
-        // Must match the main map, which also uses the unrounded page size
-        pageAspectRatio = size.width / size.height;
-
-        const pageCorners = [[0, 0], [1, 0], [1, 1], [0, 1]].map(fromPage);
-        chart.addSource(CHART_ID, { type: 'image', url, coordinates: pageCorners });
-        chart.addLayer({ id: CHART_ID, type: 'raster', source: CHART_ID, paint: { 'raster-fade-duration': 0 } });
-        chart.fitBounds([pageCorners[3], pageCorners[1]], { padding: 10, animate: false });
-
-        map.addSource(SOURCE_ID, { type: 'image', url, coordinates: pageCorners });
-        map.addLayer({
-            id: LAYER_ID,
-            type: 'raster',
-            source: SOURCE_ID,
-            layout: { visibility: 'none' },
-            paint: { 'raster-opacity': 0.5 }
-        });
-        swissChart = detected;
-        if (!swissChart?.grid && mode === 'auto') mode = 'match';
-        if (!hasSavedPlacement) mode = swissChart?.grid ? 'auto' : 'match';
-        pageLoaded = true;
-        showPlacement();
-        update();
-    } catch (err) {
-        console.error(err);
-        alert(`Could not open "${name}".`);
-    }
 }
 
 // Chart pane position <-> fraction of the page
@@ -202,11 +178,13 @@ function toManual(corners) {
  * Adds one side of a landmark. Chart and map can be tapped in any order,
  * and tapping the same side again corrects it until the other side is set.
  */
-function addLandmark(side, position) {
+function addLandmark(target, position) {
     if (mode !== 'match' || !pageLoaded) return;
-    if (side === 'page' && position.some(v => v < 0 || v > 1)) return; // Next to the page
+    if (target === 'page' && position.some(v => v < 0 || v > 1)) return; // Next to the page
     if (!points.length || isComplete(points.at(-1))) points.push({});
-    points.at(-1)[side] = position;
+    points.at(-1)[target] = position;
+    // Phones show one side at a time, so switch to the one that is missing
+    if (!isComplete(points.at(-1))) side = target === 'page' ? 'map' : 'chart';
     update();
 }
 
@@ -214,16 +192,22 @@ function addLandmark(side, position) {
  * Brings the whole UI in line with the current state
  */
 function update() {
-    const isManual = mode === 'manual';
+    const needsChart = mode === 'match'; // Otherwise the map gets all the space
+    $('load-status').hidden = pageLoaded;
+    $('controls').hidden = !pageLoaded;
+    $('side-switch').hidden = !pageLoaded || !needsChart;
+    $('workspace').dataset.side = side;
+    for (const name of ['chart', 'map']) $(`side-${name}`).setAttribute('aria-pressed', side === name);
     for (const name of ['auto', 'match', 'manual']) {
-        $(`mode-${name}`).classList.toggle('active', mode === name);
+        $(`mode-${name}`).setAttribute('aria-pressed', mode === name);
         $(`${name}-controls`).classList.toggle('hidden', mode !== name);
     }
     $('mode-auto').classList.toggle('hidden', !swissChart?.grid);
-    if ($('chart').classList.toggle('hidden', isManual) !== update.wasManual) {
-        update.wasManual = isManual;
+    if ($('chart').classList.toggle('hidden', !needsChart) !== update.wasHidden) {
+        update.wasHidden = !needsChart;
         map.resize();
         chart.resize();
+        if (needsChart) chart.fitBounds([fromPage([0, 1]), fromPage([1, 0])], { padding: 10, animate: false });
     }
     drawMarkers();
     drawOverlay();
@@ -259,7 +243,7 @@ function drawOverlay() {
     const fit = getFit();
     if (pageLoaded) {
         const corners = getCorners();
-        // Keep the manual values in step, so switching to "By hand" continues from here
+        // Keep the manual values in step, so switching to manual continues from here
         if (mode !== 'manual' && corners) placement = toManual(corners);
         if (corners) map.getSource(SOURCE_ID).setCoordinates(corners);
         map.setLayoutProperty(LAYER_ID, 'visibility', corners ? 'visible' : 'none');
@@ -268,21 +252,18 @@ function drawOverlay() {
     if (placement) {
         sliderScale.value = placement.scale;
         sliderRotate.value = placement.orientation;
-        $('val-scale').textContent = placement.scale.toFixed(4);
         $('val-rotate').textContent = `${placement.orientation.toFixed(1)}°`;
     }
     $('match-status').textContent = describeMatch(fit);
     if (swissChart) {
-        $('auto-status').textContent = `Placed by the Swiss grid reference printed on the chart (1:${swissChart.scale}). ` +
-            'Check that the runway lies on the runway of the map, then save.';
+        $('auto-status').textContent = "Placed automatically from the chart's Swiss grid " +
+            `(1:${swissChart.scale.toLocaleString('de-CH')}). Check that the runways line up, then save.`;
     }
     $('undo-point-btn').disabled = $('clear-points-btn').disabled = !points.length;
     $('save-config-btn').disabled = !pageLoaded || (mode === 'match' && !fit);
 }
 
 function describeMatch(fit) {
-    if (!pageLoaded) return targetPdfName ? 'Loading chart...' : 'Choose a chart first.';
-
     const pending = points.length && !isComplete(points.at(-1)) ? points.at(-1) : null;
     if (pending) return `Now tap landmark ${points.length} on the ${pending.page ? 'map' : 'chart'}.`;
     if (!points.length && swissChart) {
@@ -322,6 +303,7 @@ function showPlacement() {
 
 function setMode(newMode) {
     mode = newMode;
+    side = mode === 'match' ? 'chart' : 'map';
     if (mode === 'manual' && pageLoaded) {
         // The chart follows the map center, so center the map on it first
         placement ||= { center: map.getCenter().toArray(), scale: 0.05, orientation: 0 };
@@ -333,6 +315,9 @@ function setMode(newMode) {
 $('mode-auto').addEventListener('click', () => setMode('auto'));
 $('mode-match').addEventListener('click', () => setMode('match'));
 $('mode-manual').addEventListener('click', () => setMode('manual'));
+for (const name of ['chart', 'map']) {
+    $(`side-${name}`).addEventListener('click', () => { side = name; update(); });
+}
 $('undo-point-btn').addEventListener('click', () => { points.pop(); update(); });
 $('clear-points-btn').addEventListener('click', () => { points = []; update(); });
 sliderScale.addEventListener('input', () => {
@@ -353,9 +338,9 @@ $('save-config-btn').addEventListener('click', async () => {
     if (grid) record.grid = grid;
     try {
         await storage.saveChartConfig(record);
-        window.location.href = '../';
+        window.location.href = `../../../?chart=${encodeURIComponent(targetConfigId)}`; // Shows it on the map
     } catch (err) {
         console.error(err);
-        alert('The overlay could not be saved.');
+        toast('The chart could not be saved. Check the free storage and try again.', { type: 'error' });
     }
 });

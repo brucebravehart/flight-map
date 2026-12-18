@@ -1,226 +1,234 @@
-body,
-html {
-  margin: 0;
-  padding: 0;
+/* Main screen. The sticky page of 100vh keeps iOS from showing a gap at the bottom of the installed app,
+   and the background matches the panels in case it still does. */
+html,
+body {
   width: 100%;
   height: 100vh;
   position: sticky;
   top: 0;
   left: 0;
   overflow: hidden;
-  background: #f00;
-  background: #1c1c1e;
-  color: #ffffff;
-  /* Uses native iOS system font tracking */
-  font-family:
-    -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background: var(--surface);
 }
 
-/* Base Fullscreen Application Manager */
-.app-viewport {
-  width: 100vw;
-  height: 100vh;
-  height: -webkit-fill-available;
-  height: 100%;
+/* In a browser tab, 100vh would reach below the toolbar and hide the buttons */
+@media (display-mode: browser) {
+  html,
+  body {
+    height: 100dvh;
+  }
+}
+
+.app {
   display: flex;
-  flex-direction: column;
+  width: 100%;
+  height: 100%;
 }
 
-/* Top Section containing Map Instance */
-.map-wrapper {
-  flex: 1; /* Automatically absorbs remaining available screen space */
+.map-area {
+  --edge: 16px;
   position: relative;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
 }
 
 #map {
-  width: 100%;
-  height: 100%;
   position: absolute;
-  top: 0;
-  left: 0;
+  inset: 0;
+  isolation: isolate;
 }
 
-#ui-layer {
+.map-status {
   position: absolute;
-  top: calc(env(safe-area-inset-top, 0px) + 15px);
-  right: 20px;
-  z-index: 10;
-  display: flex;
-  justify-content: flex-start;
-  gap: 10px;
-  /* Allows user touches to pass straight through transparent dead-zones to the map layer underneath */
-  pointer-events: none;
-}
-
-.btn {
-  background: rgba(30, 30, 30, 0.85);
-  color: #00ff00;
-  border: 1px solid #00ff00;
+  top: 50%;
+  left: 50%;
+  max-width: calc(100% - 32px);
   padding: 12px 20px;
-  border-radius: 8px;
-  font-weight: bold;
-  cursor: pointer;
-  pointer-events: auto;
-
-  /* Enhances PWA performance by eliminating standard double-tap delay in iOS Safari */
-  touch-action: manipulation;
-  -webkit-user-select: none;
-  user-select: none;
+  border-radius: var(--r-control);
+  background: var(--surface);
+  text-align: center;
+  transform: translate(-50%, -50%);
 }
 
-.btn:active {
-  background: #00ff00;
-  color: #000;
+/* Controls on the map are solid, so they stay readable on any background */
+.map-btn {
+  min-width: var(--tap-map);
+  min-height: var(--tap-map);
+  background: var(--surface);
+  box-shadow: var(--shadow);
 }
 
-/* Control Strip Hook */
-.panel-control-bar {
-  background: #1c1c1e;
-  border-top: 1px solid #3a3a3c;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  height: 36px;
-  z-index: 20;
-}
-
-.panel-toggle-btn {
-  background: transparent;
-  border: none;
-  color: #00ff00;
-  font-weight: bold;
-  font-size: 13px;
-  cursor: pointer;
-  width: 100%;
-  height: 100%;
-}
-
-/* Split Notes Desk Container */
-.notes-panel {
-  background: #1c1c1e;
-  display: flex;
-  flex-direction: column;
-  height: 40vh;
-  transition: height 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-  overflow: hidden;
-  /*position: relative;*/
-}
-
-.notes-panel.collapsed {
-  height: 0px;
-}
-
-.notes-panel textarea {
-  flex: 1;
-  background: #1c1c1e;
-  color: #fff;
-  border: none;
-  padding: 16px;
-  font-size: 16px;
-  resize: none;
-  outline: none;
-  font-family: inherit;
-  box-sizing: border-box;
-}
-
-/* Persistent Footer Bar Actions */
-.footer-navigation {
-  height: calc(44px + env(safe-area-inset-bottom, 0px));
-  background: #1c1c1e;
-  border-top: 1px solid #3a3a3c;
-  display: flex;
-  justify-content: space-around;
-  align-items: flex-start;
-  width: 100%;
-  padding-top: 10px;
-  padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
-  box-sizing: border-box;
-}
-
-.nav-arrow {
-  background: none;
-  border: none;
-  color: #00ff00;
-  font-size: 24px;
-  cursor: pointer;
-  padding: 10px 40px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 100%;
-}
-
-/* Navigation System Overlay Panel */
-.nav-drawer {
-  position: fixed;
-  top: 0;
-  right: -400px;
-  width: 280px;
-  height: 100vh;
-  background-color: rgba(28, 28, 30, 0.95);
-  backdrop-filter: blur(10px);
-  border-left: 1px solid #00ff00;
-  box-shadow: -5px 0 25px rgba(0, 0, 0, 0.5);
-  padding: 24px;
-  display: flex;
-  flex-direction: column;
-  z-index: 9999;
-  transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-.nav-drawer.open {
-  transform: translateX(-400px);
-}
-
-.drawer-header {
+.top-bar {
+  position: absolute;
+  top: calc(var(--edge) + var(--safe-top));
+  right: calc(var(--edge) + var(--safe-right));
+  left: calc(var(--edge) + var(--safe-left));
   display: flex;
   justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  pointer-events: none; /* The gaps belong to the map */
+}
+
+.data-strip,
+.gps-banner,
+.map-buttons .btn { pointer-events: auto; }
+
+.flight-info { display: flex; flex-direction: column; gap: 8px; max-width: 420px; }
+.map-buttons { display: flex; gap: 12px; }
+
+.data-strip {
+  display: flex;
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--r-control);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.data-strip > div { flex: 1; min-width: 104px; padding: 8px 14px; }
+.data-strip > div:last-child { min-width: 136px; }
+.data-strip > div + div { border-left: 1px solid var(--divider); }
+.data-strip dt { color: var(--text-2); font-size: 13px; line-height: 16px; }
+
+.data-strip dd {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 32px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.data-strip small { color: var(--text-2); font-size: 14px; font-weight: 400; }
+
+.gps-banner {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  margin-bottom: 32px;
+  gap: 4px 6px;
+  min-height: var(--tap);
+  padding: 8px 14px;
+  border-radius: var(--r-control);
+  background: var(--warn);
+  color: var(--on-accent);
+  box-shadow: var(--shadow);
+  font-weight: 600;
 }
 
-#btn-menu-close {
-  background: none;
-  border: none;
-  color: #8e8e93;
-  font-size: 20px;
-  cursor: pointer;
-}
+.gps-banner.neutral { border: 1px solid var(--border); background: var(--surface); color: var(--text); }
+.gps-banner.failure { background: var(--danger-fill); color: #fff; }
+.gps-banner .btn { margin-left: auto; border-color: #fff; background: transparent; color: inherit; }
+.gps-age { font-variant-numeric: tabular-nums; }
 
-.drawer-links {
+.notes-btn,
+.center-btn { position: absolute; }
+
+.notes-btn { bottom: calc(var(--edge) + var(--safe-bottom)); left: calc(var(--edge) + var(--safe-left)); }
+/* Above the map attribution */
+.center-btn { right: calc(var(--edge) + var(--safe-right)); bottom: calc(48px + var(--safe-bottom)); }
+.center-btn.following { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+.center-btn:disabled { border-color: var(--border); background: var(--surface); color: var(--text-2); opacity: 1; }
+
+.maplibregl-ctrl-bottom-right { right: var(--safe-right); bottom: var(--safe-bottom); }
+.maplibregl-ctrl-attrib,
+.maplibregl-ctrl-attrib a { color: #1a2129; }
+
+/* Notes share the space with the map, so the position stays visible while writing */
+.notes-panel {
   display: flex;
   flex-direction: column;
+  gap: 8px;
+  width: calc(360px + var(--safe-right));
+  padding: calc(12px + var(--safe-top)) calc(16px + var(--safe-right)) calc(16px + var(--safe-bottom)) 16px;
+  background: var(--surface);
+}
+
+.notes-panel .row { gap: 4px; }
+.notes-panel textarea { flex: 1; min-height: 0; font-size: 20px; resize: none; }
+
+/* Menu and layers */
+.scrim { position: fixed; inset: 0; z-index: 20; background: rgba(0, 0, 0, 0.45); }
+
+.sheet {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: min(360px, calc(100vw - 48px));
+  padding: calc(16px + var(--safe-top)) calc(16px + var(--safe-right)) calc(16px + var(--safe-bottom)) 16px;
+  overflow-y: auto;
+  background: var(--surface);
+  visibility: hidden;
+  transform: translateX(100%);
+  transition: transform 0.2s ease-out, visibility 0.2s;
+}
+
+.sheet.open { visibility: visible; transform: none; box-shadow: 0 0 32px rgba(0, 0, 0, 0.5); }
+.sheet nav { display: flex; flex-direction: column; gap: 12px; }
+.sheet nav .btn { justify-content: flex-start; gap: 14px; min-height: var(--tap-map); padding: 8px 12px; font-size: 18px; }
+#no-charts .btn { margin-top: 16px; }
+
+#chart-list li {
+  display: flex;
+  align-items: center;
   gap: 12px;
-}
-.drawer-links a,
-.menu-placeholder-btn {
-  text-align: left;
-  background: none;
-  border: none;
-  color: #ffffff;
-  text-decoration: none;
-  padding: 14px 16px;
-  border-radius: 8px;
-  font-size: 15px;
-  font-weight: 600;
-  cursor: pointer;
+  min-height: 72px;
+  border-top: 1px solid var(--divider);
 }
 
-.drawer-links a.active,
-.menu-placeholder-btn:active {
-  background-color: rgba(0, 255, 0, 0.1);
-  color: #00ff00;
-}
+#chart-list label { display: flex; flex: 1; align-items: center; gap: 12px; min-width: 0; cursor: pointer; }
+#chart-list label span { min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
 
-.update-banner {
-  display: none;
+#btn-menu { position: relative; }
+
+.update-dot {
   position: absolute;
-  bottom: 20px;
-  right: 20px;
-  background: #1c1c1e;
-  border: 1px solid #00ff00;
-  padding: 15px;
-  border-radius: 8px;
-  z-index: 10000;
+  top: -6px;
+  right: -6px;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--on-accent);
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.update-hint { margin-left: auto; color: var(--accent); font-size: 14px; }
+
+@media (orientation: portrait) {
+  .app { flex-direction: column; }
+  .notes-panel { width: 100%; height: 40%; padding-top: 12px; }
+}
+
+/* Phones, upright or turned: icons only, the names stay readable for screen readers */
+@media (max-width: 600px), (max-height: 500px) {
+  .map-buttons .map-btn { padding: 0; }
+  .map-buttons .map-btn span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+/* Phones */
+@media (max-width: 600px) {
+  .map-area { --edge: 12px; }
+  .top-bar { flex-direction: column; align-items: stretch; }
+  .flight-info { max-width: none; }
+  .data-strip > div,
+  .data-strip > div:last-child { min-width: 0; padding: 6px 10px; }
+  .data-strip dd { font-size: 22px; line-height: 28px; }
+  .map-buttons { align-self: flex-end; }
+  .notes-panel { height: 50%; }
+}
+
+@media (max-height: 500px) and (orientation: landscape) {
+  .notes-panel { width: calc(300px + var(--safe-right)); }
 }

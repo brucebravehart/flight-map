@@ -3,63 +3,38 @@
 
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport"
-        content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-    <title>FlightTrack Setup</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>Setup – FlightTrack</title>
+    <meta name="theme-color" content="#0f1419">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <link rel="stylesheet" href="../theme.css">
     <link rel="stylesheet" href="style.css">
 </head>
 
 <body>
-
-    <div class="setup-card">
-        <header class="setup-header">
+    <main class="page setup">
+        <header>
+            <img src="../img/icon192.png" alt="" width="72" height="72">
             <h1>FlightTrack</h1>
-            <p>System Initialisation & Permissions</p>
+            <p class="secondary-text">Set up in under a minute</p>
         </header>
 
-        <div class="step-container" id="step-identity">
-            <div class="step-badge">1</div>
-            <div class="step-content">
-                <h3>Pilot Profile</h3>
-                <div class="form-group">
-                    <input type="text" id="username" placeholder="Enter Callsign (e.g., N12345)" autocomplete="off">
-                </div>
-            </div>
-            <div class="status-indicator"></div>
-        </div>
+        <section class="card">
+            <h2>Location</h2>
+            <p id="location-status" class="secondary-text" role="status">Shows your position on the map.</p>
+            <button id="btn-location" class="btn" type="button" data-icon="locate">Allow location</button>
+        </section>
 
-        <div class="step-container" id="step-location">
-            <div class="step-badge">2</div>
-            <div class="step-content">
-                <h3>Telemetry & GNSS</h3>
-                <button id="btn-location" class="action-btn">Grant Location Access</button>
-            </div>
-            <div class="status-indicator"></div>
-        </div>
+        <section class="card">
+            <h2>Charts (optional)</h2>
+            <p class="secondary-text">Add approach charts as PDF. You place them on the map next.</p>
+            <ul id="chart-list"></ul>
+            <button id="btn-charts" class="btn" type="button" data-icon="plus">Add charts</button>
+            <input id="chart-input" type="file" accept="application/pdf" multiple hidden>
+        </section>
 
-        <div class="step-container" id="step-charts">
-            <div class="step-badge">3</div>
-            <div class="step-content">
-                <h3>Aviation Charts (Optional)</h3>
-                <p style="font-size: 11px; color: #8e8e93; margin-bottom: 8px;">Import PDF terminal charts or
-                    sectionals.</p>
-
-                <label for="setup-pdf-input" class="action-btn" style="display: inline-block; text-align: center;">
-                    Select PDF Charts
-                </label>
-                <input type="file" id="setup-pdf-input" accept="application/pdf" multiple style="display: none;" />
-
-                <ul id="chart-list"
-                    style="list-style: none; margin-top: 10px; padding: 0; font-size: 13px; color: #00ff00; text-align: left;">
-                </ul>
-            </div>
-            <div class="status-indicator"></div>
-        </div>
-
-        <button id="btn-finish" class="finish-btn" disabled>
-            <span>Finish Setup & Launch Map</span>
-        </button>
-    </div>
+        <button id="btn-finish" class="btn primary" type="button">Open map</button>
+    </main>
 
     <script type="module" src="app.js"></script>
 </body>

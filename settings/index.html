@@ -3,47 +3,37 @@
 
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Settings</title>
-    <link rel="stylesheet" href="style.css">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>Settings – FlightTrack</title>
+    <meta name="theme-color" content="#0f1419">
+    <link rel="stylesheet" href="../theme.css">
 </head>
 
 <body>
-    <div class="settings-container">
-        <div class="settings-header">
-            <button id="back-btn" class="btn-icon" aria-label="Go back">←</button>
+    <main class="page">
+        <header class="page-header">
+            <a class="btn quiet back" href="../" data-icon="back">Map</a>
             <h1>Settings</h1>
-        </div>
+        </header>
 
-        <div class="settings-options">
-            <div class="setting-item">
-                <span class="setting-title">Document Overview</span>
-                <a id="document-overview-btn" class="btn-secondary" href="./documents/">Manage</a>
+        <section class="card row">
+            <div class="grow">
+                <h2>Charts</h2>
+                <p class="secondary-text">Add, place and delete your approach charts.</p>
             </div>
+            <a class="btn" href="./documents/">Open</a>
+        </section>
 
-            <div class="setting-item">
-                <span class="setting-title">Aircraft</span>
-                <button class="btn-secondary">Configure</button>
+        <section class="card row">
+            <div class="grow">
+                <h2>App update</h2>
+                <p id="update-status" class="secondary-text" role="status">FlightTrack</p>
             </div>
+            <button id="update-btn" class="btn" type="button">Check for update</button>
+        </section>
+    </main>
 
-            <div class="setting-item">
-                <span class="setting-title">Overlayed Documents</span>
-                <a class="btn-secondary" href="./overlays/">View</a>
-            </div>
-
-            <hr class="divider">
-
-            <div class="setting-item update-section">
-                <div class="update-info">
-                    <span class="setting-title">App Updates</span>
-                    <p id="update-status">Your app is up to date.</p>
-                </div>
-                <button id="update-btn" class="btn-primary">Check for Update</button>
-            </div>
-        </div>
-    </div>
-
-    <script src="app.js"></script>
+    <script type="module" src="app.js"></script>
 </body>
 
 </html>

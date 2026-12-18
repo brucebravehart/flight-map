@@ -3,68 +3,63 @@
 
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Aviation PWA - Align Chart</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>Place chart – FlightTrack</title>
+    <meta name="theme-color" content="#1a2129">
     <link href="https://unpkg.com/maplibre-gl@4.5.0/dist/maplibre-gl.css" rel="stylesheet" />
+    <link rel="stylesheet" href="../../../theme.css">
+    <link rel="stylesheet" href="style.css">
     <script src="https://unpkg.com/maplibre-gl@4.5.0/dist/maplibre-gl.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" crossorigin="anonymous"></script>
-
-    <link rel="stylesheet" href="style.css">
 </head>
 
 <body>
+    <aside class="panel">
+        <h1 id="chart-title">Place chart</h1>
+        <p id="load-status" class="secondary-text" role="status">Loading chart…</p>
 
-    <aside class="control-panel">
-        <div>
-            <h2 id="chart-title">Align Chart</h2>
-            <p class="subtitle" id="target-pdf-display">Resolving configurations...</p>
-        </div>
+        <div id="controls" class="controls" hidden>
+            <div class="segmented" role="group" aria-label="How to place the chart">
+                <button id="mode-auto" type="button">Automatic</button>
+                <button id="mode-match" type="button">Landmarks</button>
+                <button id="mode-manual" type="button">Manual</button>
+            </div>
 
-        <hr style="border-color: #2d3748;">
+            <div id="auto-controls">
+                <p id="auto-status"></p>
+            </div>
 
-        <div class="control-group" id="pdf-dropdown-container">
-            <label for="pdf-selector">Select Target PDF Document</label>
-            <select id="pdf-selector">
-                <option value="">-- Choose a Saved Chart --</option>
-            </select>
-        </div>
+            <div id="match-controls">
+                <p id="match-status" role="status"></p>
+                <div class="button-row">
+                    <button id="undo-point-btn" class="btn" type="button">Undo last</button>
+                    <button id="clear-points-btn" class="btn" type="button">Clear all</button>
+                </div>
+            </div>
 
-        <div class="mode-switch">
-            <button id="mode-auto" class="btn" type="button">Automatic</button>
-            <button id="mode-match" class="btn" type="button">Match landmarks</button>
-            <button id="mode-manual" class="btn" type="button">By hand</button>
-        </div>
-
-        <div id="auto-controls" class="control-group">
-            <div class="tip-box" id="auto-status"></div>
-        </div>
-
-        <div id="match-controls" class="control-group">
-            <div class="tip-box" id="match-status"></div>
-            <div class="button-row">
-                <button id="undo-point-btn" class="btn btn-small" type="button">Undo last</button>
-                <button id="clear-points-btn" class="btn btn-small" type="button">Clear all</button>
+            <div id="manual-controls">
+                <p>Move the map under the chart. This is only a rough placement, landmarks are more accurate.</p>
+                <label for="slider-scale">Size</label>
+                <input type="range" id="slider-scale" min="0.001" max="0.5" step="0.0001" value="0.015">
+                <label for="slider-rotate">Rotation <span id="val-rotate" class="secondary-text">0.0°</span></label>
+                <input type="range" id="slider-rotate" min="-180" max="180" step="0.1" value="0">
             </div>
         </div>
 
-        <div id="manual-controls" class="control-group">
-            <div class="tip-box">Pan the map to move the chart. This is only a rough placement, match landmarks for an
-                accurate one.</div>
-            <label for="slider-scale">Scale (Size Span)</label>
-            <input type="range" id="slider-scale" min="0.001" max="0.5" step="0.0001" value="0.015">
-            <div class="val-display" id="val-scale">0.0150</div>
-            <label for="slider-rotate">Rotation (Orientation)</label>
-            <input type="range" id="slider-rotate" min="-180" max="180" step="0.1" value="0">
-            <div class="val-display" id="val-rotate">0.0°</div>
+        <div class="actions">
+            <a class="btn" href="../../documents/">Cancel</a>
+            <button id="save-config-btn" class="btn primary" type="button" disabled>Save</button>
         </div>
-
-        <button id="save-config-btn" class="btn btn-primary">💾 Save Configuration</button>
-        <a href="./../" class="btn btn-secondary">⬅ Cancel & Exit</a>
     </aside>
 
-    <main class="workspace">
-        <div id="chart" class="map-viewport"></div>
-        <div id="map" class="map-viewport"></div>
+    <main id="workspace" class="workspace" data-side="map">
+        <div id="chart" class="pane"></div>
+        <div id="map" class="pane"></div>
+        <!-- Phones only have space for one of the two -->
+        <div id="side-switch" class="segmented side-switch" role="group" aria-label="Shown side" hidden>
+            <button id="side-chart" type="button">Chart</button>
+            <button id="side-map" type="button">Map</button>
+        </div>
     </main>
 
     <script type="module" src="app.js"></script>
