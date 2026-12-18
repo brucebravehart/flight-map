@@ -6,6 +6,8 @@ import { longestRunway } from './airfields.js';
 import {
     bearing, densityAltitude, distance, formatClock, formatIcaoPosition, isInside, isNight, isaTemperature, normalize, sunTimes, windTriangle
 } from './nav.js';
+import { describeWeatherIssues } from './weather.js';
+import { format } from './../units.js';
 
 const DAY = 86400000;
 const CONTINGENCY = 0.05;
@@ -151,7 +153,7 @@ export function findOpenPoints(flight = app.flight) {
     const ground = flight.highestGround?.key === getRouteKey(flight) ? flight.highestGround.value : null;
     if (ground !== null && flight.altitude < ground + 1000) {
         const height = flight.altitude - ground;
-        add('plan', height < 0 ? `Planned altitude is below the terrain (${Math.ceil(ground / 100) * 100} ft)` : `Only ${Math.floor(height / 100) * 100} ft above the highest ground`, true);
+        add('plan', height < 0 ? `Planned altitude is below the terrain (${format('altitude', ground, { step: 100, round: Math.ceil })})` : `Only ${format('altitude', height, { step: 100, round: Math.floor })} above the highest ground`, true);
     }
     const day = new Date(flight.offBlock);
     if (plan.arrival) {
@@ -163,7 +165,7 @@ export function findOpenPoints(flight = app.flight) {
     const age = flight.briefing ? (Date.now() - Date.parse(flight.briefing.loaded)) / 3600000 : null;
     if (age === null) add('brief', 'Weather not loaded');
     else if (age > 3) add('brief', `Weather is ${Math.round(age)} hours old`);
-    for (const issue of flight.briefing?.issues || []) add('brief', issue);
+    for (const issue of flight.briefing ? describeWeatherIssues(flight.briefing) : []) add('brief', issue);
     for (const { id, name } of OFFICIAL_CHECKS) {
         const checked = flight.checks[id];
         if (!checked) add('brief', `${name} not checked`, id === 'notam');
@@ -171,13 +173,13 @@ export function findOpenPoints(flight = app.flight) {
     }
 
     if (flight.fuelOnBoard === null) add('preflight', 'Fuel on board not entered');
-    else if (plan.fuel?.margin < 0) add('preflight', `${Math.ceil(-plan.fuel.margin)} l of fuel are missing`, true);
+    else if (plan.fuel?.margin < 0) add('preflight', `${format('fuel', -plan.fuel.margin, { round: Math.ceil })} of fuel are missing`, true);
     if (aircraft?.usableFuel && flight.fuelOnBoard > aircraft.usableFuel) add('preflight', 'More fuel entered than the tanks hold', true);
     if (aircraft && flight.fuelOnBoard !== null) {
         if (!balance) add('preflight', 'Mass and balance data of the aircraft is missing');
         else {
             if (!balance.hasLoad) add('preflight', 'No load entered, not even the pilot');
-            if (aircraft.mtom && balance.takeoff.mass > aircraft.mtom) add('preflight', `${Math.ceil(balance.takeoff.mass - aircraft.mtom)} kg too heavy for take-off`, true);
+            if (aircraft.mtom && balance.takeoff.mass > aircraft.mtom) add('preflight', `${format('mass', balance.takeoff.mass - aircraft.mtom, { round: Math.ceil })} too heavy for take-off`, true);
             if (balance.overloaded.length) add('preflight', `Too much load: ${balance.overloaded.map(s => s.name).join(', ')}`, true);
             const states = [balance.takeoff, balance.landing, balance.zeroFuel].filter(Boolean);
             if (states.some(s => s.isInside === false)) add('preflight', 'Center of gravity or mass outside the limits', true);
@@ -187,7 +189,7 @@ export function findOpenPoints(flight = app.flight) {
     for (const which of ['departure', 'destination']) {
         const r = computeRunway(which, flight);
         if (r?.needed && r.runway && r.needed > r.runway.length) {
-            add('preflight', `${r.field.ident}: runway may be too short (${Math.round(r.needed)} m needed, ${r.runway.length} m available)`, true);
+            add('preflight', `${r.field.ident}: runway may be too short (${format('length', r.needed, { round: Math.ceil })} needed, ${format('length', r.runway.length, { round: Math.floor })} available)`, true);
         }
     }
     for (const defect of (aircraft?.defects || []).filter(d => !d.resolved)) add('preflight', `Open defect: ${defect.text}`, true);

@@ -9,10 +9,16 @@
     <link rel="stylesheet" href="../../theme.css">
     <style>
         .card > * + * { margin-top: 12px; }
-        .entry { display: grid; grid-template-columns: 1fr 1fr 1fr 48px; align-items: end; gap: 8px; }
+        .entry { display: grid; grid-template-columns: 1fr 1fr 1fr 48px; gap: 8px; }
         .entry.pair { grid-template-columns: 1fr 1fr 48px; }
         .entry.defect { grid-template-columns: 1fr auto; align-items: center; }
         textarea { font-size: 16px; }
+        .entry { align-items: start; }
+        .entry > .btn { margin-top: 24px; }
+        .save-bar { position: sticky; bottom: 0; padding-bottom: calc(16px + var(--safe-bottom)); border-top: 1px solid var(--border); }
+        .save-bar > * + * { margin-top: 0; }
+        .save-bar > p { flex: 1 1 100%; }
+        .save-bar > p:empty { display: none; }
     </style>
 </head>
 
@@ -21,6 +27,7 @@
         <header class="page-header">
             <a id="back" class="btn quiet back" href="../../" data-icon="back">Map</a>
             <h1 id="title">Aircraft</h1>
+            <button id="btn-units" class="btn" type="button" data-icon="units">Units</button>
         </header>
         <div id="content"></div>
     </main>

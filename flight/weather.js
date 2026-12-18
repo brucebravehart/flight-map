@@ -1,6 +1,7 @@
 // METARs (VATSIM's mirror of the real reports) and the forecast of Open-Meteo. Both may be read by web apps.
 
 import { FEET, normalize } from './nav.js';
+import { format, formatNumber, unitOf } from './../units.js';
 
 // Pressure levels and their height in the standard atmosphere, in feet
 const LEVELS = [[1000, 364], [950, 1773], [925, 2500], [900, 3243], [850, 4781], [800, 6394], [700, 9882], [600, 13801], [500, 18289]];
@@ -113,13 +114,22 @@ export function findWeatherIssues({ visibility, ceiling, lowCloud, precipitation
     return [
         hasThunderstorm && 'thunderstorms',
         visibility !== null && visibility < 5000 && `visibility ${formatVisibility(visibility)}`,
-        ceiling != null && ceiling < 1500 && `ceiling ${ceiling} ft`,
+        ceiling != null && ceiling < 1500 && `ceiling ${format('altitude', ceiling)}`,
         lowCloud > 70 && `low cloud ${lowCloud}%`,
         precipitation >= 0.5 && 'rain',
-        gust >= 25 && `gusts ${gust} kt`
+        gust >= 25 && `gusts ${format('speed', gust)}`
     ].filter(Boolean);
 }
 
-export const formatVisibility = (meters) => (meters >= 10000 ? '10 km or more' : meters >= 5000 ? `${Math.round(meters / 1000)} km` : `${Math.round(meters / 100) * 100} m`);
+// Texts are made when they are shown, because the units can change
+export function describeWeatherIssues({ metars = [], forecasts = [] }) {
+    return [
+        ...metars.map(m => [m.ident, findWeatherIssues({ ...m, gust: m.wind?.gust })]),
+        ...forecasts.map(f => [`Forecast ${f.name}`, findWeatherIssues({ ...f, gust: f.surfaceWind.gust })])
+    ].filter(([, list]) => list.length).map(([name, list]) => `${name}: ${list.join(', ')}`);
+}
+
+const formatMiles = (miles) => (miles >= 6 ? '6 mi or more' : `${miles.toFixed(1)} mi`);
+export const formatVisibility = (meters) => (unitOf('distance') === 'mi' ? formatMiles(meters / 1609.344) : meters >= 10000 ? '10 km or more' : meters >= 5000 ? `${Math.round(meters / 1000)} km` : `${Math.round(meters / 100) * 100} m`);
 export const formatWind = ({ dir, speed, gust }) => (speed === 0 ? 'calm'
-    : `${dir === null ? 'variable' : `${String(dir || 360).padStart(3, '0')}°`} ${speed} kt${gust > speed ? `, gusts ${gust}` : ''}`);
+    : `${dir === null ? 'variable' : `${String(dir || 360).padStart(3, '0')}°`} ${format('speed', speed)}${gust > speed ? `, gusts ${formatNumber('speed', gust)}` : ''}`);

@@ -4,8 +4,9 @@ import { button, h, toast } from './../ui.js';
 import { describeSurface } from './airfields.js';
 import { buildFlightPlanText, computePlan, OFFICIAL_CHECKS } from './calculations.js';
 import { app, events, getField, updateFlight } from './context.js';
-import { formatClock, formatDistance, sunTimes, windComponents } from './nav.js';
-import { fetchForecast, fetchMetars, findWeatherIssues, formatVisibility, formatWind } from './weather.js';
+import { formatClock, sunTimes, windComponents } from './nav.js';
+import { format, formatNumber } from './../units.js';
+import { describeWeatherIssues, fetchForecast, fetchMetars, formatVisibility, formatWind } from './weather.js';
 
 export function renderBrief(root, signal) {
     if (app.flight.route.length < 2) {
@@ -57,14 +58,10 @@ export async function loadBriefing() {
 
         const reports = metars.value || [];
         const rows = (forecasts.value || []).map((f, i) => f && { name: points[i].name, ...f }).filter(Boolean);
-        const issues = [
-            ...reports.map(m => [m.ident, findWeatherIssues({ ...m, gust: m.wind?.gust })]),
-            ...rows.map(f => [`Forecast ${f.name}`, findWeatherIssues({ ...f, gust: f.surfaceWind.gust })])
-        ].filter(([, list]) => list.length).map(([name, list]) => `${name}: ${list.join(', ')}`);
         const at = (i) => forecasts.value?.[i] || null;
         const briefing = {
             loaded: new Date().toISOString(),
-            metars: reports, forecasts: rows, issues,
+            metars: reports, forecasts: rows,
             places: { departure: at(0), destination: at(2) },
             qnh: reports[0]?.qnh ?? at(0)?.qnh ?? null
         };
@@ -87,12 +84,13 @@ function renderWeather(root) {
     const reload = button(briefing ? 'Update weather' : 'Load weather', { className: briefing ? '' : 'primary', onClick: loadBriefing });
     if (!briefing) return root.replaceChildren(h('div', { class: 'card' }, h('h3', {}, 'Weather'), reload));
     const minutes = Math.round((Date.now() - Date.parse(briefing.loaded)) / 60000);
+    const issues = describeWeatherIssues(briefing);
     root.replaceChildren(
         h('div', { class: 'card' },
             h('h3', {}, 'Weather'),
             h('p', { class: minutes > 180 ? 'error-text' : 'secondary-text' }, minutes < 2 ? 'Loaded just now' : `Loaded ${minutes < 120 ? `${minutes} min` : `${Math.round(minutes / 60)} hours`} ago`),
-            briefing.issues.length
-                ? h('ul', { class: 'issue-list' }, briefing.issues.map(text => h('li', { class: 'caution' }, text)))
+            issues.length
+                ? h('ul', { class: 'issue-list' }, issues.map(text => h('li', { class: 'caution' }, text)))
                 : h('p', {}, 'No low visibility, low cloud, rain, strong gusts or thunderstorms in this data.'),
             reload),
         h('div', { class: 'card' },
@@ -101,7 +99,7 @@ function renderWeather(root) {
                 h('b', {}, `${m.ident}, ${formatClock(m.time)} UTC`),
                 h('span', {}, [
                     m.wind && `Wind ${formatWind(m.wind)}`, m.visibility !== null && formatVisibility(m.visibility),
-                    m.ceiling !== null ? `ceiling ${m.ceiling} ft` : 'no ceiling', m.temperature !== null && `${m.temperature} °C`, m.qnh && `QNH ${m.qnh}`
+                    m.ceiling !== null ? `ceiling ${format('altitude', m.ceiling)}` : 'no ceiling', m.temperature !== null && `${m.temperature} °C`, m.qnh && `QNH ${m.qnh}`
                 ].filter(Boolean).join(', ')),
                 h('code', {}, m.raw)))) : h('p', { class: 'secondary-text' }, 'No reports near these airfields.')),
         h('div', { class: 'card' },
@@ -109,9 +107,9 @@ function renderWeather(root) {
             briefing.forecasts.length ? h('ul', { class: 'plain-list' }, briefing.forecasts.map(f => h('li', {},
                 h('b', {}, `${f.name}, ${formatClock(f.time)} UTC`),
                 h('span', {}, [
-                    `Ground wind ${formatWind(f.surfaceWind)}`, f.wind && `${app.flight.altitude} ft ${formatWind(f.wind)}`,
+                    `Ground wind ${formatWind(f.surfaceWind)}`, f.wind && `${format('altitude', app.flight.altitude)} ${formatWind(f.wind)}`,
                     f.visibility !== null && formatVisibility(f.visibility), `low cloud ${f.lowCloud}%`, `mid cloud ${f.midCloud}%`,
-                    f.precipitation > 0 ? `rain ${f.precipitation} mm/h` : 'dry', f.freezingLevel !== null && `0 °C at ${f.freezingLevel} ft`
+                    f.precipitation > 0 ? `rain ${f.precipitation} mm/h` : 'dry', f.freezingLevel !== null && `0 °C at ${format('altitude', f.freezingLevel)}`
                 ].filter(Boolean).join(', '))))) : h('p', { class: 'secondary-text' }, 'No forecast for this time, it reaches about 15 days ahead.'),
             h('p', { class: 'small secondary-text' }, 'Computer model of Open-Meteo, not an aviation forecast. Valleys and fog can be very different.'))
     );
@@ -163,22 +161,20 @@ function createAirfieldCards() {
  */
 export function createFieldDetails(airfield, wind) {
     return [
-        airfield.elevation !== null && h('p', { class: 'secondary-text' }, `Elevation ${airfield.elevation} ft`),
+        airfield.elevation !== null && h('p', { class: 'secondary-text' }, `Elevation ${format('altitude', airfield.elevation)}`),
         h('ul', { class: 'plain-list' }, airfield.runways.map(r => h('li', {},
             h('b', {}, `Runway ${r.ends.map(e => e.ident).join('/')}`),
-            h('span', {}, `${r.length} × ${r.width} m, ${describeSurface(r.surface)}`),
+            h('span', {}, `${formatNumber('length', r.length)} × ${format('length', r.width)}, ${describeSurface(r.surface)}`),
             wind && r.ends.filter(e => e.heading !== null).map((end) => {
                 const { headwind, crosswind } = windComponents(end.heading, wind);
                 return h('span', { class: headwind < -0.5 ? 'secondary-text' : '' },
-                    `${end.ident}: ${headwind < -0.5 ? 'tailwind' : 'headwind'} ${Math.abs(Math.round(headwind))} kt, crosswind ${Math.abs(Math.round(crosswind))} kt`);
+                    `${end.ident}: ${headwind < -0.5 ? 'tailwind' : 'headwind'} ${format('speed', Math.abs(headwind))}, crosswind ${format('speed', Math.abs(crosswind))}`);
             })))),
         airfield.frequencies.length > 0 && h('p', {}, airfield.frequencies.map(f => `${f.name || f.type} ${f.mhz.toFixed(3)}`).join(', ')),
         airfield.link && h('a', { href: /^https?:/.test(airfield.link) ? airfield.link : `https://${airfield.link}`, target: '_blank', rel: 'noopener' }, 'Website'),
         h('p', { class: 'small secondary-text' }, 'From OurAirports, not official. Check the AIP.')
     ];
 }
-
-export const describeDistance = (nm) => `${formatDistance(nm)} NM`;
 
 function renderFiling(root) {
     const { flight } = app;

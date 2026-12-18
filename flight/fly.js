@@ -6,11 +6,13 @@ import { findAirspacesAt, findCrossings, formatLimits, isInAirspace, samplesAhea
 import { computePlan, findOpenPoints } from './calculations.js';
 import { app, createFlight, events, getAircraft, getField, openFlight, updateFlight } from './context.js';
 import { openDebrief } from './log.js';
-import { bearing, destination, distance, FEET, formatClock, formatDirection, formatDistance, formatDuration, turn } from './nav.js';
+import { bearing, destination, distance, FEET, formatClock, formatDirection, formatDuration, turn } from './nav.js';
 import { finishNotes } from './notes.js';
 import { createChecklists } from './preflight.js';
 import { FlightRecorder } from './recorder.js';
+import { createReadyCard, loadTerrain } from './prepare.js';
 import { getElevation } from './terrain.js';
+import { format, formatNumber } from './../units.js';
 
 const KNOTS = 1.94384;
 const CHECK_INTERVAL = 4000; // ms between searches for airspaces and terrain
@@ -29,7 +31,10 @@ const snoozed = new Map(); // Alert key -> time until it stays quiet
 let tab = 'route';
 
 export async function setupFly() {
-    if (app.flight.status === 'flying') recorder = await FlightRecorder.resume();
+    if (app.flight.status === 'flying') {
+        recorder = await FlightRecorder.resume();
+        loadTerrain();
+    }
     $('alert-ok').addEventListener('click', () => {
         if (currentAlert) snoozed.set(currentAlert.key, Date.now() + SNOOZE);
         currentAlert?.onConfirm?.();
@@ -116,17 +121,17 @@ export async function onGps(state) {
     }
 }
 
-function renderStrip() {
+export function renderStrip() {
     update($('nav-strip'), { hidden: !isFlying() });
     if (!isFlying()) return;
     const guidance = getGuidance();
     const set = (id, text) => update($(id), { textContent: String(text ?? '--') });
     set('nav-next', guidance?.target.to.name);
     set('nav-bearing', guidance?.left !== undefined ? `${formatDirection(guidance.bearing)}°` : null);
-    set('nav-distance', guidance?.left !== undefined ? formatDistance(guidance.left) : null);
+    set('nav-distance', guidance?.left !== undefined ? formatNumber('distance', guidance.left) : null);
     set('nav-time', guidance?.minutes != null ? formatDuration(guidance.minutes) : null);
     const height = isCurrent() ? recorder?.height : null;
-    set('nav-height', height != null ? Math.max(0, Math.round(height / 50) * 50) : null);
+    set('nav-height', height != null ? formatNumber('altitude', Math.max(0, height), { step: 50 }) : null);
 }
 
 // --- Warnings ---
@@ -170,7 +175,7 @@ async function checkAlerts() {
 }
 
 function describeTerrain(ground, seconds) {
-    const height = `${Math.round(ground / 100) * 100} ft`;
+    const height = format('altitude', ground, { step: 100 });
     return seconds < 10 ? `Terrain close: ${height}` : `Terrain ahead: ${height} in ${Math.round(seconds / 10) * 10} s`;
 }
 
@@ -224,7 +229,8 @@ export function renderFly(root, signal) {
             h('p', { class: 'secondary-text' }, (count => (count ? `${count} open point${count > 1 ? 's' : ''} in Preflight.` : 'No open points.'))(findOpenPoints().length)),
             h('p', { class: 'small secondary-text' }, 'Keep the app open and the screen on, otherwise nothing is recorded. Warnings help, but never replace looking out, the official chart and your own navigation.'),
             button('Start flight', { className: 'primary', iconName: 'plane', onClick: startFlight })));
-    root.append(tabs, content, control);
+    // Goes away when the flight starts
+    root.append(tabs, content, ...(isFlying() ? [] : [createReadyCard(signal, true)]), control);
     select();
     renderControl();
     events.addEventListener('flight', () => { refresh(); renderControl(); }, { signal });
@@ -271,11 +277,11 @@ function createRouteView() {
     const burned = aircraft?.fuelFlow && start ? (aircraft.taxiFuel || 0) + (flight.times.takeoff ? ((now - Date.parse(flight.times.takeoff)) / 3600000) * aircraft.fuelFlow : 0) : 0;
     const endName = (guidance.target.index < 0 ? guidance.target.to : flight.route.at(-1)).name;
     views.push(h('div', { class: 'card' },
-        row(`Distance to ${endName}`, guidance.totalLeft === undefined ? '--' : `${formatDistance(guidance.totalLeft)} NM`),
+        row(`Distance to ${endName}`, guidance.totalLeft === undefined ? '--' : format('distance', guidance.totalLeft)),
         row('Arrival', guidance.totalMinutes == null ? '--' : `${formatClock(now + guidance.totalMinutes * 60000)} UTC`),
         plan.arrival && start && row('Planned arrival', `${formatClock(Date.parse(start) + plan.minutes * 60000)} UTC`),
         flight.times.takeoff && row('In the air', formatDuration((now - Date.parse(flight.times.takeoff)) / 60000)),
-        flight.fuelOnBoard !== null && aircraft?.fuelFlow && start && row('Fuel, calculated', `${Math.max(0, Math.round(flight.fuelOnBoard - burned))} l`),
+        flight.fuelOnBoard !== null && aircraft?.fuelFlow && start && row('Fuel, calculated', format('fuel', Math.max(0, flight.fuelOnBoard - burned))),
         flight.direct && button('Back to the route', { onClick: () => updateFlight({ direct: null }) })));
     if (flight.route.length > 1) {
         views.push(h('ol', { class: 'card leg-list' }, flight.route.slice(1).map((waypoint, i) => {
@@ -285,7 +291,7 @@ function createRouteView() {
             return h('li', { class: isActive ? 'active' : '' },
                 h('span', { class: 'grow' }, h('b', {}, waypoint.name),
                     h('small', { class: 'secondary-text' }, [
-                        `${formatDistance(leg.distance)} NM`, leg.magneticHeading !== undefined && `MH ${formatDirection(leg.magneticHeading)}°`,
+                        format('distance', leg.distance), leg.magneticHeading !== undefined && `MH ${formatDirection(leg.magneticHeading)}°`,
                         leg.minutes && formatDuration(leg.minutes), field?.frequencies.slice(0, 2).map(f => f.mhz.toFixed(3)).join(' / ')
                     ].filter(Boolean).join(', '))),
                 button('Direct', { onClick: () => flyDirect(waypoint) }));
@@ -310,10 +316,10 @@ function createNearestView() {
         return h('li', {},
             h('span', { class: 'grow' },
                 h('b', {}, `${airfield.ident} ${airfield.name}`),
-                h('span', {}, `${formatDirection(bearing(fix, airfield))}°T, ${formatDistance(d)} NM`),
+                h('span', {}, `${formatDirection(bearing(fix, airfield))}°T, ${format('distance', d)}`),
                 h('small', { class: 'secondary-text' }, [
-                    runway ? `${runway.length} m ${describeSurface(runway.surface)}` : 'runway unknown',
-                    airfield.elevation !== null && `${airfield.elevation} ft`,
+                    runway ? `${format('length', runway.length)} ${describeSurface(runway.surface)}` : 'runway unknown',
+                    airfield.elevation !== null && format('altitude', airfield.elevation),
                     airfield.frequencies.slice(0, 2).map(f => `${f.type} ${f.mhz.toFixed(3)}`).join(', ')
                 ].filter(Boolean).join(', '))),
             button('Direct', { onClick: () => flyDirect({ name: airfield.ident, lng: airfield.lng, lat: airfield.lat, fieldId: airfield.id }) }));

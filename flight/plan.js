@@ -8,9 +8,10 @@ import { createChart } from './charts.js';
 import {
     addToRoute, app, createFlight, emitData, events, getField, getRouteName, openFlight, setRoute, toWaypoint, updateFlight
 } from './context.js';
-import { distance, formatClock, formatDirection, formatDistance, formatDuration, parsePosition } from './nav.js';
-import { storeRouteOffline } from './offline.js';
+import { distance, formatClock, formatDirection, formatDuration, parsePosition } from './nav.js';
+import { createReadyCard } from './prepare.js';
 import { getProfile } from './terrain.js';
+import { format, formatNumber, toUnit, unitField, unitOf } from './../units.js';
 import { fetchForecast, formatWind } from './weather.js';
 
 let profile = { key: null, samples: null }; // Also "loading", the promise of the samples
@@ -43,20 +44,20 @@ export function renderPlan(root, signal) {
                     updateFlight({ aircraftId: id, loads: {} });
                 })
                 : h('a', { class: 'btn primary', href: './settings/aircraft/' }, 'Add your aircraft'),
-            field('Altitude', flight.altitude, v => updateFlight({ altitude: v || 0 }), { type: 'number', unit: 'ft', step: 100 }),
+            unitField('Altitude', 'altitude', flight.altitude, v => updateFlight({ altitude: v || 0 }), { step: unitOf('altitude') === 'm' ? 50 : 100 }),
             alternate,
             h('details', { class: 'wide' },
                 h('summary', {}, 'Wind and variation'),
                 h('p', { class: 'secondary-text small' }, 'The forecast wind is loaded automatically. Enter your own wind to replace it.'),
                 h('div', { class: 'fields' },
                     field('Wind from', wind.dir, dir => setWind({ dir }), { type: 'number', unit: '°T', max: 360 }),
-                    field('Wind speed', wind.speed, speed => setWind({ speed }), { type: 'number', unit: 'kt' }),
+                    unitField('Wind speed', 'speed', wind.speed, speed => setWind({ speed })),
                     field('Variation, east positive', flight.variation, (v) => {
                         localStorage.setItem('flighttrack_variation', v ?? 0);
                         updateFlight({ variation: v ?? 0 });
                     }, { type: 'number', unit: '°', min: -180 })
                 ))),
-        results
+        results, createReadyCard(signal, false)
     );
 
     const refresh = () => {
@@ -178,7 +179,7 @@ function renderAlternate(root) {
     const destination = route.at(-1);
     if (route.length < 2) return root.replaceChildren();
     const near = app.fields.nearest(destination, 8, f => f.ident !== destination.name && (longestRunway(f)?.length ?? 0) >= 400);
-    const options = near.map(({ airfield, distance: d }) => [airfield.id, `${airfield.ident} ${airfield.name}, ${formatDistance(d)} NM`]);
+    const options = near.map(({ airfield, distance: d }) => [airfield.id, `${airfield.ident} ${airfield.name}, ${format('distance', d)}`]);
     if (alternate && !near.some(n => n.airfield.id === alternate.fieldId)) options.unshift([alternate.fieldId, alternate.name]);
     root.replaceChildren(selectField('Alternate', alternate?.fieldId, [['', 'None'], ...options], (id) => {
         const record = app.fields.all.find(f => f.id === id);
@@ -234,11 +235,11 @@ function renderResults(root) {
     }
     const plan = computePlan();
     const row = (label, value) => h('div', { class: 'value-row' }, h('span', {}, label), h('b', {}, value));
-    const liters = (value) => `${value.toFixed(0)} l`;
+    const liters = (value) => format('fuel', value);
     const { fuel } = plan;
     const cards = [h('div', { class: 'card' },
         h('h3', {}, 'Flight'),
-        row('Distance', `${formatDistance(plan.distance)} NM`),
+        row('Distance', format('distance', plan.distance)),
         plan.minutes ? row('Time', formatDuration(plan.minutes)) : h('p', { class: 'secondary-text' }, 'Choose an aircraft with a cruise speed to get times and fuel.'),
         plan.arrival && row('Arrival', `${formatClock(plan.arrival)} UTC`),
         plan.minutes && h('p', { class: 'small secondary-text' }, flight.manualWind ? `Your wind: ${formatWind(flight.manualWind)}`
@@ -250,13 +251,12 @@ function renderResults(root) {
             row('Taxi and climb', liters(fuel.taxi)), row('Trip', liters(fuel.trip)), row('Contingency 5%', liters(fuel.contingency)),
             row(flight.alternate ? `Alternate ${flight.alternate.name}` : 'Alternate', liters(fuel.alternate)),
             row(`Final reserve ${fuel.reserveMinutes} min`, liters(fuel.reserve)),
-            h('div', { class: 'value-row total' }, h('span', {}, 'Minimum'), h('b', {}, `${Math.ceil(fuel.required)} l`))));
+            h('div', { class: 'value-row total' }, h('span', {}, 'Minimum'), h('b', {}, format('fuel', fuel.required, { round: Math.ceil })))));
     }
     if (plan.minutes) cards.push(createNavLog(plan));
     cards.push(createTerrainCard(), createAirspaceCard());
     cards.push(h('div', { class: 'button-row' },
-        button('Print', { onClick: () => window.print() }),
-        button('Store for offline', { iconName: 'download', onClick: e => storeRouteOffline(e.currentTarget) })));
+        button('Print', { onClick: () => window.print() })));
     root.replaceChildren(...cards);
 }
 
@@ -265,11 +265,11 @@ function createNavLog(plan) {
     return h('div', { class: 'card nav-log' },
         h('h3', {}, 'Legs'),
         h('table', {},
-            h('thead', {}, h('tr', {}, ['To', 'MH', 'NM', 'GS', 'Time', 'ETA'].map(t => h('th', { scope: 'col' }, t)))),
+            h('thead', {}, h('tr', {}, ['To', 'MH', unitOf('distance'), `GS ${unitOf('speed')}`, 'Time', 'ETA'].map(t => h('th', { scope: 'col' }, t)))),
             h('tbody', {}, plan.legs.map(leg => h('tr', {},
                 h('th', { scope: 'row' }, leg.to.name),
-                cell(`${formatDirection(leg.magneticHeading)}°`), cell(formatDistance(leg.distance)),
-                cell(Math.round(leg.groundSpeed)), cell(formatDuration(leg.minutes)), cell(formatClock(leg.eta)))))));
+                cell(`${formatDirection(leg.magneticHeading)}°`), cell(formatNumber('distance', leg.distance)),
+                cell(formatNumber('speed', leg.groundSpeed)), cell(formatDuration(leg.minutes)), cell(formatClock(leg.eta)))))));
 }
 
 function createTerrainCard() {
@@ -283,24 +283,25 @@ function createTerrainCard() {
     }
     const highest = known.reduce((a, b) => (b.ground > a.ground ? b : a));
     const clearance = altitude - highest.ground;
-    const feet = (value) => Math.round(value / 100) * 100;
+    const height = (value) => format('altitude', value, { step: 100 });
     card.append(
         h('p', { class: clearance < 1000 ? 'error-text' : '' }, clearance < 0
-            ? `The planned altitude is below the highest ground (${feet(highest.ground)} ft).`
-            : `Highest ground ${feet(highest.ground)} ft, clearance ${feet(clearance)} ft at ${formatDistance(highest.d)} NM.`),
+            ? `The planned altitude is below the highest ground (${height(highest.ground)}).`
+            : `Highest ground ${height(highest.ground)}, clearance ${height(clearance)} at ${format('distance', highest.d)}.`),
         createChart({
-            title: 'Highest ground within 0.5 NM of the route and planned altitude in feet',
+            title: `Highest ground within 0.5 NM of the route and planned altitude in ${unitOf('altitude')}`,
             series: [
-                { kind: 'area', points: samples.map(s => [s.d, s.ground]) },
-                { points: [[0, altitude], [samples.at(-1).d, altitude]] }
+                { kind: 'area', points: samples.map(s => [toUnit('distance', s.d), s.ground === null ? null : toUnit('altitude', s.ground)]) },
+                { points: [0, samples.at(-1).d].map(d => [toUnit('distance', d), toUnit('altitude', altitude)]) }
             ],
             yMin: 0,
-            describe: (x) => {
+            describe: (position) => {
+                const x = position / toUnit('distance', 1);
                 const s = samples.reduce((a, b) => (Math.abs(b.d - x) < Math.abs(a.d - x) ? b : a));
-                return `${s.d.toFixed(1)} NM: ground ${s.ground === null ? 'unknown' : `${feet(s.ground)} ft, clearance ${feet(altitude - s.ground)} ft`}`;
+                return `${toUnit('distance', s.d).toFixed(1)} ${unitOf('distance')}: ground ${s.ground === null ? 'unknown' : `${height(s.ground)}, clearance ${height(altitude - s.ground)}`}`;
             },
             hint: 'Line: planned altitude. Area: ground. Tap for values.',
-            formatX: x => `${x} NM`
+            formatX: x => `${x} ${unitOf('distance')}`
         }),
         known.length < samples.length && h('p', { class: 'error-text small' }, 'Parts of the terrain are unknown.') || '',
         h('p', { class: 'small secondary-text' }, 'Ground without obstacles and trees. Peaks can be higher than shown.')

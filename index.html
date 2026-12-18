@@ -39,33 +39,34 @@
 
             <div class="top-bar">
                 <div class="flight-info">
-                    <dl class="data-strip">
+                    <dl id="data-strip" class="data-strip">
                         <div>
                             <dt>GS</dt>
-                            <dd><span id="value-speed">--</span> <small>kt</small></dd>
+                            <dd><span id="value-speed">--</span> <small data-unit="speed">kt</small></dd>
                         </div>
                         <div>
                             <dt>TRK</dt>
                             <dd><span id="value-track">--</span><small>°T</small></dd>
                         </div>
                         <div>
-                            <dt>GPS ALT</dt>
-                            <dd><span id="value-altitude">--</span> <small>ft</small></dd>
+                            <dt>GPS ALT<i id="gps-dot" class="gps-dot" aria-hidden="true"></i></dt>
+                            <dd><span id="value-altitude">--</span> <small data-unit="altitude">ft</small></dd>
                         </div>
                     </dl>
+                    <p id="gps-note" class="gps-note" role="status" hidden></p>
                     <button id="nav-strip" class="data-strip nav-strip" type="button" hidden>
                         <span><small>NEXT</small><b id="nav-next">--</b></span>
                         <span><small>BRG °T</small><b id="nav-bearing">--</b></span>
-                        <span><small>NM</small><b id="nav-distance">--</b></span>
+                        <span><small data-unit="distance">NM</small><b id="nav-distance">--</b></span>
                         <span><small>TIME</small><b id="nav-time">--</b></span>
-                        <span><small>ft AGL</small><b id="nav-height">--</b></span>
+                        <span><small><span data-unit="altitude">ft</span> AGL</small><b id="nav-height">--</b></span>
                     </button>
                     <div id="flight-alert" class="gps-banner" hidden>
                         <span id="alert-text" role="alert"></span>
                         <button id="alert-ok" class="btn" type="button">OK</button>
                     </div>
                     <div id="gps-banner" class="gps-banner" hidden>
-                        <span id="gps-message" role="status"></span>
+                        <span id="gps-message" role="alert"></span>
                         <span id="gps-age" class="gps-age"></span>
                         <button id="btn-gps-help" class="btn" type="button">How to fix</button>
                     </div>
@@ -134,6 +135,7 @@
         <nav>
             <a class="btn quiet" href="./settings/documents/" data-icon="chart">Charts</a>
             <a class="btn quiet" href="./settings/aircraft/" data-icon="plane">Aircraft</a>
+            <button id="btn-units" class="btn quiet" type="button" data-icon="units">Units</button>
             <a class="btn quiet" href="./settings/" data-icon="settings">Settings<span id="update-hint"
                     class="update-hint" hidden>Update ready</span></a>
         </nav>

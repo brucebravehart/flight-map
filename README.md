@@ -13,6 +13,8 @@ This is both a website and Progressive Web-App (PWA) to plan and execute flights
 - Typed and handwritten notes, with finger, Apple Pencil or any other pen
 - Flight recording with replay, logbook, GPX and CSV export
 - Backup of all data except the PDF charts
+- Aviation, metric or imperial units
+- Reset that deletes all data on the device
 - Open Source Vector Map
 - GPS Tracking
 - Adding Charts to the app in PDF Format
@@ -24,7 +26,8 @@ The app is not a certified navigation device. Official sources and the flight ma
 
 ## Saving battery
 
-The app only works when something changes. Keep it that way when adding functions:
+Everything for the flight is loaded on the ground, in Preflight or before Start flight (see `flight/prepare.js`).
+In flight the app only works when something changes. Keep it that way when adding functions:
 
 - The map is only drawn again when it has to. The aircraft is a marker on top of it, and the map follows in steps.
 - Below the ICAO chart the base map is switched off while the chart covers it completely.

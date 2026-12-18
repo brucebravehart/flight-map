@@ -119,7 +119,6 @@ export function isInside({ lng, lat }, polygon) {
 
 const pad = (value, length = 2) => String(Math.floor(value)).padStart(length, '0');
 export const formatDirection = (d) => pad(Math.round(normalize(d)) || 360, 3);
-export const formatDistance = (nm) => (nm < 9.95 ? nm.toFixed(1) : String(Math.round(nm)));
 
 // 10:05
 export function formatClock(date) {

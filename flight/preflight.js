@@ -5,6 +5,8 @@ import { computeBalance, computePlan, computeRunway, findOpenPoints, SURFACE_NAM
 import { createChart } from './charts.js';
 import { app, events, getAircraft, updateFlight } from './context.js';
 import { formatDuration } from './nav.js';
+import { createReadyCard } from './prepare.js';
+import { format, formatNumber, toUnit, unitField, unitOf } from './../units.js';
 
 const PHASE_NAMES = { plan: 'Plan', brief: 'Brief', preflight: 'Preflight' };
 
@@ -18,13 +20,13 @@ export function renderPreflight(root, signal) {
     const loading = h('div', { class: 'card', id: 'loading' },
         h('h3', {}, 'Fuel and load'),
         h('div', { class: 'fields' },
-            field('Fuel on board', flight.fuelOnBoard, v => updateFlight({ fuelOnBoard: v }), { type: 'number', unit: 'l' }),
+            unitField('Fuel on board', 'fuel', flight.fuelOnBoard, v => updateFlight({ fuelOnBoard: v })),
             field('Persons on board', flight.persons, v => updateFlight({ persons: Math.max(1, v || 1) }), { type: 'number', step: 1, min: 1 }),
-            (aircraft?.stations || []).map((station, i) => field(station.name, flight.loads[i], v => updateFlight({ loads: { ...flight.loads, [i]: v } }),
-                { type: 'number', unit: station.max ? `kg, max. ${station.max}` : 'kg' }))));
+            (aircraft?.stations || []).map((station, i) => unitField(station.name, 'mass', flight.loads[i],
+                v => updateFlight({ loads: { ...flight.loads, [i]: v } }), { note: station.max ? `, max. ${formatNumber('mass', station.max, { round: Math.floor })}` : '' }))));
 
     root.append(
-        points, loading, balance, runways,
+        points, createReadyCard(signal, true), loading, balance, runways,
         h('div', { class: 'card' },
             h('h3', {}, 'Pilot'),
             h('p', { class: 'secondary-text' }, 'Illness, medication, stress, alcohol, fatigue, eating: is everything fine?'),
@@ -68,22 +70,22 @@ function createBalanceCard() {
         return card;
     }
     const row = (name, state) => state && h('tr', { class: state.isInside === false ? 'error-text' : '' },
-        h('th', { scope: 'row' }, name), h('td', {}, `${Math.round(state.mass)} kg`), h('td', {}, `${state.arm.toFixed(3)} m`),
+        h('th', { scope: 'row' }, name), h('td', {}, format('mass', state.mass)), h('td', {}, format('arm', state.arm)),
         h('td', {}, state.isInside === null ? '--' : state.isInside ? 'Inside' : 'Outside'));
     card.append(h('table', {},
         h('thead', {}, h('tr', {}, ['', 'Mass', 'Arm', 'Limits'].map(t => h('th', { scope: 'col' }, t)))),
         h('tbody', {}, row('Take-off', balance.takeoff), row('Landing', balance.landing), row('Zero fuel', balance.zeroFuel))));
-    if (aircraft.mtom) card.append(h('p', { class: 'secondary-text' }, `Maximum take-off mass ${aircraft.mtom} kg`));
+    if (aircraft.mtom) card.append(h('p', { class: 'secondary-text' }, `Maximum take-off mass ${format('mass', aircraft.mtom)}`));
     if (aircraft.envelope?.length > 2) {
         card.append(createChart({
-            title: 'Envelope of the aircraft, arm in meters and mass in kilograms',
-            series: [{ kind: 'envelope', points: aircraft.envelope }],
-            markers: [['Take-off', balance.takeoff], ['Zero fuel', balance.zeroFuel]].map(([label, s]) => ({ x: s.arm, y: s.mass, label })),
+            title: `Envelope of the aircraft, arm in ${unitOf('arm')} and mass in ${unitOf('mass')}`,
+            series: [{ kind: 'envelope', points: aircraft.envelope.map(([arm, mass]) => [toUnit('arm', arm), toUnit('mass', mass)]) }],
+            markers: [['Take-off', balance.takeoff], ['Zero fuel', balance.zeroFuel]].map(([label, s]) => ({ x: toUnit('arm', s.arm), y: toUnit('mass', s.mass), label })),
             height: 190,
-            formatX: x => `${x} m`
+            formatX: x => `${x} ${unitOf('arm')}`
         }));
     }
-    if (plan.fuel?.endurance) card.append(h('p', {}, `Endurance ${formatDuration(plan.fuel.endurance)}, ${Math.round(plan.fuel.atLanding)} l left at landing`));
+    if (plan.fuel?.endurance) card.append(h('p', {}, `Endurance ${formatDuration(plan.fuel.endurance)}, ${format('fuel', plan.fuel.atLanding)} left at landing`));
     return card;
 }
 
@@ -100,9 +102,9 @@ function createRunwayCard() {
             h('b', {}, `${which === 'departure' ? 'Take-off' : 'Landing'} ${r.field.ident}`),
             selectField('Surface', r.surface, SURFACE_NAMES.map(s => [s, s]), s => updateFlight({ surface: { ...app.flight.surface, [which]: s } })),
             h('p', {}, r.densityAltitude === null ? 'Load the weather to get the density altitude.'
-                : `Density altitude ${Math.round(r.densityAltitude / 10) * 10} ft (${r.temperature} °C, QNH ${r.qnh})`),
-            h('p', { class: isShort ? 'error-text' : '' }, r.needed ? `Needed about ${Math.round(r.needed)} m` : 'Enter the AFM distances of the aircraft.',
-                r.runway && `, longest runway ${r.runway.length} m`)));
+                : `Density altitude ${format('altitude', r.densityAltitude, { step: 10 })} (${r.temperature} °C, QNH ${r.qnh})`),
+            h('p', { class: isShort ? 'error-text' : '' }, r.needed ? `Needed about ${format('length', r.needed)}` : 'Enter the AFM distances of the aircraft.',
+                r.runway && `, longest runway ${format('length', r.runway.length)}`)));
     }
     card.append(h('p', { class: 'small secondary-text' },
         'Estimate to 50 ft without wind and slope, with the factors of the UK CAA Safety Sense Leaflet 7 and a margin of 33% for take-off and 43% for landing. The AFM is binding. Shifted thresholds are not considered.'));

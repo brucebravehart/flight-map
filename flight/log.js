@@ -6,6 +6,7 @@ import { createChart } from './charts.js';
 import { app, getAircraft, getPilot, getRouteName } from './context.js';
 import { createInkImage } from './ink.js';
 import { formatClock, formatDuration, isNight } from './nav.js';
+import { format, toUnit, unitField, unitOf } from './../units.js';
 
 const DAY = 86400000;
 let openFlightRecord = null; // Shown in the debriefing, the list otherwise
@@ -103,7 +104,7 @@ async function renderDebrief(root, flight) {
             h('div', { class: 'fields' },
                 timeField('Off-block', 'offBlock'), timeField('Take-off', 'takeoff'), timeField('Landing', 'landing'), timeField('On-block', 'onBlock'),
                 field('Landings', flight.landings, v => save({ landings: v || 0 }), { type: 'number', step: 1 }),
-                field('Fuel used', flight.fuelUsed, v => save({ fuelUsed: v }), { type: 'number', unit: 'l' })),
+                unitField('Fuel used', 'fuel', flight.fuelUsed, v => save({ fuelUsed: v }))),
             h('p', { class: 'small secondary-text' }, 'Take-off and landing are detected from the speed. Touch-and-goes are not counted, correct them here.')),
         comparison,
         h('div', { class: 'card stack' },
@@ -151,9 +152,9 @@ function createComparison(flight) {
             h('tbody', {},
                 row('In the air', text(plan.minutes), text(inAir)),
                 row('Block time', '--', text(block)),
-                row('Fuel', plan.fuel ? `${Math.round(plan.fuel.taxi + plan.fuel.trip)} l` : '--', flight.fuelUsed === null ? '--' : `${flight.fuelUsed} l`),
-                row('Fuel per hour', aircraft?.fuelFlow ? `${aircraft.fuelFlow} l` : '--',
-                    flight.fuelUsed && block > 0 ? `${(flight.fuelUsed / (block / 60)).toFixed(1)} l` : '--'))),
+                row('Fuel', plan.fuel ? format('fuel', plan.fuel.taxi + plan.fuel.trip) : '--', flight.fuelUsed === null ? '--' : format('fuel', flight.fuelUsed)),
+                row('Fuel per hour', aircraft?.fuelFlow ? format('fuel', aircraft.fuelFlow) : '--',
+                    flight.fuelUsed && block > 0 ? format('fuel', flight.fuelUsed / (block / 60)) : '--'))),
         isOdd && h('p', { class: 'error-text' }, 'On-block is before off-block.') || ''
     ];
 }
@@ -202,12 +203,12 @@ function createReplay(points) {
         slider.value = x;
         charts.forEach(c => c.select(x));
     };
-    const chart = (title, index, unit) => {
+    const chart = (title, index, quantity) => {
         if (points.every(p => p[index] === null)) return null;
         const c = createChart({
             title, yMin: index === 4 ? 0 : undefined, height: 120, onSelect: select,
-            series: [{ points: thin.map(p => [minute(p), p[index]]) }],
-            describe: (x) => { const p = at(x); return `${formatClock(p[0])} UTC: ${p[index] === null ? 'unknown' : `${p[index]} ${unit}`}`; },
+            series: [{ points: thin.map(p => [minute(p), p[index] === null ? null : toUnit(quantity, p[index])]) }],
+            describe: (x) => { const p = at(x); return `${formatClock(p[0])} UTC: ${p[index] === null ? 'unknown' : format(quantity, p[index])}`; },
             hint: 'Tap or drag to replay', formatX: x => `${x} min`
         });
         charts.push(c);
@@ -235,7 +236,7 @@ function createReplay(points) {
         }
     });
     return h('div', { class: 'card' }, h('div', { class: 'row' }, play, slider),
-        chart('GPS altitude', 3, 'ft'), chart('Ground speed', 4, 'kt'));
+        chart(`GPS altitude (${unitOf('altitude')})`, 3, 'altitude'), chart(`Ground speed (${unitOf('speed')})`, 4, 'speed'));
 }
 
 function exportGpx(flight, points) {

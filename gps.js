@@ -5,6 +5,7 @@ const MAX_AGE = 5000; // ms, an older position counts as lost
 const REFRESH_AGE = 2500; // ms, ask actively when no update came for this long
 const MAX_ERROR = 50; // m, a less accurate position gets a warning
 const LONG_LOST = 60000; // ms, from then on asking less often is enough
+export const LONG_TROUBLE = 60000; // ms without a connection, before it matters on the ground
 // On the ground the GPS is switched off between single checks
 const PARKED_AFTER = 120000; // ms without moving
 const PARKED_CHECK = 30000;
@@ -15,7 +16,8 @@ export class GpsTracker {
     /**
      * @param {Function} onChange - Called with every new position, and when its age matters:
      *   status: 'searching' | 'live' | 'inaccurate' | 'lost' | 'parked' | 'denied' | 'unsupported'
-     *   fix: the last position or null, age: its age in ms, track: degrees true or null if unknown
+     *   fix: the last position or null, age: its age in ms, track: degrees true or null if unknown,
+     *   trouble: for how many ms there has been no connection
      * @param {Function} isNeeded - Returns true while every position counts, also without moving and in the background
      */
     constructor(onChange, isNeeded) {
@@ -29,6 +31,7 @@ export class GpsTracker {
         this.parked = false;
         this.rest = null; // Where and since when the aircraft stands: { lng, lat, since }
         this.timer = null;
+        this.troubleSince = null;
         document.addEventListener('visibilitychange', () => {
             if (!document.hidden) this.start(); // Location may also have been allowed in the settings meanwhile
             else if (!this.isNeeded()) this._stop();
@@ -40,6 +43,7 @@ export class GpsTracker {
         this.denied = false;
         this.parked = false;
         this.rest = null;
+        this.troubleSince = null;
         this._watch();
         this._emit();
     }
@@ -115,19 +119,22 @@ export class GpsTracker {
     }
 
     // Exactly one timer, for the next moment at which something changes
-    _schedule(age) {
+    _schedule(age, trouble = 0) {
         clearTimeout(this.timer);
-        if (!this.fix || this.denied || (document.hidden && !this.isNeeded())) return;
+        if (this.denied || (document.hidden && !this.isNeeded())) return;
         const wait = (ms, action) => { this.timer = setTimeout(action, ms); };
         const emit = () => this._emit();
-        if (this.parked) {
+        if (!this.fix) {
+            if (trouble < LONG_TROUBLE) wait(LONG_TROUBLE - trouble + 10, emit);
+        } else if (this.parked) {
             wait(PARKED_CHECK, () => { this._refresh(); this._schedule(); });
         } else if (age < REFRESH_AGE) {
             wait(REFRESH_AGE - age + 10, () => { this._refresh(); this._schedule(REFRESH_AGE); });
         } else if (age < MAX_AGE) {
             wait(MAX_AGE - age + 10, emit);
         } else {
-            wait(age < LONG_LOST ? 1000 : 10000, () => { this._refresh(); emit(); }); // The age is shown
+            // In flight the age is shown
+            wait(age > LONG_LOST ? 10000 : this.isNeeded() ? 1000 : 5000, () => { this._refresh(); emit(); });
         }
     }
 
@@ -143,8 +150,10 @@ export class GpsTracker {
         else if (this.fix.accuracy > MAX_ERROR) status = 'inaccurate';
         // Measured against the last position, so a lost aircraft keeps the direction it was flying
         const hasTrack = this.track && this.fix.time - this.track.time <= MAX_AGE;
-        this._schedule(age);
-        this.onChange({ status, age, fix: this.fix, track: hasTrack ? this.track.value : null });
+        this.troubleSince = ['lost', 'searching'].includes(status) ? this.troubleSince ?? now : null;
+        const trouble = this.troubleSince === null ? 0 : now - this.troubleSince;
+        this._schedule(age, trouble);
+        this.onChange({ status, age, fix: this.fix, track: hasTrack ? this.track.value : null, trouble });
     }
 }
 

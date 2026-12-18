@@ -126,6 +126,19 @@ body { display: flex; flex-direction: column; }
 
 .gps-banner.neutral { border: 1px solid var(--border); background: var(--surface); color: var(--text); }
 .gps-banner.failure { background: var(--danger-fill); color: #fff; }
+.gps-dot { display: inline-block; width: 9px; height: 9px; margin-left: 8px; border-radius: 50%; background: var(--warn); }
+.gps-dot.ok { background: var(--ok); }
+.gps-dot.off { background: var(--text-2); }
+.gps-note {
+  align-self: flex-start;
+  padding: 2px 10px;
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text-2);
+  box-shadow: var(--shadow);
+  font-size: 13px;
+  line-height: 20px;
+}
 .gps-banner .btn { margin-left: auto; border-color: #fff; background: transparent; color: inherit; }
 .gps-age { font-variant-numeric: tabular-nums; }
 
@@ -309,10 +322,6 @@ body { display: flex; flex-direction: column; }
 .side-panel details .fields { margin-top: 8px; }
 .runway { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; border-top: 1px solid var(--divider); }
 
-.segmented { display: flex; border: 1px solid var(--border); border-radius: var(--r-control); background: var(--raised); overflow: hidden; }
-.segmented button { flex: 1; min-height: var(--tap); padding: 0 8px; border: 0; background: transparent; color: var(--text); font: 600 15px/1.2 var(--font); cursor: pointer; }
-.segmented button:focus-visible { outline-offset: -3px; }
-.segmented button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
 
 /* Next waypoint */
 .nav-strip { padding: 0; color: var(--text); font-family: var(--font); text-align: left; cursor: pointer; }
@@ -466,6 +475,7 @@ body { display: flex; flex-direction: column; }
   .toasts,
   .side-panel > .row,
   .side-panel .btn,
+  .ready-card,
   .side-panel .search { display: none !important; }
   .app { display: block; }
   .side-panel,

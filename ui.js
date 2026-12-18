@@ -19,6 +19,7 @@ const ICONS = {
     up: '<path d="m6 15 6-6 6 6"/>',
     down: '<path d="m6 9 6 6 6-6"/>',
     download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
+    units: '<path d="M3 8h18v8H3zM7 8v3M11 8v4M15 8v3M19 8v4"/>',
     warning: '<path d="M12 4 2.500 20h19zM12 10v5M12 17.500v.1"/>'
 };
 
@@ -63,15 +64,59 @@ export function h(tag, props = {}, ...children) {
 }
 
 /**
+ * Reads a number the way people write it: 2.05, 2,05, 1'157 or 1.157,5
+ * @returns {number|null} null for an empty text, NaN if it is no number
+ */
+export function parseNumber(text) {
+    let value = text.replace(/[\s'’]/g, '').replace(/^[−–]/, '-');
+    if (!value) return null;
+    // With both signs, the last one is the decimal sign
+    if (value.includes('.') && value.includes(',')) value = value.replaceAll(value.lastIndexOf(',') > value.lastIndexOf('.') ? '.' : ',', '');
+    value = value.replace(',', '.');
+    return /^-?(\d+\.?\d*|\.\d+)$/.test(value) ? Number(value) : NaN;
+}
+
+/**
+ * Shows a message below a labeled input, an empty one removes it
+ */
+export function setFieldError(label, message) {
+    label.querySelector('.field-error')?.remove();
+    const input = label.querySelector('input, select, textarea');
+    input.removeAttribute('aria-invalid');
+    if (message) {
+        input.setAttribute('aria-invalid', 'true');
+        label.append(h('small', { class: 'field-error error-text', role: 'alert' }, message));
+    }
+}
+
+/**
  * Labeled input. onChange gets the value: a number or null for type "number", otherwise the text.
+ * Numbers use a text input, because number inputs give no value at all for a comma in the wrong language.
  */
 export function field(label, value, onChange, { type = 'text', unit, ...props } = {}) {
+    const isNumber = type === 'number';
+    const { min, max, step, ...others } = { min: 0, ...props };
+    const readNumber = () => {
+        const number = parseNumber(input.value);
+        const message = Number.isNaN(number) ? 'This is not a number'
+            : number === null ? ''
+                : number < min ? `At least ${min}`
+                    : number > max ? `At most ${max}`
+                        : step === 1 && !Number.isInteger(number) ? 'Only whole numbers' : '';
+        setFieldError(root, message);
+        root.querySelector('.field-error')?.classList.add('unreadable');
+        if (!message && number !== null) input.value = number; // Shows how it was understood
+        onChange(message ? null : number);
+    };
     const input = h('input', {
-        type, value: value ?? '', ...(type === 'number' && { inputMode: 'decimal', step: 'any', min: 0 }), enterKeyHint: 'done', ...props,
+        type: isNumber ? 'text' : type, value: value ?? '', enterKeyHint: 'done',
+        // The number pad of phones has no minus
+        ...(isNumber ? { inputMode: min >= 0 ? 'decimal' : 'text', autocomplete: 'off', ...others } : props),
         onkeydown: (e) => { if (e.key === 'Enter') input.blur(); }, // Closes the keyboard on the screen
-        onchange: () => onChange(type === 'number' ? (input.value === '' ? null : input.valueAsNumber) : input.value)
+        onchange: () => (isNumber ? readNumber() : onChange(input.value))
     });
-    return h('label', { class: 'field' }, h('span', {}, label, unit && ` (${unit})`), input);
+    const root = h('label', { class: 'field' }, h('span', {}, label, unit && ` (${unit})`), input);
+    return root;
 }
 
 // options: [[value, text], ...]
@@ -173,6 +218,12 @@ export function perFrame(callback) {
         });
     };
 }
+
+// On touch screens a tap on a button can leave the cursor in the input, which then never reports its value
+document.addEventListener('click', (e) => {
+    const input = document.activeElement;
+    if (input?.matches('input, textarea') && e.target.closest?.('button, a, summary')) input.blur();
+}, true);
 
 // iOS only shows the pressed state of buttons if someone listens for touches
 document.addEventListener('touchstart', () => { }, { passive: true });

@@ -5,12 +5,15 @@ import { downloadSwissAirspaces, parseOpenAir } from './../flight/airspaces.js';
 import { getPilot, savePilot } from './../flight/context.js';
 import { StorageManager } from './../storageManager.js';
 import { button, confirmDialog, downloadFile, field, h, toast } from './../ui.js';
+import { createUnitsForm, getUnits, setUnits } from './../units.js';
 
 const $ = (id) => document.getElementById(id);
 const BACKUP_STORES = ['aircraft', 'flights', 'tracks', 'logbook', 'chart_configs', 'ink'];
 const storage = new StorageManager();
 
 renderPilot();
+$('reset-btn').addEventListener('click', reset);
+$('units').append(createUnitsForm());
 try {
     await storage.init();
     await renderData();
@@ -82,11 +85,36 @@ function renderBackup() {
             button('Save backup', {
                 iconName: 'download', onClick: async () => {
                     const data = Object.fromEntries(await Promise.all(BACKUP_STORES.map(async s => [s, await storage.getAll(s)])));
-                    const text = JSON.stringify({ app: 'FlightTrack', version: 1, saved: new Date().toISOString(), pilot: getPilot(), data });
+                    const text = JSON.stringify({ app: 'FlightTrack', version: 1, saved: new Date().toISOString(), pilot: getPilot(), units: getUnits(), data });
                     downloadFile(`flighttrack-${new Date().toISOString().slice(0, 10)}.json`, text, 'application/json');
                 }
             }),
             button('Restore backup', { onClick: () => input.click() }), input));
+}
+
+async function reset() {
+    const isFlying = (await storage.getAll('flights').catch(() => [])).some(f => f.status === 'flying');
+    if (!await confirmDialog({
+        title: 'Delete all data?',
+        text: `${isFlying ? 'A flight is being recorded right now. ' : ''}Aircraft, flights, tracks, logbook, notes, pilot data, charts, stored maps and settings are ` +
+            'deleted from this device. This cannot be undone. Save a backup first if you want to keep anything.',
+        confirm: 'Delete everything', danger: true
+    })) return;
+    $('reset-btn').disabled = true;
+    try {
+        await storage.deleteAll();
+        // Other apps on the same address keep their data. The program itself stays, so this works without a connection.
+        for (const saved of [localStorage, sessionStorage]) {
+            Object.keys(saved).filter(key => key.startsWith('flighttrack_')).forEach(key => saved.removeItem(key));
+        }
+        await Promise.all(['flight-tracker-tiles', 'flight-tracker-charts'].map(name => globalThis.caches?.delete(name)));
+        const isInstalled = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+        location.replace(isInstalled ? '../setup/' : '../');
+    } catch (err) {
+        console.error(err);
+        toast('Not everything could be deleted. Close all other windows of the app and try again.', { type: 'error' });
+        $('reset-btn').disabled = false;
+    }
 }
 
 async function restore(file) {
@@ -101,6 +129,7 @@ async function restore(file) {
             for (const record of backup.data[store] || []) await storage.put(store, record);
         }
         savePilot({ ...getPilot(), ...backup.pilot });
+        if (backup.units) setUnits(backup.units);
         location.reload();
     } catch (err) {
         console.error(err);

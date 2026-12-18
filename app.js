@@ -1,15 +1,16 @@
 import { airspacesToGeoJson } from './flight/airspaces.js';
 import { renderBrief } from './flight/brief.js';
 import { app, events, loadContext } from './flight/context.js';
-import { onGps, renderFly, setupFly } from './flight/fly.js';
+import { onGps, renderFly, renderStrip, setupFly } from './flight/fly.js';
 import { renderLog } from './flight/log.js';
 import { closeMapCard, openMapCard } from './flight/mapCard.js';
 import { loadInk, setupNotes } from './flight/notes.js';
 import { renderPlan } from './flight/plan.js';
 import { renderPreflight } from './flight/preflight.js';
-import { GpsTracker } from './gps.js';
+import { GpsTracker, LONG_TROUBLE } from './gps.js';
 import { MapManager } from './mapManager.js';
 import { StorageManager } from './storageManager.js';
+import { format, formatNumber, onUnitsChange, openUnits, showUnits } from './units.js';
 import { button, confirmDialog, h, toast, update } from './ui.js';
 
 const $ = (id) => document.getElementById(id);
@@ -66,6 +67,7 @@ events.addEventListener('flight', () => {
     const { route, activeLeg, direct, status } = app.flight;
     mapUI.setRoute(route, activeLeg, direct, status === 'flying');
     if (status === 'flying' && gps?.parked) gps.start();
+    else if (app.gps) showPosition(app.gps); // Problems matter more in flight
     updateScreen();
 });
 try {
@@ -84,6 +86,16 @@ gps = new GpsTracker((state) => {
     updateScreen();
 }, isFlying);
 gps.start();
+
+for (const id of ['btn-units', 'data-strip']) $(id).addEventListener('click', () => { closeSheets(); openUnits(); });
+showUnits();
+onUnitsChange(() => {
+    showUnits();
+    if (app.gps) showPosition(app.gps);
+    renderStrip();
+    mapUI.setAirspaces(airspacesToGeoJson(app.airspaces));
+    showPhase(phase, !$('phase-panel').hidden);
+});
 
 $('btn-center').addEventListener('click', () => {
     if (gps.parked) gps.start();
@@ -104,7 +116,7 @@ $('btn-gps-help').addEventListener('click', async () => {
 
 // --- Position ---
 
-function showPosition({ status, age, fix, track }) {
+function showPosition({ status, age, fix, track, trouble }) {
     const isCurrent = status === 'live' || status === 'inaccurate';
     mapUI.setAircraft(fix && { ...fix, track, isStale: !isCurrent });
 
@@ -112,23 +124,33 @@ function showPosition({ status, age, fix, track }) {
     const show = (id, value, format) => {
         update($(id), { textContent: String(isCurrent && value !== null ? format(value) : '--') });
     };
-    show('value-speed', fix?.speed ?? null, v => Math.round(v * 1.94384));
+    show('value-speed', fix?.speed ?? null, v => formatNumber('speed', v * 1.94384));
     show('value-track', track, v => String(Math.round(v) % 360 || 360).padStart(3, '0'));
-    show('value-altitude', fix?.altitude ?? null, v => Math.round(v * 3.28084));
+    show('value-altitude', fix?.altitude ?? null, v => formatNumber('altitude', v * 3.28084));
     update($('btn-center'), { disabled: !fix });
 
-    const [style, message] = {
+    // In flight the position is critical, so every problem is shown large at once. On the ground it usually
+    // solves itself, a small note is enough until it takes long.
+    const isCritical = isFlying();
+    const isLarge = status === 'denied' || (status !== 'live' && status !== 'parked' && isCritical) || trouble >= LONG_TROUBLE;
+    const accuracy = fix ? format('length', fix.accuracy) : '';
+    const [note, message] = {
         live: [],
-        searching: ['neutral', 'Searching for GPS…'],
-        inaccurate: ['', `GPS accuracy low: ±${Math.round(fix?.accuracy)} m`],
-        lost: ['', 'GPS lost. Last position'],
-        parked: ['neutral', 'Parked. GPS is paused until you move'],
-        denied: ['failure', "Location is off. Your position can't be shown."],
-        unsupported: ['failure', 'This device has no location service.']
+        searching: ['Searching for GPS', isCritical ? 'No GPS. The flight is not recorded' : 'No GPS signal yet'],
+        inaccurate: [`GPS ±${accuracy}`, `GPS accuracy low: ±${accuracy}`],
+        lost: ['Reconnecting GPS', 'GPS lost. Last position'],
+        parked: ['GPS paused while parked'],
+        denied: ['', "Location is off. Your position can't be shown."],
+        unsupported: ['No GPS on this device', 'This device has no location service.']
     }[status];
-    update($('gps-banner'), { hidden: !message, className: `gps-banner ${style ?? ''}` });
-    if (message) update($('gps-message'), { textContent: message });
-    update($('gps-age'), { textContent: status === 'lost' ? `${formatAge(age)} ago` : '' });
+    const isFailure = status === 'denied' || (isCritical && status !== 'inaccurate');
+    // Only tablets and phones with Android can do this
+    if (isLarge && isCritical && $('gps-banner').hidden) navigator.vibrate?.([300, 150, 300]);
+    update($('gps-dot'), { className: `gps-dot ${{ live: 'ok', parked: 'off', unsupported: 'off' }[status] ?? ''}` });
+    update($('gps-note'), { hidden: isLarge || !note, textContent: isLarge ? '' : note ?? '' });
+    update($('gps-banner'), { hidden: !isLarge, className: `gps-banner ${isFailure ? 'failure' : ''}` });
+    update($('gps-message'), { textContent: isLarge ? message : '' });
+    update($('gps-age'), { textContent: isLarge && status === 'lost' ? `${formatAge(age)} ago` : '' });
     update($('btn-gps-help'), { hidden: status !== 'denied' });
 }
 
@@ -138,8 +160,8 @@ function isFlying() {
 
 // The screen needs the most power. It only has to stay on in flight and while taxiing.
 function updateScreen() {
-    const status = app.gps?.status;
-    setScreenOn(isFlying() || ['live', 'inaccurate', 'lost'].includes(status));
+    const { status, trouble } = app.gps || {};
+    setScreenOn(isFlying() || ['live', 'inaccurate'].includes(status) || (status === 'lost' && trouble < LONG_TROUBLE));
 }
 
 function formatAge(age) {

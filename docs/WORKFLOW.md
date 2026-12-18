@@ -51,7 +51,6 @@ FlightTrack helps. Written for VFR flights with light aircraft in Switzerland an
 | Calculate fuel: taxi, trip, contingency, alternate, final reserve | App |
 | Print the operational flight plan | App |
 | Check opening hours, PPR, customs, fuel and fees at the airfields | Link |
-| Store the maps of the route for offline use | App |
 
 ## 2. Brief
 
@@ -80,6 +79,7 @@ FlightTrack helps. Written for VFR flights with light aircraft in Switzerland an
 | Outside check and other checklists | App |
 | Passenger briefing | App |
 | Go or no-go summary | App |
+| Load maps, terrain, charts and weather for the flight | App, by itself |
 
 ## 4. Fly
 
@@ -150,7 +150,7 @@ A bar at the bottom of the map always shows the five steps:
 ### What a typical flight looks like
 
 1. **At home:** open Plan, tap the airfields and turning points on the chart, choose the aircraft, get the wind.
-   Store the route for offline use.
+   Open Preflight once with a good connection: maps, terrain and charts of the route are then loaded by themselves.
 2. **Before leaving:** open Brief, read the weather, open the NOTAM and DABS and tick them off.
 3. **At the aircraft:** open Preflight, enter fuel and people, work through the open points and the checklist.
 4. **In the air:** tap Start flight. The app records, shows the next waypoint and warns. Direct-to and Nearest are one

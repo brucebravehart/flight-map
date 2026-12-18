@@ -6,8 +6,8 @@ import { destination, FEET, samplePath } from './nav.js';
 const URL_BASE = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium';
 export const TERRAIN_ZOOM = 10; // About 100 m per pixel in the Alps
 const SIZE = 256;
-const MAX_TILES = 60;
-const tiles = new Map(); // "x/y" -> Promise of the pixels, null if not available
+const MAX_TILES = 150; // 128 kB each, enough for the surroundings of a long route
+const tiles = new Map(); // "x/y" -> Promise of the heights in feet, null if not available
 
 export const terrainUrl = (x, y) => `${URL_BASE}/${TERRAIN_ZOOM}/${x}/${y}.png`;
 
@@ -16,7 +16,7 @@ function getTile(x, y) {
     if (!tiles.has(key)) {
         if (tiles.size >= MAX_TILES) tiles.delete(tiles.keys().next().value);
         const tile = loadTile(x, y);
-        tile.then(pixels => { if (!pixels) tiles.delete(key); }); // Try again next time
+        tile.then(heights => { if (!heights) tiles.delete(key); }); // Try again next time
         tiles.set(key, tile);
     }
     return tiles.get(key);
@@ -32,7 +32,12 @@ async function loadTile(x, y) {
         canvas.width = canvas.height = SIZE;
         const context = canvas.getContext('2d', { willReadFrequently: true });
         context.drawImage(image, 0, 0);
-        return context.getImageData(0, 0, SIZE, SIZE).data;
+        const pixels = context.getImageData(0, 0, SIZE, SIZE).data;
+        const heights = new Int16Array(SIZE * SIZE);
+        for (let i = 0, k = 0; i < heights.length; i++, k += 4) {
+            heights[i] = Math.round((pixels[k] * 256 + pixels[k + 1] + pixels[k + 2] / 256 - 32768) * FEET);
+        }
+        return heights;
     } catch {
         return null;
     }
@@ -43,10 +48,13 @@ async function loadTile(x, y) {
  */
 export async function getElevation({ lng, lat }) {
     const [x, y] = toMercator([lng, lat]).map(v => v * 2 ** TERRAIN_ZOOM);
-    const pixels = await getTile(Math.floor(x), Math.floor(y));
-    if (!pixels) return null;
-    const i = (Math.floor((y % 1) * SIZE) * SIZE + Math.floor((x % 1) * SIZE)) * 4;
-    return (pixels[i] * 256 + pixels[i + 1] + pixels[i + 2] / 256 - 32768) * FEET;
+    const heights = await getTile(Math.floor(x), Math.floor(y));
+    return heights ? heights[Math.floor((y % 1) * SIZE) * SIZE + Math.floor((x % 1) * SIZE)] : null;
+}
+
+// Reads tiles [[x, y], ...] into memory, so nothing has to be decoded in flight
+export async function prepareTerrain(list) {
+    for (const [x, y] of list.slice(0, MAX_TILES)) await getTile(x, y);
 }
 
 /**

@@ -154,6 +154,9 @@ input:not([type="range"], [type="checkbox"], [type="file"]) { font-variant-numer
 .fields { display: grid; align-items: end; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; }
 .fields > .wide { grid-column: 1 / -1; }
 
+input[aria-invalid="true"] { border-color: var(--danger) !important; }
+.field-error { font-size: 14px; }
+
 input[type="checkbox"].tick {
   width: 28px;
   height: 28px;
@@ -237,6 +240,12 @@ input[type="checkbox"].switch:checked::after { transform: translateX(24px); back
 .row > .grow { flex: 1; min-width: 0; }
 .button-row { display: flex; flex-wrap: wrap; gap: 12px; }
 
+/* Choice between a few options */
+.segmented { display: flex; border: 1px solid var(--border); border-radius: var(--r-control); background: var(--raised); overflow: hidden; }
+.segmented button { flex: 1; min-height: var(--tap); padding: 0 8px; border: 0; background: transparent; color: var(--text); font: 600 15px/1.2 var(--font); cursor: pointer; }
+.segmented button:focus-visible { outline-offset: -3px; }
+.segmented button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
+
 /* Messages */
 .toasts {
   position: fixed;
@@ -279,6 +288,9 @@ dialog.confirm {
 
 dialog.confirm::backdrop { background: rgba(0, 0, 0, 0.6); }
 dialog.confirm p { margin: 8px 0 24px; color: var(--text-2); }
+dialog.confirm > .stack { margin-top: 12px; }
+dialog.confirm .stack > * + * { margin-top: 12px; }
+dialog.confirm .stack + .button-row { margin-top: 16px; }
 dialog.confirm .button-row { justify-content: flex-end; }
 
 @media (prefers-reduced-motion: reduce) {

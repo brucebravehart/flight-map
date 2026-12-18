@@ -5,8 +5,9 @@ import { findAirspacesAt, formatLimits } from './airspaces.js';
 import { createFieldDetails } from './brief.js';
 import { addToRoute, app, toWaypoint, updateFlight } from './context.js';
 import { flyDirect } from './fly.js';
-import { bearing, distance, formatDirection, formatDistance, formatIcaoPosition } from './nav.js';
+import { bearing, distance, formatDirection, formatIcaoPosition } from './nav.js';
 import { getElevation } from './terrain.js';
+import { format } from './../units.js';
 
 const card = document.getElementById('map-card');
 
@@ -36,7 +37,7 @@ export async function openMapCard({ lng, lat }, fieldId) {
             button('Close', { className: 'quiet', iconName: 'close', iconOnly: true, onClick: closeMapCard })),
         h('div', { class: 'map-card-content' },
             h('p', { class: 'secondary-text' }, !airfield && `${formatIcaoPosition(position)} `, ground,
-                from && `${formatDirection(bearing(from, position))}°T, ${formatDistance(distance(from, position))} NM from you`),
+                from && `${formatDirection(bearing(from, position))}°T, ${format('distance', distance(from, position))} from you`),
             airfield && createFieldDetails(airfield),
             spaces.length > 0 && h('ul', { class: 'plain-list' }, spaces.map(s => h('li', {}, h('b', {}, s.name), h('span', { class: 'secondary-text' }, formatLimits(s)))))),
         h('div', { class: 'button-row' }, direct, add,
@@ -46,6 +47,6 @@ export async function openMapCard({ lng, lat }, fieldId) {
     app.map.setSelection(position);
     if (!airfield) {
         const elevation = await getElevation(position);
-        if (elevation !== null) ground.textContent = `Ground ${Math.round(elevation / 10) * 10} ft. `;
+        if (elevation !== null) ground.textContent = `Ground ${format('altitude', elevation, { step: 10 })}. `;
     }
 }

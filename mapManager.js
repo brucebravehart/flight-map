@@ -380,7 +380,10 @@ export class MapManager {
         return template ? fillTemplate(template) : null;
     }
 
-    getChartTileUrl = fillTemplate(getOfficialUrl(OFFICIAL_CHARTS.icao));
+    getChartTileUrls() {
+        const { icao, glider } = OFFICIAL_CHARTS;
+        return [icao, ...(this.extras.glider ? [glider] : [])].map(layer => fillTemplate(getOfficialUrl(layer)));
+    }
 
     // --- Charts ---
 
@@ -433,6 +436,17 @@ export class MapManager {
         for (const chart of [...this.charts]) {
             if (chart.id === this.chartToShow) await this.showChart(chart.id);
             else if (this.isChartVisible(chart.id)) await this._drawChart(chart);
+        }
+    }
+
+    // Converts the PDFs of hidden charts too, so switching them on in flight is quick
+    async prepareCharts() {
+        for (const name of new Set(this.charts.map(chart => chart.config.pdf_name))) {
+            try {
+                if (!await this.storage.has('chart_images', name)) await this._getPage(name);
+            } catch (err) {
+                console.error(`Could not prepare ${name}:`, err);
+            }
         }
     }
 

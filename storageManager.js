@@ -51,11 +51,30 @@ export class StorageManager {
         });
     }
 
+    // Deletes everything. Open pages of the app close their connection by themselves.
+    deleteAll() {
+        this.db?.close();
+        return new Promise((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error('The database is still in use')), 8000);
+            const request = indexedDB.deleteDatabase(this.dbName);
+            request.onsuccess = () => { clearTimeout(timer); resolve(); };
+            request.onerror = () => { clearTimeout(timer); reject(request.error); };
+        });
+    }
+
     // --- Records of the flight workflow ---
 
-    _run(storeName, mode, work) {
+    async _run(storeName, mode, work) {
+        let transaction;
+        try {
+            transaction = this.db.transaction([storeName], mode);
+        } catch (err) {
+            // iOS sometimes closes the database while the app is in the background
+            console.warn('The database is opened again:', err);
+            await this.init();
+            transaction = this.db.transaction([storeName], mode);
+        }
         return new Promise((resolve, reject) => {
-            const transaction = this.db.transaction([storeName], mode);
             const request = work(transaction.objectStore(storeName));
             transaction.oncomplete = () => resolve(request?.result);
             transaction.onerror = transaction.onabort = () => reject(transaction.error);
@@ -64,6 +83,11 @@ export class StorageManager {
 
     get(store, id) {
         return this._run(store, 'readonly', s => s.get(id));
+    }
+
+    // Without reading the record
+    async has(store, id) {
+        return await this._run(store, 'readonly', s => s.getKey(id)) !== undefined;
     }
 
     getAll(store) {

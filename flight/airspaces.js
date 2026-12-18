@@ -2,6 +2,7 @@
 // { id, name, type, lower, upper, polygons: [[[lng, lat], ...]], source }, limits are { value, unit: 'FL'|'AMSL'|'AGL' }
 
 import { bearing, destination, distance, isInside, samplePath } from './nav.js';
+import { format as formatUnit } from './../units.js';
 
 const IDENTIFY = 'https://api3.geo.admin.ch/rest/services/api/MapServer/identify';
 // The CTA is left out: it covers the whole country from 2000 ft AGL and would warn all the time
@@ -167,8 +168,8 @@ export const findAirspacesAt = (spaces, position) => spaces.filter(s => s.polygo
 export function formatLimits({ lower, upper }) {
     const format = ({ value, unit }) => {
         if (unit === 'FL') return value === 999 ? 'unlimited' : `FL ${value}`;
-        if (unit === 'AGL') return value === 0 ? 'GND' : `${value} ft AGL`;
-        return `${value} ft`;
+        if (unit === 'AGL') return value === 0 ? 'GND' : `${formatUnit('altitude', value)} AGL`;
+        return formatUnit('altitude', value);
     };
     return `${format(lower)} – ${format(upper)}`;
 }
