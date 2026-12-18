@@ -182,19 +182,22 @@ export class StorageManager {
     }
 
     /**
-     * Deletes a specific PDF record from the object store by its name identifier.
+     * Deletes a PDF and every overlay config that uses it, in one transaction.
      * @param {string} name - The key identifier of the PDF chart to remove
      * @returns {Promise<void>}
      */
     async deletePDF(name) {
         return new Promise((resolve, reject) => {
-            const transaction = this.db.transaction(['pdf_charts'], 'readwrite');
-            const store = transaction.objectStore('pdf_charts');
+            const transaction = this.db.transaction(['pdf_charts', 'chart_configs'], 'readwrite');
+            transaction.objectStore('pdf_charts').delete(name);
 
-            const request = store.delete(name);
+            const configStore = transaction.objectStore('chart_configs');
+            configStore.index('by_pdf').getAllKeys(name).onsuccess = (event) => {
+                event.target.result.forEach(configId => configStore.delete(configId));
+            };
 
-            request.onsuccess = () => resolve();
-            request.onerror = () => reject(`Failed to delete PDF chart: ${name}`);
+            transaction.oncomplete = () => resolve();
+            transaction.onabort = () => reject(`Failed to delete PDF chart: ${name}`);
         });
     }
 }

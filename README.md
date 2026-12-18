@@ -14,15 +14,16 @@ This is both a website and Progressive Web-App (PWA) to plan and execute flights
 ## How to use:
 
 Open the website:
-<a href="https://brucebravehart.github.io/flight-map/" target="_blank">
+<https://brucebravehart.github.io/flight-map/>
 
 If you want to use it as a PWA, on iOS go to "share" > "more" > "add to home screen"
 
 ## Planned features
 
-- [ ] Options Page (All Documents, Document Configs, Configured Aircraft)
+- [x] Options Page: All Documents, Document Configs
+- [ ] Options Page: Configured Aircraft
 - [ ] Notepad system
-- [ ] PDF Overlay
+- [x] PDF Overlay
 - [ ] Waypoint system
 - [ ] Phase System (Different Views and overlays depending on where you are in the flight)
 - [ ] Mass & Balance Calculator

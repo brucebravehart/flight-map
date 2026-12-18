@@ -85,7 +85,7 @@ function createChartRow(name, sizeString) {
     });
 
     li.querySelector('[data-action="delete"]').addEventListener('click', async () => {
-        if (confirm(`Remove "${name}" from offline application storage?`)) {
+        if (confirm(`Remove "${name}" and its map overlays from offline application storage?`)) {
             try {
                 await storage.deletePDF(name);
                 showStatus(`Successfully deleted ${name}`, 'success');

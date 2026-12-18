@@ -83,7 +83,7 @@ function evalGlobalState() {
     if (setupState.identityValid && setupState.locationValid) {
         elements.btnFinish.disabled = false;
     } else {
-        elements.btnFinish.disabled = false;
+        elements.btnFinish.disabled = true;
     }
 }
 

@@ -98,7 +98,7 @@ function createChartRow(name, configId) {
 async function addNewoverlay() {
 
 
-    window.location.href = './edit'
+    window.location.href = './edit/'
 }
 
 

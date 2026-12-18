@@ -12,6 +12,7 @@ let targetPdfName = urlParams.get('pdf');
 let baseCenter = [0, 0];
 let currentScale = 0.015;
 let currentRotation = 0;
+let pageAspectRatio = 1; // Page width / height
 let isLayerRendered = false;
 
 const SOURCE_ID = 'overlay-preview-source';
@@ -168,6 +169,7 @@ async function initializeOverlayDisplay() {
         const canvas = document.createElement('canvas');
         const ctx = canvas.getContext('2d', { willReadFrequently: true });
         const viewport = page.getViewport({ scale: 1.5 });
+        pageAspectRatio = viewport.width / viewport.height;
         canvas.width = viewport.width;
         canvas.height = viewport.height;
         await page.render({ canvasContext: ctx, viewport: viewport }).promise;
@@ -231,11 +233,14 @@ function setupSliderChangeListeners() {
  */
 function computeActiveCorners() {
     const rad = (currentRotation * Math.PI) / 180;
+    // Scale is half the longer page side. Keep in sync with mapManager.js
+    const halfWidth = currentScale * Math.min(1, pageAspectRatio);
+    const halfHeight = currentScale / Math.max(1, pageAspectRatio);
     const localCorners = [
-        [-currentScale, currentScale], // Top-Left
-        [currentScale, currentScale], // Top-Right
-        [currentScale, -currentScale], // Bottom-Right
-        [-currentScale, -currentScale]  // Bottom-Left
+        [-halfWidth, halfHeight], // Top-Left
+        [halfWidth, halfHeight], // Top-Right
+        [halfWidth, -halfHeight], // Bottom-Right
+        [-halfWidth, -halfHeight]  // Bottom-Left
     ];
 
     const latCorrection = Math.cos((baseCenter[1] * Math.PI) / 180);

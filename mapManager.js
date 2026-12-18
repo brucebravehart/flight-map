@@ -137,11 +137,12 @@ export class MapManager {
 
     // High performance UI update loop
     updateAircraft(lng, lat, heading) {
-        const source = this.map.getSource(this.sourceId);
-        if (!source) return;
-
+        // Store first: a fix arriving before the map loads is used when the layer is created
         this.aircraftCoordinates = [lng, lat];
         this.aircraftHeading = heading;
+
+        const source = this.map.getSource(this.sourceId);
+        if (!source) return;
 
         // Efficiently update just the data without forcing redraws of the underlying layout
         source.setData({
@@ -184,17 +185,14 @@ export class MapManager {
             try {
 
 
-                // 1. Calculate the 4 outer corner GPS coordinates from center, scale, and rotation
-                const finalCoordinates = this._calculateBoundingBox(item.center, item.scale, item.orientation);
-
-                // 2. Fetch the raw PDF Blob using the filename primary key
+                // 1. Fetch the raw PDF Blob using the filename primary key
                 const pdfBlob = await this.storage.getPDF(item.pdf_name);
                 if (!pdfBlob) {
                     console.warn(`⚠️ Skipping static overlay: "${item.pdf_name}" not found in local IndexedDB archive.`);
                     continue;
                 }
 
-                // 3. Process PDF vectors into a raster image string completely offline
+                // 2. Process PDF vectors into a raster image string completely offline
                 const arrayBuffer = await pdfBlob.arrayBuffer();
                 const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer });
                 const pdf = await loadingTask.promise;
@@ -209,10 +207,14 @@ export class MapManager {
                 await page.render({ canvasContext: ctx, viewport: viewport }).promise;
                 const imageSrcUrl = canvas.toDataURL('image/png');
 
-                // 4. Inject into the MapLibre engine layers
-                const safeId = item.pdf_name.replace(/[^a-z0-9]/gi, '-').toLowerCase();
-                const sourceId = `src-${safeId}`;
-                const layerId = `lyr-${safeId}`;
+                // 3. Calculate the 4 outer corner GPS coordinates from center, scale, rotation and page shape
+                const finalCoordinates = this._calculateBoundingBox(
+                    item.center, item.scale, item.orientation, viewport.width / viewport.height
+                );
+
+                // 4. Inject into the MapLibre engine layers (configId is unique, one PDF can have several overlays)
+                const sourceId = `src-${item.configId}`;
+                const layerId = `lyr-${item.configId}`;
 
                 this.map.addSource(sourceId, {
                     type: 'image',
@@ -238,16 +240,20 @@ export class MapManager {
 
     }
 
-    _calculateBoundingBox(center, scale, orientationDegrees) {
+    _calculateBoundingBox(center, scale, orientationDegrees, aspectRatio) {
         const [cx, cy] = center;
         const rad = (orientationDegrees * Math.PI) / 180;
 
+        // Scale is half the longer page side. Keep in sync with settings/overlays/edit/app.js
+        const halfWidth = scale * Math.min(1, aspectRatio);
+        const halfHeight = scale / Math.max(1, aspectRatio);
+
         // Define unrotated local offset extents relative to center
         const localCorners = [
-            [-scale, scale], // Top-Left
-            [scale, scale], // Top-Right
-            [scale, -scale], // Bottom-Right
-            [-scale, -scale]  // Bottom-Left
+            [-halfWidth, halfHeight], // Top-Left
+            [halfWidth, halfHeight], // Top-Right
+            [halfWidth, -halfHeight], // Bottom-Right
+            [-halfWidth, -halfHeight]  // Bottom-Left
         ];
 
         // Apply 2D Rotation Matrix transformations onto geographic plane

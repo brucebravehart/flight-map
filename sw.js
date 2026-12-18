@@ -1,5 +1,12 @@
-const CACHE_NAME = 'flight-tracker-v1';
 const VERSION = '0.0.24'
+// One app cache per version, so an update can't overwrite the files of the running version
+const CACHE_PREFIX = 'flight-tracker-';
+const CACHE_NAME = `${CACHE_PREFIX}${VERSION}`;
+// Map data is kept across app updates
+const MAP_CACHE = `${CACHE_PREFIX}map`;
+const TILE_CACHE = `${CACHE_PREFIX}tiles`;
+const MAX_TILES = 3000;
+const MAP_HOST = 'tiles.openfreemap.org';
 // Add all local assets you want instantly available offline
 const REPO_NAME = self.location.pathname.substring(0, location.pathname.lastIndexOf('/') + 1);
 console.log('Repo Name: ' + REPO_NAME)
@@ -34,7 +41,15 @@ const ASSETS_TO_CACHE = [
     // Third-party MapLibre CDN assets
     'https://unpkg.com/maplibre-gl@4.5.0/dist/maplibre-gl.css',
     'https://unpkg.com/maplibre-gl@4.5.0/dist/maplibre-gl.js',
-    'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js'
+    'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js',
+    'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js',
+    'https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.9.2/proj4.js'
+];
+
+// The map can't start without these, so fetch them up front
+const MAP_ASSETS_TO_CACHE = [
+    `https://${MAP_HOST}/styles/bright`,
+    `https://${MAP_HOST}/planet`
 ];
 
 // 1. Install Event: Cache the App Shell
@@ -48,11 +63,21 @@ self.addEventListener('install', (event) => {
             for (const url of ASSETS_TO_CACHE) {
                 try {
                     // Try fetching and caching the asset
-                    await cache.add(url);
+                    // 'reload' skips the HTTP cache, which may still hold the previous version's files
+                    await cache.add(new Request(url, { cache: 'reload' }));
                     console.log(`✅ Cached successfully: ${url}`);
                 } catch (err) {
                     // This will tell you EXACTLY which file path is breaking your app!
                     console.error(`❌ CRITICAL BREAK: Failed to cache asset -> "${url}". Make sure this file exists on GitHub and the casing matches perfectly!`, err);
+                }
+            }
+
+            const mapCache = await caches.open(MAP_CACHE);
+            for (const url of MAP_ASSETS_TO_CACHE) {
+                try {
+                    await mapCache.add(url);
+                } catch (err) {
+                    console.error(`Failed to cache map asset -> "${url}"`, err);
                 }
             }
 
@@ -69,7 +94,9 @@ self.addEventListener('activate', (event) => {
         caches.keys().then((keys) => {
             return Promise.all(
                 keys.map((key) => {
-                    if (key !== CACHE_NAME) return caches.delete(key);
+                    // Other projects on the same github.io origin have caches too, leave those alone
+                    const isOurs = key.startsWith(CACHE_PREFIX);
+                    if (isOurs && ![CACHE_NAME, MAP_CACHE, TILE_CACHE].includes(key)) return caches.delete(key);
                 })
             );
         })
@@ -77,40 +104,92 @@ self.addEventListener('activate', (event) => {
     self.clients.claim();
 });
 
-// 3. Fetch Event: Cache-First Strategy for offline capability
+// 3. Fetch Event
 self.addEventListener('fetch', (event) => {
-    // Pass online API calls like OpenFreeMap directly through without locking them
-    /*if (event.request.url.includes('openfreemap.org')) {
-        return;
-    }*/
+    if (event.request.method !== 'GET') return;
 
-    event.respondWith(
-        caches.match(event.request).then((cachedResponse) => {
-            if (cachedResponse) {
-                return cachedResponse;
-            }
-            return fetch(event.request).then((networkResponse) => {
-                // Check if it's a valid response (or an external CDN response)
-                if (!networkResponse || networkResponse.status !== 200) {
-                    return networkResponse;
-                }
-
-                // OPTIONAL: Dynamically cache new map tiles or files 
-                // encountered while browsing online
-                if (event.request.url.includes('unpkg.com')) {
-                    const responseToCache = networkResponse.clone();
-                    caches.open(CACHE_NAME).then((cache) => {
-                        cache.put(event.request, responseToCache);
-                    });
-                }
-
-                return networkResponse;
-            });
-        }).catch(() => {
-            // Optional: Handle complete offline fallbacks here if both network and cache fail
-        })
-    );
+    const url = new URL(event.request.url);
+    if (url.hostname !== MAP_HOST) {
+        event.respondWith(respondFromApp(event.request, url));
+    } else if (/\/\d+\/\d+\/\d+\.\w+$/.test(url.pathname)) {
+        event.respondWith(respondWithTile(event, url));
+    } else if (/^\/(sprites|fonts)\//.test(url.pathname)) {
+        event.respondWith(respondWithMapAsset(event));
+    } else {
+        event.respondWith(respondWithMapConfig(event));
+    }
 });
+
+// App files: cache first
+async function respondFromApp(request, url) {
+    const cache = await caches.open(CACHE_NAME);
+    let cached;
+    if (url.origin === self.location.origin) {
+        // Folder links are stored as their index.html, and ?configId= etc. doesn't change the file
+        const path = url.pathname.endsWith('/') ? `${url.pathname}index.html` : url.pathname;
+        cached = await cache.match(path, { ignoreSearch: true });
+    } else {
+        cached = await cache.match(request);
+    }
+    return cached || fetch(request);
+}
+
+// Sprites and fonts: cache first
+async function respondWithMapAsset(event) {
+    const cache = await caches.open(MAP_CACHE);
+    const cached = await cache.match(event.request);
+    if (cached) return cached;
+
+    const response = await fetch(event.request);
+    if (response.ok) event.waitUntil(cache.put(event.request, response.clone()));
+    return response;
+}
+
+// Map style and tile index: network first, but don't hang on a weak connection
+async function respondWithMapConfig(event) {
+    const cache = await caches.open(MAP_CACHE);
+    const cached = await cache.match(event.request);
+    const controller = new AbortController();
+    const timer = cached && setTimeout(() => controller.abort(), 3000);
+    try {
+        const response = await fetch(event.request, { signal: controller.signal });
+        if (response.ok) event.waitUntil(cache.put(event.request, response.clone()));
+        return response.ok || !cached ? response : cached;
+    } catch (err) {
+        if (cached) return cached;
+        throw err;
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+// Tiles: the map provider puts a build date in the URL (/planet/<build>/z/x/y.pbf) and changes it regularly.
+// Store tiles without it, so an older build's tile still works offline once the date has changed.
+async function respondWithTile(event, url) {
+    const cache = await caches.open(TILE_CACHE);
+    const key = url.origin + url.pathname.replace(/^\/planet\/[^/]+\//, '/planet/');
+    const cached = await cache.match(key);
+    if (cached && cached.url === event.request.url) return cached;
+
+    try {
+        const response = await fetch(event.request);
+        if (response.ok) event.waitUntil(storeTile(cache, key, response.clone()));
+        return response.ok || !cached ? response : cached;
+    } catch (err) {
+        if (cached) return cached;
+        throw err;
+    }
+}
+
+let tilesSinceTrim = 0;
+async function storeTile(cache, key, response) {
+    await cache.put(key, response);
+    // Listing the cache is slow, so only trim now and then
+    if (++tilesSinceTrim < 100) return;
+    tilesSinceTrim = 0;
+    const keys = await cache.keys();
+    await Promise.all(keys.slice(0, Math.max(0, keys.length - MAX_TILES)).map(k => cache.delete(k)));
+}
 
 self.addEventListener('message', (event) => {
     if (event.data && event.data.type === 'SKIP_WAITING') {

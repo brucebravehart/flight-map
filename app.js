@@ -23,7 +23,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         } else {
             btnTogglePanel.textContent = "▼ Hide Notes";
         } setTimeout(() => {
-            map.resize();
+            mapUI.map.resize();
         }, 320);
     });
 
@@ -40,43 +40,36 @@ document.addEventListener('DOMContentLoaded', async () => {
     document.getElementById('nav-next').addEventListener('click', () => console.log('Next Track Action'));
 
 
-    // 4. Low-Overhead GPS Tracking Simulation Loop
-    // Simulates an aircraft track vector walking Northwest
-    let lng = 47.374;
-    let lat = 8.541;
-    let heading = 315;
+    // 4. Live GPS Tracking
+    // watchPosition keeps reporting on its own, so it must only be started once
+    if ('geolocation' in navigator) {
+        const geoOptions = {
+            enableHighAccuracy: true, // Forces iPad to use internal GPS chip rather than Wi-Fi triangulation
+            maximumAge: 0,            // Do not use cached positions
+            timeout: 5000             // Timeout if GPS drops out for 5 seconds
+        };
 
-    setInterval(() => {
-        if ('geolocation' in navigator) {
-            const geoOptions = {
-                enableHighAccuracy: true, // Forces iPad to use internal GPS chip rather than Wi-Fi triangulation
-                maximumAge: 0,            // Do not use cached positions
-                timeout: 5000             // Timeout if GPS drops out for 5 seconds
-            };
+        navigator.geolocation.watchPosition(
+            (position) => {
+                const lat = position.coords.latitude;
+                const lng = position.coords.longitude;
 
-            const watchId = navigator.geolocation.watchPosition(
-                (position) => {
-                    lat = position.coords.latitude;
-                    lng = position.coords.longitude;
+                let heading = position.coords.heading;
+                if (heading === null || isNaN(heading)) {
+                    heading = 0; // Fallback default if device is stationary
+                }
 
-                    // iOS Hardware Core Optimization Note (See Section 2 below)
-                    heading = position.coords.heading;
-                    if (heading === null || isNaN(heading)) {
-                        heading = 0; // Fallback default if device is stationary
-                    }
+                console.log(`GPS Update: Lat ${lat}, Lng ${lng}, Heading ${heading}°`);
 
-                    console.log(`GPS Update: Lat ${lat}, Lng ${lng}, Heading ${heading}°`);
-
-                    // Inject the true hardware coordinates directly into your MapManager loop
-                    mapUI.updateAircraft(lng, lat, heading);
-                },
-                (error) => {
-                    console.error(`Error code (${error.code}): ${error.message}`);
-                },
-                geoOptions
-            );
-        } else {
-            alert("Geolocation hardware is not supported or restricted on this iPad.");
-        }
-    }, 1000);
+                // Inject the true hardware coordinates directly into your MapManager loop
+                mapUI.updateAircraft(lng, lat, heading);
+            },
+            (error) => {
+                console.error(`Error code (${error.code}): ${error.message}`);
+            },
+            geoOptions
+        );
+    } else {
+        alert("Geolocation hardware is not supported or restricted on this iPad.");
+    }
 });
