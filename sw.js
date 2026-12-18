@@ -18,6 +18,7 @@ const ASSETS_TO_CACHE = [
     `${REPO_NAME}style.css`,
     `${REPO_NAME}app.js`,
     `${REPO_NAME}mapManager.js`,
+    `${REPO_NAME}chartGeometry.js`,
     `${REPO_NAME}storageManager.js`,
     `${REPO_NAME}manifest.json`,
     `${REPO_NAME}setup/index.html`,
@@ -35,6 +36,7 @@ const ASSETS_TO_CACHE = [
     `${REPO_NAME}settings/overlays/edit/index.html`,
     `${REPO_NAME}settings/overlays/edit/style.css`,
     `${REPO_NAME}settings/overlays/edit/app.js`,
+    `${REPO_NAME}settings/overlays/edit/chartDetection.js`,
     // images
     `${REPO_NAME}img/icon192.png`,
     `${REPO_NAME}img/icon512.png`,

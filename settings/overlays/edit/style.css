@@ -20,13 +20,94 @@ body {
   flex-direction: column;
   gap: 20px;
   z-index: 10;
+  flex-shrink: 0;
+  overflow-y: auto;
   box-shadow: 4px 0 15px rgba(0, 0, 0, 0.2);
+}
+
+.workspace {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 4px;
+  background: #1a202c;
 }
 
 .map-viewport {
   flex: 1;
-  height: 100%;
+  min-width: 0;
+  min-height: 0;
   position: relative;
+}
+
+#chart {
+  background: #64748b;
+}
+
+@media (orientation: portrait) {
+  .control-panel {
+    width: 260px;
+    padding: 16px;
+  }
+
+  .workspace {
+    flex-direction: column;
+  }
+}
+
+.hidden {
+  display: none !important;
+}
+
+.mode-switch,
+.button-row {
+  display: flex;
+  gap: 8px;
+}
+
+.mode-switch .btn,
+.button-row .btn {
+  flex: 1;
+  padding: 10px 6px;
+  font-size: 0.85rem;
+  background: #2d3748;
+  color: #e2e8f0;
+}
+
+.mode-switch .btn.active {
+  background: #007aff;
+  color: white;
+}
+
+.btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* Small center dot, so the number doesn't hide the exact spot */
+.landmark {
+  width: 28px;
+  height: 28px;
+  border: 2px solid #ef4444;
+  border-radius: 50%;
+  background: radial-gradient(circle, #ef4444 0 2px, transparent 2.5px);
+  cursor: grab;
+}
+
+.landmark.pending {
+  border-style: dashed;
+}
+
+.landmark span {
+  position: absolute;
+  left: 22px;
+  top: -12px;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: #ef4444;
+  color: white;
+  font-size: 12px;
+  font-weight: 700;
 }
 
 h2 {

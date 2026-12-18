@@ -29,19 +29,31 @@
             </select>
         </div>
 
-        <div class="tip-box">
-            ✈️ <strong>Map Tracking Active:</strong> Drag and pan the map freely behind the overlay to shift its
-            physical alignment placement.
+        <div class="mode-switch">
+            <button id="mode-auto" class="btn" type="button">Automatic</button>
+            <button id="mode-match" class="btn" type="button">Match landmarks</button>
+            <button id="mode-manual" class="btn" type="button">By hand</button>
         </div>
 
-        <div class="control-group">
-            <label>Scale (Size Span)</label>
-            <input type="range" id="slider-scale" min="0.001" max="0.100" step="0.0005" value="0.015">
+        <div id="auto-controls" class="control-group">
+            <div class="tip-box" id="auto-status"></div>
+        </div>
+
+        <div id="match-controls" class="control-group">
+            <div class="tip-box" id="match-status"></div>
+            <div class="button-row">
+                <button id="undo-point-btn" class="btn btn-small" type="button">Undo last</button>
+                <button id="clear-points-btn" class="btn btn-small" type="button">Clear all</button>
+            </div>
+        </div>
+
+        <div id="manual-controls" class="control-group">
+            <div class="tip-box">Pan the map to move the chart. This is only a rough placement, match landmarks for an
+                accurate one.</div>
+            <label for="slider-scale">Scale (Size Span)</label>
+            <input type="range" id="slider-scale" min="0.001" max="0.5" step="0.0001" value="0.015">
             <div class="val-display" id="val-scale">0.0150</div>
-        </div>
-
-        <div class="control-group">
-            <label>Rotation (Orientation)</label>
+            <label for="slider-rotate">Rotation (Orientation)</label>
             <input type="range" id="slider-rotate" min="-180" max="180" step="0.1" value="0">
             <div class="val-display" id="val-rotate">0.0°</div>
         </div>
@@ -50,7 +62,10 @@
         <a href="./../" class="btn btn-secondary">⬅ Cancel & Exit</a>
     </aside>
 
-    <main id="map" class="map-viewport"></main>
+    <main class="workspace">
+        <div id="chart" class="map-viewport"></div>
+        <div id="map" class="map-viewport"></div>
+    </main>
 
     <script type="module" src="app.js"></script>
 </body>

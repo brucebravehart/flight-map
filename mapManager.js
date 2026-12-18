@@ -1,4 +1,4 @@
-import { StorageManager } from './storageManager.js';
+import { getChartCorners } from './chartGeometry.js';
 
 export class MapManager {
     constructor(containerId, storage) {
@@ -207,10 +207,8 @@ export class MapManager {
                 await page.render({ canvasContext: ctx, viewport: viewport }).promise;
                 const imageSrcUrl = canvas.toDataURL('image/png');
 
-                // 3. Calculate the 4 outer corner GPS coordinates from center, scale, rotation and page shape
-                const finalCoordinates = this._calculateBoundingBox(
-                    item.center, item.scale, item.orientation, viewport.width / viewport.height
-                );
+                // 3. Calculate the 4 outer corner GPS coordinates
+                const finalCoordinates = getChartCorners(item, viewport.width / viewport.height);
 
                 // 4. Inject into the MapLibre engine layers (configId is unique, one PDF can have several overlays)
                 const sourceId = `src-${item.configId}`;
@@ -239,41 +237,4 @@ export class MapManager {
         }
 
     }
-
-    _calculateBoundingBox(center, scale, orientationDegrees, aspectRatio) {
-        const [cx, cy] = center;
-        const rad = (orientationDegrees * Math.PI) / 180;
-
-        // Scale is half the longer page side. Keep in sync with settings/overlays/edit/app.js
-        const halfWidth = scale * Math.min(1, aspectRatio);
-        const halfHeight = scale / Math.max(1, aspectRatio);
-
-        // Define unrotated local offset extents relative to center
-        const localCorners = [
-            [-halfWidth, halfHeight], // Top-Left
-            [halfWidth, halfHeight], // Top-Right
-            [halfWidth, -halfHeight], // Bottom-Right
-            [-halfWidth, -halfHeight]  // Bottom-Left
-        ];
-
-        // Apply 2D Rotation Matrix transformations onto geographic plane
-        return localCorners.map(([lx, ly]) => {
-            const rotatedX = lx * Math.cos(rad) - ly * Math.sin(rad);
-            const rotatedY = lx * Math.sin(rad) + ly * Math.cos(rad);
-
-            // Approximate coordinate adjustment scaling for latitude squish
-            const latCorrection = Math.cos((cy * Math.PI) / 180);
-
-            return [
-                cx + (rotatedX / latCorrection),
-                cy + rotatedY
-            ];
-        });
-    }
-
-
 }
-
-
-
-
