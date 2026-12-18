@@ -240,7 +240,13 @@ input[type="checkbox"].switch:checked::after { transform: translateX(24px); back
 
 .row > .grow { flex: 1; min-width: 0; }
 .button-row { display: flex; flex-wrap: wrap; gap: 12px; }
-.aircraft-picture { display: block; width: 112px; height: auto; flex-shrink: 0; }
+.aircraft-picture { display: block; width: 112px; height: auto; aspect-ratio: 162 / 62; flex-shrink: 0; }
+
+/* Progress, with a moving part while the end isn't known */
+.progress-bar { height: 8px; margin-top: 8px; border-radius: 4px; background: var(--raised); overflow: hidden; }
+.progress-bar span { display: block; width: 0; height: 100%; border-radius: 4px; background: var(--accent); }
+.progress-bar.unknown span { width: 30%; animation: progress 1.4s linear infinite; }
+@keyframes progress { from { transform: translateX(-100%); } to { transform: translateX(334%); } }
 
 /* Choice between a few options */
 .segmented { display: flex; border: 1px solid var(--border); border-radius: var(--r-control); background: var(--raised); overflow: hidden; }

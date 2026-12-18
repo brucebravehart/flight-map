@@ -35,7 +35,7 @@
     <div class="app">
         <main class="map-area">
             <div id="map"></div>
-            <p id="map-status" class="map-status" role="status">Loading map…</p>
+            <div id="map-status" class="map-status" role="status">Loading map…<div class="progress-bar unknown"><span></span></div></div>
 
             <div class="top-bar">
                 <div class="flight-info">
@@ -92,6 +92,7 @@
             <section id="map-card" class="map-card" aria-label="Selected place" hidden></section>
         </main>
 
+        <button id="panel-scrim" class="panel-scrim" type="button" aria-label="Back to the map"></button>
         <section id="phase-panel" class="side-panel" aria-labelledby="phase-title" hidden>
             <div class="row">
                 <button id="btn-phase-back" class="btn quiet icon-only" type="button" data-icon="back"

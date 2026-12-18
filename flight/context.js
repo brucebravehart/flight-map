@@ -28,6 +28,7 @@ export const app = {
     flight: null, // The one shown in the panel and on the map
     active: null, // The one being flown
     stage: null, // The stage shown in the panel, kept while it is closed
+    isRouting: false, // Plan shows the route and the map
     gps: null, // Latest state of the GpsTracker
     // Set by app.js
     showList: () => {},

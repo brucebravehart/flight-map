@@ -7,7 +7,7 @@ import { downloadFlightData } from './../flight/flightData.js';
 import { fillTemplate, getOfficialUrl, getTileUrls, OFFICIAL_CHARTS, storeTiles } from './../flight/tiles.js';
 import { createAircraft, createAircraftForm } from './../settings/aircraft/form.js';
 import { StorageManager } from './../storageManager.js';
-import { button, chartTitle, field, h, setCodeInput, setFieldError, toast } from './../ui.js';
+import { button, chartTitle, createProgressBar, field, h, setCodeInput, setFieldError, toast } from './../ui.js';
 import { createUnitsForm } from './../units.js';
 
 const $ = (id) => document.getElementById(id);
@@ -52,7 +52,7 @@ const STEPS = [
         title: 'Download the flight data',
         text: 'Airfields, runways, frequencies and navaids of Europe, and the Swiss control zones. About 20 MB, better on Wi-Fi. You can go on while it loads.',
         getState: () => ({
-            none: ['Not downloaded', 'open'], running: ['Downloading…', 'running'], done: [`Stored, ${fields.all.length} airfields and navaids`, 'done'],
+            none: ['Not downloaded', 'open'], running: ['Downloading…', 'running', data.progress], done: [`Stored, ${fields.all.length} airfields and navaids`, 'done'],
             failed: ['The download failed. Check your connection and try again.', 'open']
         }[data.state]),
         render: () => [createStatus()],
@@ -86,7 +86,7 @@ const STEPS = [
         getState: () => {
             if (!home) return ['No airfield chosen', 'open'];
             return {
-                none: [`${home.ident}, maps not stored`, 'open'], running: [`${home.ident}, loading maps ${maps.progress} %`, 'running'], done: [`${home.ident}, maps stored`, 'done'],
+                none: [`${home.ident}, maps not stored`, 'open'], running: [`${home.ident}, loading maps ${maps.progress} %`, 'running', maps.progress], done: [`${home.ident}, maps stored`, 'done'],
                 failed: [`${home.ident}, ${maps.missing ? `${maps.missing} parts of the maps are missing` : 'the maps could not be loaded'}`, 'open'],
                 impossible: [`${home.ident}. This browser can't store maps, install the app on the home screen.`, 'done']
             }[maps.state];
@@ -181,8 +181,8 @@ function refresh() {
 function createStatus() {
     const status = h('p', { class: 'card status', role: 'status' });
     updateStep = () => {
-        const [text, state] = STEPS[current].getState();
-        status.textContent = text;
+        const [text, state, progress] = STEPS[current].getState();
+        status.replaceChildren(text, ...(state === 'running' ? [createProgressBar(progress)] : []));
         status.className = `card status ${state === 'done' ? 'ok-text' : /fail|Off\.|missing|no location/.test(text) ? 'error-text' : 'secondary-text'}`;
     };
     return status;
@@ -191,10 +191,10 @@ function createStatus() {
 function renderOverview() {
     const list = h('ul', { class: 'card overview' });
     updateStep = () => list.replaceChildren(...STEPS.map((step, i) => {
-        const [text, state] = step.getState();
+        const [text, state, progress] = step.getState();
         return h('li', {}, h('button', { type: 'button', onclick: () => go(i) },
             h('span', { class: `mark ${state}`, 'aria-hidden': 'true' }, state === 'done' ? '✓' : state === 'running' ? '…' : '!'),
-            h('span', { class: 'grow' }, h('b', {}, step.name), h('span', { class: 'secondary-text' }, text))));
+            h('span', { class: 'grow' }, h('b', {}, step.name), h('span', { class: 'secondary-text' }, text), state === 'running' && createProgressBar(progress))));
     }));
     return [list];
 }
@@ -220,11 +220,14 @@ function requestLocation() {
 // --- Flight data ---
 
 async function loadData() {
-    data = { state: 'running' };
+    data = { state: 'running', progress: 0 };
     refresh();
     navigator.storage?.persist?.(); // Asks the browser not to clear the data
     try {
-        await downloadFlightData(storage, fields);
+        await downloadFlightData(storage, fields, (progress) => {
+            data.progress = progress;
+            updateStep();
+        });
         data = { state: 'done' };
     } catch (err) {
         console.error(err);
@@ -328,7 +331,9 @@ function renderHome() {
         updateStatus();
         input.disabled = fields.isEmpty;
         hint.hidden = !fields.isEmpty;
-        hint.textContent = data.state === 'running' ? 'The airfields are still loading, one moment…' : 'The list of airfields is missing. Go back to the flight data to download it.';
+        const isRunning = data.state === 'running';
+        hint.replaceChildren(isRunning ? 'The airfields are still loading, one moment…' : 'The list of airfields is missing. Go back to the flight data to download it.',
+            ...(isRunning ? [createProgressBar(data.progress)] : []));
     };
     return [h('div', { class: 'card search' }, input, results, hint), status];
 }

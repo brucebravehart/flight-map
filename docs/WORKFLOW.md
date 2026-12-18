@@ -164,8 +164,11 @@ off. The pilot can choose another phase by hand, it stays until the next one beg
 
 ### Rules for every screen
 
-1. **The map never disappears.** Panels open next to it, or below it on an upright screen.
+1. **The map has its space when it is needed.** Route, Fly and Debrief share the screen with it. Everything else uses
+   almost the full screen with the map dimmed behind it, and a tap on the map leads back to exploring. While a flight is
+   in the air, the map and its warnings always stay visible.
 2. **The normal map is simple:** airfields and airspaces. Charts are added by the phase, or by hand under Layers.
+   Speed, track, height and GPS messages only appear in flight.
 3. **Flying needs the least.** The panel starts closed. The next waypoint, the phase and warnings sit on the map.
 4. **Say what is missing,** and lead to the place where it is solved.
 5. **Never pretend.** Old or missing data is shown as such. An estimate is called an estimate.
@@ -176,7 +179,8 @@ off. The pilot can choose another phase by hand, it stays until the next one beg
 
 ### What a typical flight looks like
 
-1. **At home:** tap Plan, New flight. Choose the route, the aircraft and the alternate, then check the phases.
+1. **At home:** tap Plan, New flight. Put the route together on the map, then choose the aircraft
+   and the alternate and check the phases.
 2. **Before leaving:** read the weather in Brief, open the NOTAM and DABS and tick them off.
 3. **At the aircraft:** in Preflight, enter fuel and load and do the checklists. Maps and terrain load by themselves,
    so open it once with a good connection.

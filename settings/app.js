@@ -10,7 +10,9 @@ const withTimeout = (promise, ms) => Promise.race([
     new Promise((_, reject) => setTimeout(() => reject(new Error('Timeout')), ms))
 ]);
 
+// Without a click something is running
 function show(message, { canClick = true } = {}) {
+    document.getElementById('update-progress').hidden = canClick;
     updateStatus.textContent = message;
     updateButton.disabled = !canClick;
 }

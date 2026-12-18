@@ -4,7 +4,7 @@ import { parseOpenAir } from './../flight/airspaces.js';
 import { getPilot, savePilot } from './../flight/context.js';
 import { downloadFlightData } from './../flight/flightData.js';
 import { StorageManager } from './../storageManager.js';
-import { button, confirmDialog, downloadFile, field, h, toast } from './../ui.js';
+import { button, confirmDialog, createProgressBar, downloadFile, field, h, toast } from './../ui.js';
 import { createUnitsForm, getUnits, setUnits } from './../units.js';
 
 const $ = (id) => document.getElementById(id);
@@ -36,8 +36,11 @@ async function renderData() {
     const [airfields, airspaces] = await Promise.all([storage.getAll('airfields'), storage.getAll('airspaces')]);
     const date = (key) => localStorage.getItem(key)?.slice(0, 10) || 'unknown date';
     const sources = [...new Set(airspaces.filter(s => s.source !== 'swiss').map(s => s.source))];
+    const bar = createProgressBar();
+    bar.hidden = true;
     const run = async (element, work, message) => {
         element.disabled = true;
+        bar.hidden = false;
         try {
             await work();
             toast(message);
@@ -48,7 +51,7 @@ async function renderData() {
         await renderData();
     };
     const update = button(airfields.length ? 'Update' : 'Download, about 20 MB', {
-        iconName: 'download', onClick: () => run(update, () => downloadFlightData(storage), 'Flight data updated')
+        iconName: 'download', onClick: () => run(update, () => downloadFlightData(storage, undefined, bar.set), 'Flight data updated')
     });
     const input = h('input', {
         type: 'file', accept: '.txt,.openair,text/plain', hidden: true, onchange: () => {
@@ -68,7 +71,7 @@ async function renderData() {
             className: 'danger', iconName: 'trash', iconOnly: true,
             onClick: async () => { await storage.replaceAll('airspaces', airspaces.filter(s => s.source !== source)); renderData(); }
         })))),
-        h('div', { class: 'button-row' }, update, open, input),
+        h('div', { class: 'button-row' }, update, open, input), bar,
         h('p', { class: 'secondary-text small' }, 'Airfields: OurAirports. Airspaces: CTR, TMA and FIZ of the Federal Office of Civil Aviation. Update them before planning, and always compare with the official chart.'));
 }
 

@@ -22,6 +22,7 @@ body { display: flex; flex-direction: column; }
 }
 
 .app {
+  position: relative;
   display: flex;
   flex: 1;
   width: 100%;
@@ -186,6 +187,38 @@ body { display: flex; flex-direction: column; }
 .side-panel .card > * + * { margin-top: 8px; }
 .side-panel .card.fields > * { margin-top: 0; }
 
+/* Almost the full screen while the map isn't needed */
+#phase-panel.wide {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: calc(56px + var(--safe-left));
+  z-index: 4;
+  width: auto;
+  height: auto;
+  box-shadow: 0 0 24px rgba(0, 0, 0, 0.5);
+}
+
+/* Darkens the map, a tap leads back to it */
+.panel-scrim { display: none; position: absolute; inset: 0; z-index: 3; width: 100%; padding: 0; border: 0; background: rgba(0, 0, 0, 0.4); cursor: pointer; }
+.app:has(#phase-panel.wide:not([hidden])) .panel-scrim { display: block; }
+
+/* Two columns where there is space, long cards get the full width */
+.wide .phase-content { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); align-content: start; align-items: start; gap: 12px; }
+.wide .phase-content > * { min-width: 0; }
+.wide .phase-content > .tasks,
+.wide .phase-content > .list-tools,
+.wide .phase-content > .stack { grid-column: 1 / -1; }
+.wide .phase-content > .stack:not(:empty, .flight-list) { display: block; columns: 2 380px; column-gap: 12px; }
+.wide .phase-content > .stack:not(.flight-list) > * { break-inside: avoid; margin-bottom: 12px; }
+.wide .phase-content > div:empty { display: none; }
+
+/* On the ground the map only needs what belongs to exploring it */
+.app:not(.flying) :is(#data-strip, #gps-note, #gps-banner, #btn-notes),
+.app.open:not(.flying) :is(#btn-plan, #btn-menu, .center-btn),
+.app:has(#phase-panel.wide:not([hidden])) .map-buttons { display: none; }
+
 /* The way to the next stage */
 .phase-footer { display: flex; gap: 12px; margin: 8px 0 0; }
 .phase-footer[hidden] { display: none; }
@@ -201,25 +234,41 @@ body { display: flex; flex-direction: column; }
 .toasts { bottom: calc(88px + var(--safe-bottom)); }
 
 /* Flights */
+.list-tools { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; }
+.list-tools .segmented { flex: 0 1 320px; }
+.side-panel:not(.wide) .list-tools > * { flex: 1 1 100%; }
+.flight-list { container-type: inline-size; gap: 24px; }
+.flight-group h3 { margin-bottom: 8px; color: var(--text-2); }
+.flight-rows { border-radius: var(--r-card); background: var(--bg); overflow: hidden; }
+
 .flight-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr) 120px 190px 24px;
   align-items: center;
-  gap: 16px;
+  gap: 4px 20px;
   width: 100%;
-  border: 1px solid var(--border);
+  min-height: 76px;
+  padding: 12px 16px;
+  border: 0;
+  background: transparent;
   color: inherit;
   font: inherit;
   text-align: left;
   cursor: pointer;
 }
 
+.flight-row + .flight-row { border-top: 1px solid var(--divider); }
 .flight-row:active { background: var(--raised); }
-.flight-row.fly { border-color: var(--accent); }
-.side-panel .flight-row > * { margin-top: 0; }
-.flight-row .grow { display: flex; flex: 1; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
-.flight-row .no-aircraft { width: 112px; color: var(--text-2); font-size: 14px; }
-.stage-chip { margin-top: 4px; padding: 2px 10px; border-radius: 12px; background: var(--raised); font-size: 14px; font-weight: 600; }
-.flight-row.fly .stage-chip { background: var(--accent); color: var(--on-accent); }
+.flight-row:focus-visible { outline-offset: -3px; }
+.flight-row b,
+.flight-row small { display: block; }
+.flight-row small { color: var(--text-2); font-size: 14px; }
+.flight-name { overflow-wrap: anywhere; }
+.flight-name b { font-size: 18px; }
+.flight-row > .icon { color: var(--text-2); }
+.stage-chip { justify-self: start; padding: 4px 12px; border-radius: 14px; background: var(--raised); font-size: 14px; font-weight: 600; }
+.stage-chip.ready { color: var(--ok); }
+.stage-chip.fly { background: var(--accent); color: var(--on-accent); }
 
 /* Phases in flight */
 .frequency { font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -452,6 +501,7 @@ body { display: flex; flex-direction: column; }
   .app { flex-direction: column; }
   .side-panel { width: 100%; height: 50%; padding-top: 12px; }
   .notes-panel { height: 40%; }
+  #phase-panel.wide { top: calc(56px + var(--safe-top)); left: 0; }
 }
 
 /* Phones, upright or turned: icons only, the names stay readable for screen readers */
@@ -470,8 +520,21 @@ body { display: flex; flex-direction: column; }
   }
 }
 
+/* Narrow panel: the route with the details, date and stage below */
+@container (max-width: 700px) {
+  .flight-row { grid-template-columns: 84px minmax(0, 1fr) 24px; gap: 8px 14px; padding: 14px 12px; }
+  .flight-picture { grid-row: 1 / span 3; align-self: start; }
+  .flight-picture .aircraft-picture { width: 84px; }
+  .flight-name { grid-column: 2; }
+  .flight-time { display: flex; align-items: baseline; gap: 8px; grid-column: 2; }
+  .flight-row .stage-chip { grid-column: 2; }
+  .flight-row > .icon { grid-row: 1 / span 3; grid-column: 3; }
+}
+
 /* Phones */
 @media (max-width: 600px) {
+  .list-tools > * { flex: 1 1 100%; }
+  .list-tools .segmented { flex-basis: 100%; }
   .map-area { --edge: 12px; }
   .top-bar { flex-direction: column; align-items: stretch; }
   .flight-info { max-width: none; }
@@ -481,7 +544,7 @@ body { display: flex; flex-direction: column; }
   .map-buttons { align-self: flex-end; }
   .side-panel { height: 55%; }
   /* No space for these next to an open panel */
-  .app:has(.side-panel:not([hidden])) .map-buttons { display: none; }
+  .app.flying:has(.side-panel:not([hidden])) .map-buttons { display: none; }
   .nav-strip > span { padding: 6px 7px; }
   .nav-strip small { font-size: 12px; }
   .nav-strip b { max-width: 84px; font-size: 17px; }
@@ -489,7 +552,7 @@ body { display: flex; flex-direction: column; }
 
 @media (max-height: 500px) and (orientation: landscape) {
   .side-panel { width: calc(320px + var(--safe-right)); }
-  .app:has(.side-panel:not([hidden])) .map-buttons { display: none; }
+  .app.flying:has(.side-panel:not([hidden])) .map-buttons { display: none; }
 }
 
 /* Operational flight plan on paper */
@@ -498,6 +561,7 @@ body { display: flex; flex-direction: column; }
   body { position: static; display: block; height: auto; overflow: visible; background: #fff; }
   .map-area,
   .phase-footer,
+  .panel-scrim,
   .tasks,
   .notes-panel,
   .toasts,
@@ -507,7 +571,9 @@ body { display: flex; flex-direction: column; }
   .side-panel .search { display: none !important; }
   .app { display: block; }
   .side-panel,
-  .phase-content { display: block; width: auto; height: auto; margin: 0; padding: 0; overflow: visible; background: #fff; }
+  #phase-panel.wide,
+  .wide .phase-content,
+  .phase-content { position: static; display: block; width: auto; height: auto; margin: 0; padding: 0; overflow: visible; background: #fff; }
   .side-panel .card { margin-bottom: 12px; border: 1px solid #999; background: #fff; break-inside: avoid; }
   .side-panel * { color: #000 !important; }
   .chart text { fill: #000; }

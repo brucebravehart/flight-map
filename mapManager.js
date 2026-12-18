@@ -367,8 +367,9 @@ export class MapManager {
         this._setFollowing(false);
         const bounds = new maplibregl.LngLatBounds();
         points.forEach(p => bounds.extend([p.lng, p.lat]));
-        const top = Math.min(170, this.map.getContainer().clientHeight * 0.35); // Below the displays
-        this.map.fitBounds(bounds, { padding: { top, bottom: 80, left: 50, right: 50 }, maxZoom: 11, animate: false });
+        // Below the displays, which are only there in flight
+        const top = this.hasDisplays ? Math.min(170, this.map.getContainer().clientHeight * 0.35) : 60;
+        this.map.fitBounds(bounds, { padding: { top, bottom: this.hasDisplays ? 80 : 50, left: 50, right: 50 }, maxZoom: 11, animate: false });
     }
 
     // URL functions (z, x, y) for storing tiles ahead
@@ -460,11 +461,20 @@ export class MapManager {
     }
 
     _drawChart(chart) {
-        chart.drawing ??= this._addChart(chart).catch((err) => {
+        if (chart.drawing) return chart.drawing;
+        const setLoading = (isLoading) => {
+            chart.isLoading = isLoading;
+            this.events.onChartsChange();
+        };
+        const timer = setTimeout(() => setLoading(true), 300); // Converted charts appear at once
+        chart.drawing = this._addChart(chart).catch((err) => {
             console.error(`Could not show ${chart.title}:`, err);
             this.charts = this.charts.filter(other => other !== chart);
             this.events.onChartError(chart.title);
             this.events.onChartsChange();
+        }).finally(() => {
+            clearTimeout(timer);
+            if (chart.isLoading) setLoading(false);
         });
         return chart.drawing;
     }

@@ -8,14 +8,14 @@ import { endFlight, onGps, renderFly, renderStrip, setupFly, startFlight } from 
 import { renderDebrief } from './flight/log.js';
 import { closeMapCard, openMapCard } from './flight/mapCard.js';
 import { loadInk, setupNotes } from './flight/notes.js';
-import { renderPlan } from './flight/plan.js';
+import { renderPlan, renderRouteEditor } from './flight/plan.js';
 import { renderPreflight } from './flight/preflight.js';
 import { getPoints } from './flight/tasks.js';
 import { GpsTracker, LONG_TROUBLE } from './gps.js';
 import { MapManager } from './mapManager.js';
 import { StorageManager } from './storageManager.js';
 import { format, formatNumber, onUnitsChange, openUnits, showUnits, useAircraftUnits } from './units.js';
-import { button, confirmDialog, h, toast, update } from './ui.js';
+import { button, confirmDialog, createProgressBar, h, toast, update } from './ui.js';
 
 const $ = (id) => document.getElementById(id);
 let mapUI = null;
@@ -80,6 +80,9 @@ events.addEventListener('flight', () => {
     const { route = [], activeLeg, direct = null } = app.flight || {};
     mapUI.setRoute(route, activeLeg, direct, isFlying() && app.flight === app.active);
     showPlanButton();
+    // Speed, height and GPS messages only matter in flight
+    document.querySelector('.app').classList.toggle('flying', isFlying());
+    mapUI.hasDisplays = isFlying();
     if (isFlying() && gps?.parked) gps.start();
     else if (app.gps) showPosition(app.gps); // Problems matter more in flight
     updateScreen();
@@ -97,7 +100,9 @@ try {
 
 gps = new GpsTracker((state) => {
     if (!document.hidden) showPosition(state); // Nobody sees it otherwise
+    const isNew = state.status !== app.gps?.status;
     if (hasLoaded) onGps(state).catch(err => console.error(err));
+    if (isNew) emit('tasks');
     updateScreen();
 }, isFlying);
 gps.start();
@@ -116,12 +121,15 @@ onUnitsChange(() => {
 });
 
 $('btn-center').addEventListener('click', () => {
+    if (app.gps?.status === 'denied') return explainLocation();
     if (gps.parked) gps.start();
     mapUI.centerOnAircraft();
 });
 $('chart-opacity').value = mapUI.layers.opacity;
 $('chart-opacity').addEventListener('input', (e) => mapUI.setChartOpacity(Number(e.target.value)));
-$('btn-gps-help').addEventListener('click', async () => {
+$('btn-gps-help').addEventListener('click', explainLocation);
+
+async function explainLocation() {
     const retry = await confirmDialog({
         title: 'Location is off',
         text: 'Allow location for this app in the settings of your device. On an iPad: Settings, Privacy & Security, ' +
@@ -130,7 +138,7 @@ $('btn-gps-help').addEventListener('click', async () => {
         cancel: 'Close'
     });
     if (retry) gps.start();
-});
+}
 
 // --- Position ---
 
@@ -145,7 +153,7 @@ function showPosition({ status, age, fix, track, trouble }) {
     show('value-speed', fix?.speed ?? null, v => formatNumber('speed', v * 1.94384));
     show('value-track', track, v => String(Math.round(v) % 360 || 360).padStart(3, '0'));
     show('value-altitude', fix?.altitude ?? null, v => formatNumber('altitude', v * 3.28084));
-    update($('btn-center'), { disabled: !fix });
+    update($('btn-center'), { disabled: !fix && status !== 'denied' }); // Then it explains what to do
 
     // In flight the position is critical, so every problem is shown large at once. On the ground it usually
     // solves itself, a small note is enough until it takes long.
@@ -198,11 +206,13 @@ function showFollowing(following) {
 function setupPanel() {
     $('btn-plan').addEventListener('click', () => {
         if (view) closePanel();
+        else if (app.flight && app.stage && !isFlying()) showStage(app.stage, app.isRouting); // Where it was closed
         else if (app.flight) showFlight(app.flight);
         else showList();
     });
     $('btn-phase-back').addEventListener('click', showList);
-    $('btn-phase-close').addEventListener('click', closePanel);
+    $('btn-phase-close').addEventListener('click', () => ($('phase-panel').classList.contains('wide') ? explore() : closePanel()));
+    $('panel-scrim').addEventListener('click', explore);
     // Coming back from the settings to a flight that is being prepared
     if (app.flight && !isFlying() && !chartToShow) showFlight(app.flight);
 }
@@ -228,8 +238,10 @@ function showFlight(flight) {
     showStage(stage === 'closed' ? 'log' : stage);
 }
 
-function showStage(stage) {
+// Plan begins with the route on the map
+function showStage(stage, isRouting = stage === 'plan' && app.flight.route.length < 2) {
     app.stage = stage;
+    app.isRouting = isRouting;
     view = 'flight';
     renderPanel();
 }
@@ -257,10 +269,19 @@ function closePanel() {
     cleanPanel();
     view = null;
     $('phase-panel').hidden = true;
+    document.querySelector('.app').classList.remove('open');
     // In flight the map belongs to this flight
     if (isFlying() && app.flight !== app.active) openFlight(null);
     if (isFlying()) app.stage = 'fly';
     mapUI.map.resize();
+}
+
+// Leaves the flight, which is already stored, and shows the plain map
+function explore() {
+    closePanel();
+    app.stage = null;
+    app.isRouting = false;
+    openFlight(null);
 }
 
 function renderPanel() {
@@ -269,8 +290,12 @@ function renderPanel() {
     $('notes-panel').hidden = true;
     $('btn-notes').setAttribute('aria-expanded', 'false');
     $('phase-panel').hidden = false;
+    document.querySelector('.app').classList.add('open');
+    // Without use for the map the panel covers it. Never in flight, it would hide the warnings.
+    const isWide = !isFlying() && (isList || (GROUND_STAGES.includes(app.stage) && !app.isRouting));
+    $('phase-panel').classList.toggle('wide', isWide);
     $('btn-phase-back').hidden = isList;
-    $('phase-title').textContent = isList ? 'Flights' : STAGES.find(s => s.id === app.stage).name;
+    $('phase-title').textContent = isList ? 'Flights' : app.isRouting ? 'Route' : STAGES.find(s => s.id === app.stage).name;
     $('phase-content').replaceChildren();
     mapUI.map.resize();
     phaseCleanup = new AbortController();
@@ -283,9 +308,10 @@ function renderPanel() {
         Promise.resolve(renderFlights($('phase-content'), signal)).catch(err => console.error(err));
     } else {
         renderFooter(signal);
-        Promise.resolve(RENDER[app.stage]($('phase-content'), signal)).catch(err => console.error(err));
+        Promise.resolve((app.isRouting ? renderRouteEditor : RENDER[app.stage])($('phase-content'), signal)).catch(err => console.error(err));
     }
     $('phase-content').scrollTop = 0;
+    if (app.isRouting && !isList && app.flight.route.length > 1) mapUI.showPoints(app.flight.route);
 }
 
 // The next stage opens once nothing is left to do in this one and the ones before
@@ -302,6 +328,19 @@ function renderFooter(signal) {
         return;
     }
     if (stage === 'log') return;
+    if (app.isRouting) {
+        const next = button('Continue to the details', {
+            className: 'primary', onClick: () => {
+                if (app.flight.route.length > 1) showStage('plan', false);
+                else toast('Add a departure and a destination first.', { type: 'error' });
+            }
+        });
+        const refresh = () => next.classList.toggle('blocked', app.flight.route.length < 2);
+        refresh();
+        footer.replaceChildren(next);
+        events.addEventListener('flight', refresh, { signal });
+        return;
+    }
     const index = GROUND_STAGES.indexOf(stage);
     const previous = STAGES[index - 1];
     const following = STAGES[index + 1];
@@ -326,7 +365,9 @@ function renderFooter(signal) {
             }
         }
     });
-    footer.replaceChildren(...(previous ? [button(previous.name, { iconName: 'back', onClick: () => showStage(previous.id) })] : []), next);
+    footer.replaceChildren(previous
+        ? button(previous.name, { iconName: 'back', onClick: () => showStage(previous.id) })
+        : button('Route', { iconName: 'back', onClick: () => showStage('plan', true) }), next);
     // The button itself stays, so a tap right after typing isn't lost
     const refresh = () => {
         const count = getPoints(stage).open.length;
@@ -375,14 +416,14 @@ function renderExtraLayers() {
 function renderLayers() {
     $('no-charts').hidden = mapUI.charts.length > 0;
     $('chart-layers').hidden = mapUI.charts.length === 0;
-    $('chart-list').replaceChildren(...mapUI.charts.map(({ id, title }) => {
+    $('chart-list').replaceChildren(...mapUI.charts.map(({ id, title, isLoading }) => {
         const toggle = document.createElement('input');
         toggle.type = 'checkbox';
         toggle.className = 'switch';
         toggle.checked = mapUI.isChartVisible(id);
         toggle.addEventListener('change', () => mapUI.setChartVisible(id, toggle.checked));
         const name = document.createElement('span');
-        name.textContent = title;
+        name.append(title, ...(isLoading ? [createProgressBar()] : []));
         const label = document.createElement('label');
         label.append(toggle, name);
         const item = document.createElement('li');

@@ -4,7 +4,7 @@
 // - PDF charts, converted to images
 // - the weather
 
-import { button, h } from './../ui.js';
+import { button, createProgressBar, h } from './../ui.js';
 import { loadBriefing } from './brief.js';
 import { app, emit, events, updateFlight } from './context.js';
 import { samplePath } from './nav.js';
@@ -61,7 +61,7 @@ export async function prepareFlight({ retry = false } = {}) {
     const area = getArea();
     if (!area || flight.status !== 'planned') return;
     if (state.key === area.key && state.maps !== 'none' && !(retry && state.maps === 'incomplete')) return;
-    const current = state = { key: area.key, maps: 'running', progress: 0 };
+    const current = state = { key: area.key, maps: 'running', progress: null }; // Unknown until the first map arrives
     setState({});
     navigator.storage?.persist?.(); // Asks the browser not to clear the stored maps
 
@@ -96,8 +96,9 @@ export function createReadyCard(signal, starts) {
         const load = (label, className = '') => button(label, { className, iconName: 'download', onClick: () => prepareFlight({ retry: true }) });
         card.replaceChildren(h('h3', {}, 'Ready without a connection'), ...(area ? [
             row('Maps and terrain', {
-                none: 'Not loaded', running: `Loading ${state.progress} %`, stored: 'Loaded', incomplete: `${state.missing} parts missing`, impossible: 'Only with a connection'
+                none: 'Not loaded', running: `Loading ${state.progress ?? 0} %`, stored: 'Loaded', incomplete: `${state.missing} parts missing`, impossible: 'Only with a connection'
             }[maps], maps !== 'stored'),
+            ...(maps === 'running' ? [createProgressBar(state.progress)] : []),
             ...(app.flight.route.length > 1 ? [row('Weather', age === null ? 'Not loaded' : age < 2 ? 'Loaded just now' : `${age < 120 ? `${age} min` : `${Math.round(age / 60)} hours`} old`, age === null || age > 180)] : []),
             ...(maps === 'impossible' ? [h('p', { class: 'small secondary-text' }, 'This browser can\'t store maps. Install the app on the home screen.')] : []),
             ...(maps === 'incomplete' ? [load('Try again')] : []),

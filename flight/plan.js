@@ -1,7 +1,7 @@
 // Stage 1: route, times, fuel, terrain and airspaces
 
 import { createAircraftPicture } from './../aircraftPicture.js';
-import { button, confirmDialog, field, h, selectField, setCodeInput, toast } from './../ui.js';
+import { button, confirmDialog, createProgressBar, field, h, selectField, setCodeInput, toast } from './../ui.js';
 import { findCrossings, formatLimits } from './airspaces.js';
 import { longestRunway } from './airfields.js';
 import { computePlan, getRouteKey, getWindKey } from './calculations.js';
@@ -9,7 +9,7 @@ import { createChart } from './charts.js';
 import {
     addToRoute, app, deleteFlight, emitData, events, getAircraft, getField, getRouteName, setRoute, toWaypoint, updateFlight
 } from './context.js';
-import { downloadFlightData } from './flightData.js';
+import { downloadFlightData, isDownloading } from './flightData.js';
 import { distance, formatClock, formatDirection, formatDuration, parsePosition } from './nav.js';
 import { createPhaseEditor } from './phaseEditor.js';
 import { createReadyCard } from './prepare.js';
@@ -20,10 +20,37 @@ import { fetchForecast, formatWind } from './weather.js';
 
 let profile = { key: null, samples: null }; // Also "loading", the promise of the samples
 
-export function renderPlan(root, signal) {
-    const route = h('div', { class: 'card' });
-    const results = h('div', { class: 'stack' });
+/**
+ * First part of Plan: the route, next to the map
+ */
+export function renderRouteEditor(root, signal) {
     const data = h('div');
+    const route = h('div', { class: 'card' });
+    const summary = h('div');
+    root.append(data, route, summary);
+    const refresh = () => {
+        renderRoute(route);
+        const plan = computePlan();
+        const isPlanned = app.flight.route.length > 1;
+        summary.replaceChildren(...(isPlanned ? [h('div', { class: 'card' },
+            h('div', { class: 'value-row' }, h('span', {}, 'Distance'), h('b', {}, format('distance', plan.distance))),
+            plan.minutes && h('div', { class: 'value-row' }, h('span', {}, 'Time'), h('b', {}, formatDuration(plan.minutes))))] : []));
+        loadWinds();
+    };
+    const refreshData = () => {
+        data.replaceChildren(...(app.fields.isEmpty ? [createDataCard()] : []));
+        refresh();
+    };
+    refreshData();
+    events.addEventListener('flight', refresh, { signal });
+    events.addEventListener('data', refreshData, { signal });
+}
+
+/**
+ * Second part of Plan: everything that doesn't need the map
+ */
+export function renderPlan(root, signal) {
+    const results = h('div', { class: 'stack' });
     const alternate = h('div', { class: 'wide' });
     const picture = h('div');
     const { flight } = app;
@@ -39,7 +66,7 @@ export function renderPlan(root, signal) {
     }, { type: 'datetime-local' });
 
     root.append(
-        createTasksCard('plan', signal), data, route,
+        createTasksCard('plan', signal),
         h('div', { class: 'card fields' },
             h('div', { class: 'wide' }, offBlock),
             app.aircraft.length
@@ -72,42 +99,44 @@ export function renderPlan(root, signal) {
     );
 
     const refresh = () => {
-        renderRoute(route);
         renderAlternate(alternate);
         picture.replaceChildren(...(getAircraft() ? [createAircraftPicture(getAircraft())] : []));
         renderResults(results);
         loadWinds();
         loadProfile(() => !signal.aborted && renderResults(results));
     };
-    const refreshData = () => {
-        data.replaceChildren(...(app.fields.isEmpty ? [createDataCard()] : []));
-        refresh();
-    };
-    refreshData();
+    refresh();
     events.addEventListener('flight', refresh, { signal });
-    events.addEventListener('data', refreshData, { signal });
+    events.addEventListener('data', refresh, { signal });
 }
 
 export function createDataCard() {
-    const load = button('Download', {
-        className: 'primary', iconName: 'download', onClick: async () => {
-            load.disabled = true;
-            status.textContent = 'Downloading…';
-            try {
-                app.airspaces = await downloadFlightData(app.storage, app.fields);
-                emitData();
-                toast('Flight data is stored on this device');
-            } catch (err) {
-                console.error(err);
-                status.textContent = 'The download failed. Check your connection and try again.';
-                load.disabled = false;
-                if (!app.fields.isEmpty) emitData(); // The airfields arrived, the airspaces didn't
-            }
+    const status = h('p', { class: 'secondary-text', role: 'status' });
+    const bar = createProgressBar(0);
+    const run = async () => {
+        load.hidden = true;
+        bar.hidden = false;
+        status.textContent = 'Downloading airfields and airspaces…';
+        const isFirst = !isDownloading();
+        try {
+            const airspaces = await downloadFlightData(app.storage, app.fields, bar.set);
+            if (!isFirst) return;
+            app.airspaces = airspaces;
+            emitData();
+            toast('Flight data is stored on this device');
+        } catch (err) {
+            if (isFirst) console.error(err);
+            status.textContent = 'The download failed. Check your connection and try again.';
+            load.hidden = false;
+            bar.hidden = true;
+            if (isFirst && !app.fields.isEmpty) emitData(); // The airfields arrived, the airspaces didn't
         }
-    });
-    const status = h('p', { class: 'secondary-text', role: 'status' },
-        'Airfields and navaids of Europe, and Swiss control zones. About 20 MB, needed once and for updates.');
-    return h('div', { class: 'card' }, h('h3', {}, 'Load flight data'), status, load);
+    };
+    const load = button('Download', { className: 'primary', iconName: 'download', onClick: run });
+    status.textContent = 'Airfields and navaids of Europe, and Swiss control zones. About 20 MB, needed once and for updates.';
+    bar.hidden = true;
+    if (isDownloading()) run(); // Started before the panel was closed
+    return h('div', { class: 'card' }, h('h3', {}, 'Load flight data'), status, bar, load);
 }
 
 // --- Route ---
@@ -269,6 +298,7 @@ function createTerrainCard() {
     const known = samples?.filter(s => s.ground !== null) || [];
     if (!known.length) {
         card.append(h('p', { class: 'secondary-text' }, samples ? 'Terrain could not be loaded.' : 'Loading terrain…'));
+        if (!samples) card.append(createProgressBar());
         return card;
     }
     const highest = known.reduce((a, b) => (b.ground > a.ground ? b : a));

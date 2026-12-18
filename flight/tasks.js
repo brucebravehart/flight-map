@@ -21,6 +21,7 @@ export function getPoints(stage, flight = app.flight) {
         if (/passenger/i.test(list.name) && flight.persons < 2) continue;
         if ((flight.checklists[list.index] || []).length < list.items.length) add(`Checklist "${list.name}" is not complete`);
     }
+    if (['denied', 'unsupported'].includes(app.gps?.status)) add('Location is off, the flight can\'t be recorded');
     if (flight === app.flight && areMapsMissing()) add('Maps and terrain are not stored yet');
     const relevant = points.filter(p => STAGES.findIndex(s => s.id === p.phase) <= last);
     const isAccepted = (p) => !p.isTask && Boolean(flight.accepted?.[p.key]);

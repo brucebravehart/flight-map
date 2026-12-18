@@ -1,9 +1,9 @@
 // Stage 2: weather, official sources, daylight, airfields, ICAO flight plan
 
-import { button, h, toast } from './../ui.js';
+import { button, createProgressBar, h, toast } from './../ui.js';
 import { describeSurface } from './airfields.js';
 import { buildFlightPlanText, computePlan, OFFICIAL_CHECKS } from './calculations.js';
-import { app, events, getField, updateFlight } from './context.js';
+import { app, emit, events, getField, updateFlight } from './context.js';
 import { formatClock, sunTimes, windComponents } from './nav.js';
 import { format, formatNumber } from './../units.js';
 import { createTasksCard } from './tasks.js';
@@ -14,7 +14,7 @@ export function renderBrief(root, signal) {
     const checks = h('div', { class: 'card' });
     const places = h('div', { class: 'stack' });
     const filing = h('div', { class: 'card' });
-    root.append(createTasksCard('brief', signal), weather, checks, places, filing);
+    root.append(createTasksCard('brief', signal), weather, checks, filing, places);
     const refresh = () => {
         renderWeather(weather);
         renderChecks(checks);
@@ -22,7 +22,7 @@ export function renderBrief(root, signal) {
         renderFiling(filing);
     };
     refresh();
-    events.addEventListener('flight', refresh, { signal });
+    for (const name of ['flight', 'weather']) events.addEventListener(name, refresh, { signal });
     const age = app.flight.briefing ? Date.now() - Date.parse(app.flight.briefing.loaded) : Infinity;
     if (age > 1800000 && navigator.onLine) loadBriefing();
 }
@@ -33,6 +33,7 @@ export async function loadBriefing() {
     const { flight } = app;
     if (isLoading) return;
     isLoading = true;
+    emit('weather');
     try {
         const plan = computePlan();
         const start = new Date(flight.offBlock);
@@ -71,13 +72,15 @@ export async function loadBriefing() {
         toast('The weather could not be loaded. Check your connection.', { type: 'error' });
     }
     isLoading = false;
+    emit('weather');
 }
 
 const middle = (a, b) => ({ lng: (a.lng + b.lng) / 2, lat: (a.lat + b.lat) / 2 });
 
 function renderWeather(root) {
     const { briefing } = app.flight;
-    const reload = button(briefing ? 'Update weather' : 'Load weather', { className: briefing ? '' : 'primary', onClick: loadBriefing });
+    const reload = isLoading ? h('div', {}, h('p', { class: 'secondary-text' }, 'Loading weather…'), createProgressBar())
+        : button(briefing ? 'Update weather' : 'Load weather', { className: briefing ? '' : 'primary', onClick: loadBriefing });
     if (!briefing) return root.replaceChildren(h('div', { class: 'card' }, h('h3', {}, 'Weather'), reload));
     const minutes = Math.round((Date.now() - Date.parse(briefing.loaded)) / 60000);
     const issues = describeWeatherIssues(briefing);
@@ -115,15 +118,15 @@ function renderChecks(root) {
     const { checks } = app.flight;
     root.replaceChildren(
         h('h3', {}, 'Official sources'),
-        h('p', { class: 'secondary-text small' }, 'Read them there and tick them off here.'),
-        h('ul', { class: 'check-list' }, OFFICIAL_CHECKS.map(({ id, name, url, source }) => h('li', {},
+        h('p', { class: 'secondary-text small' }, 'Tick off what you have read.'),
+        h('ul', { class: 'check-list' }, OFFICIAL_CHECKS.map(({ id, name, url, label = 'Open' }) => h('li', {},
             h('label', {},
                 h('input', {
                     type: 'checkbox', class: 'tick', checked: Boolean(checks[id]),
                     onchange: e => updateFlight({ checks: { ...checks, [id]: e.target.checked ? new Date().toISOString() : null } })
                 }),
                 h('span', {}, name, checks[id] && h('small', { class: 'secondary-text' }, `Checked ${checks[id].slice(0, 10)} ${formatClock(checks[id])} UTC`))),
-            h('a', { class: 'btn', href: url, target: '_blank', rel: 'noopener', title: source }, 'Open'))))
+            url && h('a', { class: 'btn', href: url, target: '_blank', rel: 'noopener' }, label))))
     );
 }
 

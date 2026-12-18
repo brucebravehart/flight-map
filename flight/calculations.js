@@ -211,10 +211,10 @@ export function findOpenPoints(flight = app.flight) {
 }
 
 export const OFFICIAL_CHECKS = [
-    { id: 'notam', name: 'NOTAM', url: 'https://www.skybriefing.com/', source: 'skybriefing' },
-    { id: 'dabs', name: 'DABS', url: 'https://www.skybriefing.com/dabs', source: 'skybriefing' },
-    { id: 'weather', name: 'Aviation weather (TAF, GAFOR, SIGMET)', url: 'https://www.skybriefing.com/', source: 'skybriefing' },
-    { id: 'airfields', name: 'Airfield information (AIP, opening hours, PPR)', url: 'https://www.skybriefing.com/', source: 'eAIP via skybriefing' }
+    { id: 'notam', name: 'NOTAM', url: 'https://notams.aim.faa.gov/notamSearch' },
+    { id: 'dabs', name: 'DABS', url: 'https://www.skybriefing.com/o/dabs?today', label: 'Open today\'s' },
+    { id: 'weather', name: 'Aviation weather (TAF, GAFOR, SIGMET)' },
+    { id: 'airfields', name: 'Airfield information (AIP, opening hours, PPR)' }
 ];
 
 /**

@@ -141,6 +141,22 @@ export function selectField(label, value, options, onChange) {
     return h('label', { class: 'field' }, h('span', {}, label), select);
 }
 
+/**
+ * @param {number|null} progress - Percent, null if nobody knows how long it takes
+ * @returns {HTMLElement} with set(progress)
+ */
+export function createProgressBar(progress = null) {
+    const bar = h('div', { class: 'progress-bar', role: 'progressbar', 'aria-label': 'Loading' }, h('span'));
+    bar.set = (value) => {
+        bar.classList.toggle('unknown', value == null);
+        bar.firstChild.style.width = value == null ? '' : `${value}%`;
+        if (value == null) bar.removeAttribute('aria-valuenow');
+        else bar.setAttribute('aria-valuenow', value);
+    };
+    bar.set(progress);
+    return bar;
+}
+
 export function downloadFile(name, text, type) {
     const link = h('a', { href: URL.createObjectURL(new Blob([text], { type })), download: name });
     link.click();

@@ -3,6 +3,9 @@
 import { distance, FEET } from './nav.js';
 
 const BASE_URL = 'https://davidmegginson.github.io/ourairports-data/';
+// Bytes, roughly. The server only tells the compressed size.
+const SIZES = { airports: 12.8e6, runways: 4.1e6, 'airport-frequencies': 1.3e6, navaids: 1.5e6 };
+const TOTAL_SIZE = Object.values(SIZES).reduce((a, b) => a + b);
 const TYPES = { large_airport: 3, medium_airport: 2, small_airport: 1, heliport: 0, seaplane_base: 0 };
 
 export class AirfieldDirectory {
@@ -26,12 +29,25 @@ export class AirfieldDirectory {
         return this.all.length === 0;
     }
 
-    async download(storage) {
+    // onProgress gets the share from 0 to 1
+    async download(storage, onProgress = () => { }) {
+        let loaded = 0; // Of the files before
         // One file after the other and only the needed rows, the memory of a tablet is limited
         const read = async (file, isNeeded) => {
             const response = await fetch(`${BASE_URL}${file}.csv`);
             if (!response.ok) throw new Error(`${file}: ${response.status}`);
-            return parseCsv(await response.text(), isNeeded);
+            const decoder = new TextDecoder();
+            let text = '';
+            let size = 0;
+            for (const reader = response.body.getReader(); ;) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                size += value.length;
+                text += decoder.decode(value, { stream: true });
+                onProgress((loaded + Math.min(size, SIZES[file])) / TOTAL_SIZE);
+            }
+            loaded += SIZES[file];
+            return parseCsv(text + decoder.decode(), isNeeded);
         };
         const records = new Map();
         for (const a of await read('airports', a => a.continent === 'EU' && a.type in TYPES)) {
