@@ -67,7 +67,8 @@ export function h(tag, props = {}, ...children) {
  */
 export function field(label, value, onChange, { type = 'text', unit, ...props } = {}) {
     const input = h('input', {
-        type, value: value ?? '', ...(type === 'number' && { inputMode: 'decimal', step: 'any', min: 0 }), ...props,
+        type, value: value ?? '', ...(type === 'number' && { inputMode: 'decimal', step: 'any', min: 0 }), enterKeyHint: 'done', ...props,
+        onkeydown: (e) => { if (e.key === 'Enter') input.blur(); }, // Closes the keyboard on the screen
         onchange: () => onChange(type === 'number' ? (input.value === '' ? null : input.valueAsNumber) : input.value)
     });
     return h('label', { class: 'field' }, h('span', {}, label, unit && ` (${unit})`), input);
@@ -145,5 +146,35 @@ export function collapseMapCredits(map) {
     credits?.classList.remove('maplibregl-compact-show');
     credits?.removeAttribute('open');
 }
+
+/**
+ * Sets only what is different, e.g. update(element, { textContent: '12', hidden: false }). Writing the same
+ * value again would still make the browser work.
+ */
+export function update(element, values) {
+    for (const [name, value] of Object.entries(values)) {
+        if (element[name] !== value) element[name] = value;
+    }
+}
+
+// Pens report up to 240 positions per second, the screen shows 60 to 120. Only the latest one per frame counts.
+export function perFrame(callback) {
+    let latest = null;
+    return (value) => {
+        if (latest) {
+            latest.value = value;
+            return;
+        }
+        latest = { value };
+        requestAnimationFrame(() => {
+            const { value: newest } = latest;
+            latest = null;
+            callback(newest);
+        });
+    };
+}
+
+// iOS only shows the pressed state of buttons if someone listens for touches
+document.addEventListener('touchstart', () => { }, { passive: true });
 
 export const chartTitle = (pdfName) => pdfName.replace(/\.pdf$/i, '');

@@ -5,13 +5,15 @@ const RECORD_STORES = {
     logbook: 'id',
     aircraft: 'id',
     airfields: 'id', // Airfields and navaids, see flight/airfields.js
-    airspaces: 'id'
+    airspaces: 'id',
+    ink: 'id', // Handwritten notes, see flight/ink.js
+    chart_images: 'id' // Drawn first pages of the PDFs, the id is the name of the PDF
 };
 
 export class StorageManager {
     constructor() {
         this.dbName = 'AviationPWA_Storage';
-        this.dbVersion = 3;
+        this.dbVersion = 4;
         this.db = null;
     }
 
@@ -66,6 +68,19 @@ export class StorageManager {
 
     getAll(store) {
         return this._run(store, 'readonly', s => s.getAll());
+    }
+
+    // All records whose id starts with the prefix, in the order of their ids
+    getByPrefix(store, prefix) {
+        return this._run(store, 'readonly', s => s.getAll(IDBKeyRange.bound(prefix, `${prefix}\uffff`)));
+    }
+
+    // Replaces all records whose id starts with the prefix by a single one
+    mergeInto(store, record, prefix) {
+        return this._run(store, 'readwrite', (s) => {
+            s.delete(IDBKeyRange.bound(prefix, `${prefix}\uffff`));
+            s.put(record);
+        });
     }
 
     put(store, record) {
@@ -178,8 +193,9 @@ export class StorageManager {
 
     async savePDF(name, fileBlob) {
         return new Promise((resolve, reject) => {
-            const transaction = this.db.transaction(['pdf_charts'], 'readwrite');
+            const transaction = this.db.transaction(['pdf_charts', 'chart_images'], 'readwrite');
             const store = transaction.objectStore('pdf_charts');
+            transaction.objectStore('chart_images').delete(name); // Belongs to the previous issue
 
             const dataRecord = {
                 name: name,
@@ -239,8 +255,9 @@ export class StorageManager {
      */
     async deletePDF(name) {
         return new Promise((resolve, reject) => {
-            const transaction = this.db.transaction(['pdf_charts', 'chart_configs'], 'readwrite');
+            const transaction = this.db.transaction(['pdf_charts', 'chart_configs', 'chart_images'], 'readwrite');
             transaction.objectStore('pdf_charts').delete(name);
+            transaction.objectStore('chart_images').delete(name);
 
             const configStore = transaction.objectStore('chart_configs');
             configStore.index('by_pdf').getAllKeys(name).onsuccess = (event) => {

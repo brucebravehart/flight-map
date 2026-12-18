@@ -1,12 +1,13 @@
 // Step 4: next waypoint, warnings, nearest airfields, direct-to, recording
 
-import { button, confirmDialog, h, toast } from './../ui.js';
+import { button, confirmDialog, h, toast, update } from './../ui.js';
 import { describeSurface, longestRunway } from './airfields.js';
 import { findAirspacesAt, findCrossings, formatLimits, isInAirspace, samplesAhead } from './airspaces.js';
 import { computePlan, findOpenPoints } from './calculations.js';
 import { app, createFlight, events, getAircraft, getField, openFlight, updateFlight } from './context.js';
 import { openDebrief } from './log.js';
 import { bearing, destination, distance, FEET, formatClock, formatDirection, formatDistance, formatDuration, turn } from './nav.js';
+import { finishNotes } from './notes.js';
 import { createChecklists } from './preflight.js';
 import { FlightRecorder } from './recorder.js';
 import { getElevation } from './terrain.js';
@@ -36,6 +37,8 @@ export async function setupFly() {
     });
     $('nav-strip').addEventListener('click', () => app.showPhase('fly'));
     events.addEventListener('flight', renderStrip);
+    // The system may end the app in the background
+    document.addEventListener('visibilitychange', () => { if (document.hidden && isFlying()) recorder?.save(); });
     renderStrip();
 }
 
@@ -102,7 +105,11 @@ export async function onGps(state) {
         advance();
         await recorder.add(state.fix, state.track);
     }
-    renderStrip();
+    if (!isFlying()) {
+        if (currentAlert) showAlert(null);
+        return;
+    }
+    if (!document.hidden) renderStrip();
     if (Date.now() - lastCheck > CHECK_INTERVAL) {
         lastCheck = Date.now();
         await checkAlerts();
@@ -110,11 +117,10 @@ export async function onGps(state) {
 }
 
 function renderStrip() {
+    update($('nav-strip'), { hidden: !isFlying() });
+    if (!isFlying()) return;
     const guidance = getGuidance();
-    const strip = $('nav-strip');
-    strip.hidden = !isFlying();
-    if (strip.hidden) return;
-    const set = (id, text) => { $(id).textContent = text ?? '--'; };
+    const set = (id, text) => update($(id), { textContent: String(text ?? '--') });
     set('nav-next', guidance?.target.to.name);
     set('nav-bearing', guidance?.left !== undefined ? `${formatDirection(guidance.bearing)}°` : null);
     set('nav-distance', guidance?.left !== undefined ? formatDistance(guidance.left) : null);
@@ -141,8 +147,8 @@ async function checkAlerts() {
         const minutes = (s) => (s.d / speed) * 60;
 
         const peak = samples.filter(s => s.ground !== null && minutes(s) <= TERRAIN_MINUTES).find(s => s.ground + TERRAIN_MARGIN > altitude);
-        const isNearAirfield = app.fields.nearest(fix, 1)[0]?.distance < 3;
-        if (peak && !isNearAirfield) {
+        const isNearAirfield = () => app.fields.nearest(fix, 1)[0]?.distance < 3;
+        if (peak && !isNearAirfield()) {
             alerts.push({ key: 'terrain', isSerious: true, text: describeTerrain(peak.ground, minutes(peak) * 60) });
         }
         for (const { space, sample } of findCrossings(app.airspaces, samples, qnh)) {
@@ -170,7 +176,7 @@ function describeTerrain(ground, seconds) {
 
 function showAlert(alert) {
     currentAlert = alert;
-    $('flight-alert').hidden = !alert;
+    update($('flight-alert'), { hidden: !alert });
     if (!alert) return;
     $('flight-alert').classList.toggle('failure', Boolean(alert.isSerious));
     const text = alert.detail ? `${alert.text} (${alert.detail})` : alert.text;
@@ -193,8 +199,23 @@ export function renderFly(root, signal) {
     };
     const refresh = () => {
         // Checklists keep their open and closed sections
-        if (tab === 'route') content.replaceChildren(...createRouteView());
-        if (tab === 'nearest') content.replaceChildren(...createNearestView());
+        if (tab === 'checklists') return;
+        const views = h('div', {}, tab === 'route' ? createRouteView() : createNearestView());
+        const isSame = views.childNodes.length === content.childNodes.length &&
+            [...views.childNodes].every((view, i) => view.isEqualNode(content.childNodes[i]));
+        if (!isSame) content.replaceChildren(...views.childNodes);
+    };
+    // Replacing a button between press and release would swallow the tap
+    let isPressed = false;
+    let shownState = null;
+    const press = (pressed) => () => { isPressed = pressed; };
+    root.addEventListener('pointerdown', press(true), { signal });
+    for (const name of ['pointerup', 'pointercancel']) window.addEventListener(name, press(false), { signal });
+    const refreshIfNeeded = () => {
+        const state = `${app.gps?.fix?.time} ${app.gps?.status} ${Math.floor(Date.now() / 60000)}`;
+        if (document.hidden || isPressed || state === shownState) return;
+        shownState = state;
+        refresh();
     };
     const control = h('div');
     const renderControl = () => control.replaceChildren(isFlying()
@@ -207,7 +228,7 @@ export function renderFly(root, signal) {
     select();
     renderControl();
     events.addEventListener('flight', () => { refresh(); renderControl(); }, { signal });
-    const timer = setInterval(refresh, 5000);
+    const timer = setInterval(refreshIfNeeded, 5000);
     signal.addEventListener('abort', () => clearInterval(timer));
 }
 
@@ -228,12 +249,10 @@ async function endFlight() {
         confirm: 'End flight'
     })) return;
     const times = await recorder.finish();
-    const notes = document.getElementById('notes');
-    await updateFlight({ status: 'done', times, notes: notes.value });
+    const notes = await finishNotes(flight.id);
+    await updateFlight({ status: 'done', times, notes });
     recorder = null;
     showAlert(null);
-    notes.value = '';
-    notes.dispatchEvent(new Event('input'));
     openFlight(createFlight());
     openDebrief(flight);
     app.showPhase('log');

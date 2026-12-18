@@ -93,7 +93,7 @@ FlightTrack helps. Written for VFR flights with light aircraft in Switzerland an
 | Frequencies of the airfields along the route | App |
 | Airspace ahead, terrain ahead | App |
 | Remind to check fuel and switch tanks | App |
-| Write down clearances | App |
+| Write down clearances, typed or by hand with a pen or finger | App |
 | Approach chart on the map | App |
 | Divert: nearest airfields and direct-to | App |
 | See other traffic | Open |
@@ -144,6 +144,8 @@ A bar at the bottom of the map always shows the five steps:
 5. **Never pretend.** Old or missing data is shown as such. An estimate is called an estimate.
 6. **Automatic, but correctable.** Take-off and landing are detected, and every time can be edited afterwards.
 7. **Works without a connection.** Only new weather and new data need one.
+8. **Made for a battery, a finger and a pen.** Nothing runs without a reason, targets are large, and a pen can write,
+   erase and read charts.
 
 ### What a typical flight looks like
 

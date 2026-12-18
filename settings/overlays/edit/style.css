@@ -70,22 +70,30 @@ body { display: flex; }
 .maplibregl-ctrl-attrib,
 .maplibregl-ctrl-attrib a { color: #1a2129; }
 
-/* Small center dot, so the number doesn't hide the exact spot */
+/* Larger than the visible ring, so a finger can grab it */
 .landmark {
-  width: 32px;
-  height: 32px;
+  width: 48px;
+  height: 48px;
+  cursor: grab;
+  touch-action: none;
+}
+
+/* Small center dot, so the number doesn't hide the exact spot */
+.landmark::before {
+  content: "";
+  position: absolute;
+  inset: 8px;
   border: 2px solid var(--danger-fill);
   border-radius: 50%;
   background: radial-gradient(circle, var(--danger-fill) 0 2px, transparent 2.5px);
-  cursor: grab;
 }
 
-.landmark.pending { border-style: dashed; }
+.landmark.pending::before { border-style: dashed; }
 
 .landmark span {
   position: absolute;
-  top: -12px;
-  left: 24px;
+  top: -4px;
+  left: 32px;
   padding: 0 6px;
   border-radius: 10px;
   background: var(--danger-fill);

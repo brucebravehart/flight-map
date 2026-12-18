@@ -8,6 +8,7 @@ const TYPES = { large_airport: 3, medium_airport: 2, small_airport: 1, heliport:
 export class AirfieldDirectory {
     constructor() {
         this.all = [];
+        this.landable = []; // Airfields for aeroplanes
         this.byIdent = new Map();
     }
 
@@ -17,6 +18,7 @@ export class AirfieldDirectory {
 
     _use(records) {
         this.all = records;
+        this.landable = records.filter(r => r.kind === 'airfield' && !r.isHeliport && !/mountain landing/i.test(r.name));
         this.byIdent = new Map(records.filter(r => r.kind === 'airfield').map(r => [r.ident, r]));
     }
 
@@ -108,8 +110,8 @@ export class AirfieldDirectory {
     // Airfields for aeroplanes, closest first
     nearest(position, limit = 8, filter = () => true) {
         const found = [];
-        for (const r of this.byIdent.values()) {
-            if (r.isHeliport || /mountain landing/i.test(r.name) || Math.abs(r.lat - position.lat) > 2 || Math.abs(r.lng - position.lng) > 3 || !filter(r)) continue;
+        for (const r of this.landable) {
+            if (Math.abs(r.lat - position.lat) > 2 || Math.abs(r.lng - position.lng) > 3 || !filter(r)) continue;
             found.push({ airfield: r, distance: distance(position, r) });
         }
         return found.sort((a, b) => a.distance - b.distance).slice(0, limit);

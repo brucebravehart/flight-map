@@ -1,43 +1,63 @@
-// Keeps track of the GPS position and, just as important, of how far it can be trusted
+// Keeps track of the GPS position and, just as important, of how far it can be trusted.
+// Nothing runs between two positions except one timer, which notices when the next one is late.
 
 const MAX_AGE = 5000; // ms, an older position counts as lost
 const REFRESH_AGE = 2500; // ms, ask actively when no update came for this long
 const MAX_ERROR = 50; // m, a less accurate position gets a warning
+const LONG_LOST = 60000; // ms, from then on asking less often is enough
+// On the ground the GPS is switched off between single checks
+const PARKED_AFTER = 120000; // ms without moving
+const PARKED_CHECK = 30000;
+const MOVING_SPEED = 2; // m/s
+const MOVING_DISTANCE = 50; // m
 
 export class GpsTracker {
     /**
-     * @param {Function} onChange - Called with every new position and once per second:
-     *   status: 'searching' | 'live' | 'inaccurate' | 'lost' | 'denied' | 'unsupported'
+     * @param {Function} onChange - Called with every new position, and when its age matters:
+     *   status: 'searching' | 'live' | 'inaccurate' | 'lost' | 'parked' | 'denied' | 'unsupported'
      *   fix: the last position or null, age: its age in ms, track: degrees true or null if unknown
+     * @param {Function} isNeeded - Returns true while every position counts, also without moving and in the background
      */
-    constructor(onChange) {
+    constructor(onChange, isNeeded) {
         this.onChange = onChange;
+        this.isNeeded = isNeeded;
         this.fix = null;
         this.track = null;
         this.denied = false;
         this.watchId = null;
         this.refreshing = false;
-        // A dead GPS sends no events, so the age has to be checked independently
-        setInterval(() => this._tick(), 1000);
+        this.parked = false;
+        this.rest = null; // Where and since when the aircraft stands: { lng, lat, since }
+        this.timer = null;
         document.addEventListener('visibilitychange', () => {
-            if (document.hidden) return;
-            // The user may have come back from allowing location in the device settings
-            if (this.denied) this.start();
-            else this._tick();
+            if (!document.hidden) this.start(); // Location may also have been allowed in the settings meanwhile
+            else if (!this.isNeeded()) this._stop();
         });
     }
 
+    // Also wakes it up from parking
     start() {
         this.denied = false;
-        if ('geolocation' in navigator) {
-            if (this.watchId !== null) navigator.geolocation.clearWatch(this.watchId);
-            this.watchId = navigator.geolocation.watchPosition(
-                (position) => this._update(position),
-                (error) => this._fail(error),
-                { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 }
-            );
-        }
+        this.parked = false;
+        this.rest = null;
+        this._watch();
         this._emit();
+    }
+
+    _watch() {
+        if (!('geolocation' in navigator)) return;
+        if (this.watchId !== null) navigator.geolocation.clearWatch(this.watchId);
+        this.watchId = navigator.geolocation.watchPosition(
+            (position) => this._update(position),
+            (error) => this._fail(error),
+            { enableHighAccuracy: true, maximumAge: 0, timeout: 10000 }
+        );
+    }
+
+    _stop() {
+        clearTimeout(this.timer);
+        if (this.watchId !== null) navigator.geolocation.clearWatch(this.watchId);
+        this.watchId = null;
     }
 
     _update({ coords, timestamp }) {
@@ -56,7 +76,24 @@ export class GpsTracker {
         };
         const heading = coords.heading >= 0 ? valid(coords.heading) : null;
         if (heading !== null) this.track = { value: heading, time: this.fix.time };
+        this._checkParked(now);
         this._emit();
+    }
+
+    _checkParked(now) {
+        const { lng, lat, accuracy, speed } = this.fix;
+        const isResting = this.rest && !(speed > MOVING_SPEED) &&
+            metersBetween(this.rest, this.fix) < Math.max(MOVING_DISTANCE, accuracy);
+        if (!isResting || this.isNeeded()) {
+            this.rest = { lng, lat, since: now };
+            if (this.parked) {
+                this.parked = false;
+                this._watch();
+            }
+        } else if (!this.parked && now - this.rest.since > PARKED_AFTER) {
+            this.parked = true;
+            this._stop();
+        }
     }
 
     _fail(error) {
@@ -66,18 +103,32 @@ export class GpsTracker {
         this._emit();
     }
 
-    _tick() {
-        // Many devices send nothing while they stand still. Asking again tells that apart from a lost signal.
-        const isOld = this.fix && Date.now() - this.fix.time > REFRESH_AGE;
-        if (isOld && !this.denied && !this.refreshing && !document.hidden) {
-            this.refreshing = true;
-            navigator.geolocation.getCurrentPosition(
-                (position) => { this.refreshing = false; this._update(position); },
-                (error) => { this.refreshing = false; this._fail(error); },
-                { enableHighAccuracy: true, maximumAge: 0, timeout: 5000 }
-            );
+    // Many devices send nothing while they stand still. Asking again tells that apart from a lost signal.
+    _refresh() {
+        if (this.denied || this.refreshing || document.hidden || !this.fix) return;
+        this.refreshing = true;
+        navigator.geolocation.getCurrentPosition(
+            (position) => { this.refreshing = false; this._update(position); },
+            (error) => { this.refreshing = false; this._fail(error); },
+            { enableHighAccuracy: true, maximumAge: 0, timeout: 5000 }
+        );
+    }
+
+    // Exactly one timer, for the next moment at which something changes
+    _schedule(age) {
+        clearTimeout(this.timer);
+        if (!this.fix || this.denied || (document.hidden && !this.isNeeded())) return;
+        const wait = (ms, action) => { this.timer = setTimeout(action, ms); };
+        const emit = () => this._emit();
+        if (this.parked) {
+            wait(PARKED_CHECK, () => { this._refresh(); this._schedule(); });
+        } else if (age < REFRESH_AGE) {
+            wait(REFRESH_AGE - age + 10, () => { this._refresh(); this._schedule(REFRESH_AGE); });
+        } else if (age < MAX_AGE) {
+            wait(MAX_AGE - age + 10, emit);
+        } else {
+            wait(age < LONG_LOST ? 1000 : 10000, () => { this._refresh(); emit(); }); // The age is shown
         }
-        this._emit();
     }
 
     _emit() {
@@ -87,10 +138,18 @@ export class GpsTracker {
         if (!('geolocation' in navigator)) status = 'unsupported';
         else if (this.denied) status = 'denied';
         else if (!this.fix) status = 'searching';
+        else if (this.parked) status = 'parked';
         else if (age > MAX_AGE) status = 'lost';
         else if (this.fix.accuracy > MAX_ERROR) status = 'inaccurate';
         // Measured against the last position, so a lost aircraft keeps the direction it was flying
         const hasTrack = this.track && this.fix.time - this.track.time <= MAX_AGE;
+        this._schedule(age);
         this.onChange({ status, age, fix: this.fix, track: hasTrack ? this.track.value : null });
     }
+}
+
+function metersBetween(a, b) {
+    const dy = (b.lat - a.lat) * 111320;
+    const dx = (b.lng - a.lng) * 111320 * Math.cos((a.lat * Math.PI) / 180);
+    return Math.hypot(dx, dy);
 }

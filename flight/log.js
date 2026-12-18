@@ -1,9 +1,10 @@
 // Step 5: debriefing with replay, and the logbook
 
-import { button, confirmDialog, downloadFile, field, h, selectField, toast } from './../ui.js';
+import { button, confirmDialog, downloadFile, field, h, perFrame, selectField, toast } from './../ui.js';
 import { computePlan, countRecentLandings } from './calculations.js';
 import { createChart } from './charts.js';
 import { app, getAircraft, getPilot, getRouteName } from './context.js';
+import { createInkImage } from './ink.js';
 import { formatClock, formatDuration, isNight } from './nav.js';
 
 const DAY = 86400000;
@@ -75,7 +76,7 @@ function createLogbook(root) {
 // --- Debriefing ---
 
 async function renderDebrief(root, flight) {
-    const saved = await app.storage.get('tracks', flight.id);
+    const [saved, ink] = await Promise.all(['tracks', 'ink'].map(store => app.storage.get(store, flight.id)));
     const points = saved?.points || [];
     const back = button('All flights', { className: 'quiet back', iconName: 'back', onClick: () => { openFlightRecord = null; show(root); } });
     const save = async (change) => {
@@ -111,6 +112,7 @@ async function renderDebrief(root, flight) {
                 h('textarea', { rows: 4, value: flight.lessons, onchange: e => save({ lessons: e.target.value }) })),
             h('label', { class: 'field' }, h('span', {}, 'Notes from the flight'),
                 h('textarea', { rows: 3, value: flight.notes, onchange: e => save({ notes: e.target.value }) })),
+            ink && createInkImage(ink.strokes),
             createDefectForm(flight)),
         h('div', { class: 'button-row' },
             button(app.logbook.some(e => e.id === flight.id) ? 'Update logbook' : 'Save to logbook', {
@@ -124,7 +126,7 @@ async function renderDebrief(root, flight) {
             button('Delete', {
                 className: 'danger', onClick: async () => {
                     if (!await confirmDialog({ title: 'Delete this flight?', text: 'The track and review are lost. The logbook entry stays.', confirm: 'Delete', danger: true })) return;
-                    await Promise.all([app.storage.remove('flights', flight.id), app.storage.remove('tracks', flight.id)]);
+                    await Promise.all(['flights', 'tracks', 'ink'].map(store => app.storage.remove(store, flight.id)));
                     openFlightRecord = null;
                     show(root);
                 }
@@ -183,7 +185,16 @@ function createReplay(points) {
     // A few hundred points are enough for the width of the panel
     const step = Math.ceil(points.length / 400);
     const thin = points.filter((p, i) => i % step === 0 || i === points.length - 1);
-    const at = (x) => points.reduce((a, b) => (Math.abs(minute(b) - x) < Math.abs(minute(a) - x) ? b : a));
+    // The points are sorted by time, so the search can halve the range every time
+    const at = (x) => {
+        let [low, high] = [0, points.length - 1];
+        while (high - low > 1) {
+            const middle = (low + high) >> 1;
+            if (minute(points[middle]) < x) low = middle;
+            else high = middle;
+        }
+        return x - minute(points[low]) < minute(points[high]) - x ? points[low] : points[high];
+    };
     const charts = [];
     const select = (x) => {
         const p = at(x);
@@ -197,13 +208,14 @@ function createReplay(points) {
             title, yMin: index === 4 ? 0 : undefined, height: 120, onSelect: select,
             series: [{ points: thin.map(p => [minute(p), p[index]]) }],
             describe: (x) => { const p = at(x); return `${formatClock(p[0])} UTC: ${p[index] === null ? 'unknown' : `${p[index]} ${unit}`}`; },
-            hint: 'Tap to replay', formatX: x => `${x} min`
+            hint: 'Tap or drag to replay', formatX: x => `${x} min`
         });
         charts.push(c);
         return [h('b', {}, title), c];
     };
     let timer = null;
-    const slider = h('input', { type: 'range', min: 0, max: last, step: 'any', value: 0, oninput: () => { stop(); select(Number(slider.value)); } });
+    const slider = h('input', { type: 'range', min: 0, max: last, step: 'any', value: 0, oninput: () => drag() });
+    const drag = perFrame(() => { stop(); select(Number(slider.value)); });
     slider.setAttribute('aria-label', 'Time');
     const stop = () => {
         clearInterval(timer);
@@ -217,7 +229,7 @@ function createReplay(points) {
             play.textContent = 'Stop';
             timer = setInterval(() => {
                 x += last / 300; // 30 seconds for every flight
-                if (x >= last || !slider.isConnected) stop();
+                if (x >= last || !slider.isConnected || document.hidden) stop();
                 if (slider.isConnected) select(Math.min(x, last));
             }, 100);
         }

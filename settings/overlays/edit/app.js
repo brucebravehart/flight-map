@@ -3,7 +3,7 @@ import {
     fitChart, fitSwissChart, fromMercator, getGridCorners, getManualCorners, toMercator
 } from './../../../chartGeometry.js';
 import { detectSwissChart } from './chartDetection.js';
-import { chartTitle, collapseMapCredits, toast } from './../../../ui.js';
+import { chartTitle, collapseMapCredits, perFrame, toast } from './../../../ui.js';
 
 const storage = new StorageManager();
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
@@ -34,7 +34,11 @@ const $ = (id) => document.getElementById(id);
 const sliderScale = $('slider-scale');
 const sliderRotate = $('slider-rotate');
 
-const mapOptions = { dragRotate: false, touchPitch: false, pitchWithRotate: false };
+const mapOptions = {
+    dragRotate: false, touchPitch: false, pitchWithRotate: false,
+    fadeDuration: 0, pixelRatio: Math.min(window.devicePixelRatio, 2), clickTolerance: 10
+};
+const drawOverlaySoon = perFrame(() => drawOverlay());
 const map = new maplibregl.Map({
     ...mapOptions,
     container: 'map',
@@ -231,7 +235,7 @@ function drawMarkers() {
             marker.on('drag', () => {
                 const position = marker.getLngLat();
                 point[side] = side === 'page' ? toPage(position).map(v => Math.min(1, Math.max(0, v))) : position.toArray();
-                drawOverlay();
+                drawOverlaySoon();
             });
             marker.on('dragend', update);
             markers.push(marker);
@@ -323,12 +327,12 @@ $('clear-points-btn').addEventListener('click', () => { points = []; update(); }
 sliderScale.addEventListener('input', () => {
     if (!placement) return;
     placement.scale = parseFloat(sliderScale.value);
-    drawOverlay();
+    drawOverlaySoon();
 });
 sliderRotate.addEventListener('input', () => {
     if (!placement) return;
     placement.orientation = parseFloat(sliderRotate.value);
-    drawOverlay();
+    drawOverlaySoon();
 });
 
 $('save-config-btn').addEventListener('click', async () => {

@@ -122,6 +122,7 @@ ul { list-style: none; }
 }
 
 .btn.quiet:active { background: var(--raised); }
+.btn[aria-pressed="true"]:not(.map-btn) { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
 .btn.danger { border-color: transparent; background: transparent; color: var(--danger); }
 .btn.danger-fill { border-color: var(--danger-fill); background: var(--danger-fill); color: #fff; }
 .btn.icon-only { width: var(--tap); padding: 0; flex-shrink: 0; }
@@ -282,6 +283,44 @@ dialog.confirm .button-row { justify-content: flex-end; }
 
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
+}
+
+/* Fingers and pens: no zoom by double tap, no selection or menu when a press takes a little longer.
+   Text in the panels can still be selected. */
+button,
+a,
+label,
+summary,
+select,
+input { touch-action: manipulation; }
+
+button,
+label,
+summary,
+nav,
+canvas,
+.chart svg,
+.data-strip,
+.gps-banner {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+input,
+textarea {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+button:active { filter: brightness(1.25); }
+
+/* Mouse, and pens that are noticed above the screen */
+@media (any-hover: hover) {
+  .btn:hover,
+  .segmented button:hover,
+  select:hover { border-color: var(--accent); }
 }
 
 /* Small line charts, see flight/charts.js */

@@ -10,6 +10,7 @@ This is both a website and Progressive Web-App (PWA) to plan and execute flights
 - METAR, forecast, daylight, runway wind and ICAO flight plan text
 - Mass and balance, take-off and landing distances, checklists, list of open points
 - Next waypoint, direct-to, nearest airfields, airspace and terrain warnings
+- Typed and handwritten notes, with finger, Apple Pencil or any other pen
 - Flight recording with replay, logbook, GPX and CSV export
 - Backup of all data except the PDF charts
 - Open Source Vector Map
@@ -20,6 +21,17 @@ This is both a website and Progressive Web-App (PWA) to plan and execute flights
 - No Force-Updates
 
 The app is not a certified navigation device. Official sources and the flight manual always take priority.
+
+## Saving battery
+
+The app only works when something changes. Keep it that way when adding functions:
+
+- The map is only drawn again when it has to. The aircraft is a marker on top of it, and the map follows in steps.
+- Below the ICAO chart the base map is switched off while the chart covers it completely.
+- GPS: no permanent timers. On the ground it pauses after two minutes without moving, except during a flight.
+- The screen only stays on during a flight or while the aircraft moves.
+- Use `update()` of `ui.js` for values that are often the same, and `perFrame()` for dragging and writing.
+- Store only what is new, for example the latest part of the track.
 
 ## How to use:
 

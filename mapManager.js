@@ -4,8 +4,10 @@ import { chartTitle, collapseMapCredits } from './ui.js';
 const CAMERA_KEY = 'flighttrack_camera';
 const LAYERS_KEY = 'flighttrack_layers';
 const FOLLOW_ZOOM = 11;
+const FOLLOW_DRIFT = 30; // px the aircraft may be away from the center before the map moves along
+const CHART_AREA = { west: 6.55, south: 45.7, east: 10.55, north: 47.85 }; // Here the ICAO chart has no gaps
+const PDF_JS = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
 const ICON_SIZE = 48;
-const AIRCRAFT_ID = 'aircraft';
 const ACCURACY_ID = 'aircraft-accuracy';
 const AIRSPACE_ID = 'airspaces'; // The lowest layer of the flight data, PDF charts go below it
 const EMPTY = { type: 'FeatureCollection', features: [] };
@@ -59,6 +61,10 @@ export class MapManager {
             center: camera.center,
             zoom: camera.zoom,
             maxTileCacheSize: 50,
+            // Every drawn frame costs battery: no fading, and no more pixels than the eye can tell apart
+            fadeDuration: 0,
+            pixelRatio: Math.min(window.devicePixelRatio, 2),
+            clickTolerance: 10, // A finger in turbulence moves a little while it taps
             attributionControl: { compact: true },
             // Always north up. There is no compass to notice or undo an accidental turn.
             dragRotate: false,
@@ -71,31 +77,67 @@ export class MapManager {
         // 'load' would wait for the tiles, which may never come without a connection
         this.map.once('style.load', () => {
             events.onMapStatus('ready');
+            this.isReady = true;
+            this.baseLayers = this.map.getStyle().layers.filter(l => l.layout?.visibility !== 'none').map(l => l.id);
             this._addFlightLayers();
-            this._addAircraftLayers();
-            this._drawAircraft();
-            this._follow();
+            this._addAccuracyLayer();
+            this._drawAccuracy();
             this._loadCharts();
         });
         this.map.once('load', () => collapseMapCredits(this.map));
         this.map.on('resize', () => collapseMapCredits(this.map));
-        this.map.on('error', ({ error }) => {
+        this.map.on('error', ({ error, sourceId, tile }) => {
             console.error(error);
-            if (!this.map.getLayer(AIRCRAFT_ID)) events.onMapStatus('failed');
+            if (!this.isReady) events.onMapStatus('failed');
+            if (sourceId !== 'icao' || (tile && !isInChartArea(tile.tileID.canonical))) return;
+            this.hasChartGaps = true;
+            this._updateBase();
         });
-        this.map.on('click', ({ point: { x, y }, lngLat }) => {
+        // The base map may only disappear once the chart is complete, and has to be back before a gap shows
+        this.map.on('idle', () => this._updateBase());
+        this.map.on('move', () => { if (this.isBaseHidden && !this._isBaseCovered()) this._updateBase(); });
+        this.map.on('click', ({ point: { x, y }, lngLat, originalEvent }) => {
+            const r = originalEvent.pointerType === 'pen' ? 12 : 22; // A pen is more precise than a finger
             const found = this.map.getLayer('airfields') && this.extras.airfields
-                ? this.map.queryRenderedFeatures([[x - 18, y - 18], [x + 18, y + 18]], { layers: ['airfields'] }) : [];
-            const field = found.sort((a, b) => b.properties.size - a.properties.size)[0];
+                ? this.map.queryRenderedFeatures([[x - r, y - r], [x + r, y + r]], { layers: ['airfields'] }) : [];
+            const offset = (feature) => {
+                const p = this.map.project(feature.geometry.coordinates);
+                return Math.hypot(p.x - x, p.y - y);
+            };
+            const field = found.sort((a, b) => offset(a) - offset(b))[0];
             events.onMapClick({ lng: lngLat.lng, lat: lngLat.lat }, field?.properties.id ?? null);
         });
         this.map.on('dragstart', ({ originalEvent }) => {
             // Zooming with two fingers keeps following
             if (originalEvent && !(originalEvent.touches?.length > 1)) this._setFollowing(false);
         });
-        this.map.on('moveend', () => {
+        let timer = null;
+        const saveCamera = () => {
+            clearTimeout(timer);
+            timer = null;
             save(CAMERA_KEY, { center: this.map.getCenter().toArray(), zoom: this.map.getZoom() });
-        });
+        };
+        this.map.on('moveend', () => { timer ??= setTimeout(saveCamera, 5000); });
+        document.addEventListener('visibilitychange', () => { if (document.hidden && timer) saveCamera(); });
+    }
+
+    // --- Base map ---
+
+    _isBaseCovered() {
+        if (!this.extras.icao || this.hasChartGaps || this.map.getZoom() < 7) return false;
+        const view = this.map.getBounds();
+        return view.getWest() > CHART_AREA.west && view.getEast() < CHART_AREA.east &&
+            view.getSouth() > CHART_AREA.south && view.getNorth() < CHART_AREA.north;
+    }
+
+    // Nothing of the base map is visible below the ICAO chart. Without it, about 100 layers less have to be
+    // loaded and drawn.
+    _updateBase() {
+        if (!this.isReady) return;
+        const isHidden = this._isBaseCovered();
+        if (isHidden === Boolean(this.isBaseHidden)) return;
+        this.isBaseHidden = isHidden;
+        this.baseLayers.forEach(id => this.map.setLayoutProperty(id, 'visibility', isHidden ? 'none' : 'visible'));
     }
 
     // --- Own position ---
@@ -104,10 +146,12 @@ export class MapManager {
      * @param {object|null} aircraft - { lng, lat, accuracy, track, isStale }, null while the position is unknown
      */
     setAircraft(aircraft) {
-        const moved = aircraft && !(this.aircraft?.lng === aircraft.lng && this.aircraft?.lat === aircraft.lat);
+        const old = this.aircraft;
+        const isSame = (...names) => names.every(name => old?.[name] === aircraft?.[name]);
+        if (isSame('lng', 'lat', 'track', 'isStale', 'accuracy')) return;
         this.aircraft = aircraft;
         this._drawAircraft();
-        if (moved) this._follow();
+        if (!isSame('lng', 'lat')) this._follow();
     }
 
     centerOnAircraft() {
@@ -130,54 +174,47 @@ export class MapManager {
             this.map.jumpTo({ center, zoom: zoom < 8.5 ? FOLLOW_ZOOM : zoom });
             this.hasCentered = true;
         } else if (!this.map.isZooming()) {
-            this.map.easeTo({ center, duration: 900, easing: t => t });
+            // The aircraft moves on a resting map, which only has to be drawn again when the aircraft gets away
+            // from the center. It then starts behind the center, so the next step is as far away as possible.
+            const { x, y } = this.map.project(center);
+            const { clientWidth, clientHeight } = this.map.getContainer();
+            if (Math.hypot(x - clientWidth / 2, y - clientHeight / 2) < FOLLOW_DRIFT * 1.2) return;
+            const { track, speed } = this.aircraft;
+            const angle = ((track ?? 0) * Math.PI) / 180;
+            const ahead = track !== null && speed > 10 ? FOLLOW_DRIFT : 0;
+            this.map.jumpTo({ center: this.map.unproject([x + Math.sin(angle) * ahead, y - Math.cos(angle) * ahead]) });
         }
     }
 
+    // Markers are moved by the browser, without drawing the map again
     _drawAircraft() {
-        const source = this.map.getSource(AIRCRAFT_ID);
-        if (!source) return;
-
         const { aircraft } = this;
-        const collection = (...features) => ({ type: 'FeatureCollection', features });
-        source.setData(aircraft ? collection({
-            type: 'Feature',
-            geometry: { type: 'Point', coordinates: [aircraft.lng, aircraft.lat] },
-            properties: {
-                icon: `${aircraft.track === null ? 'dot' : 'plane'}-${aircraft.isStale ? 'stale' : 'live'}`,
-                track: aircraft.track ?? 0
-            }
-        }) : collection());
-        const isInaccurate = aircraft && !aircraft.isStale && aircraft.accuracy > 50;
-        this.map.getSource(ACCURACY_ID).setData(isInaccurate ? collection(circle(aircraft)) : collection());
+        const shape = !aircraft ? null : `${aircraft.track === null ? 'dot' : 'plane'}-${aircraft.isStale}`;
+        if (shape !== this.aircraftShape) {
+            this.aircraftShape = shape;
+            this.aircraftMarker?.remove();
+            this.aircraftMarker = aircraft && createAircraftMarker(aircraft.track === null ? 'dot' : 'plane', aircraft.isStale);
+            this.aircraftMarker?.setLngLat([aircraft.lng, aircraft.lat]).addTo(this.map);
+        }
+        this.aircraftMarker?.setLngLat([aircraft.lng, aircraft.lat]).setRotation(aircraft.track ?? 0);
+        this._drawAccuracy();
     }
 
-    _addAircraftLayers() {
-        for (const shape of ['plane', 'dot']) {
-            for (const state of ['live', 'stale']) {
-                this.map.addImage(`${shape}-${state}`, drawAircraftIcon(shape, state === 'stale'), { pixelRatio: 2 });
-            }
-        }
-        const empty = { type: 'geojson', data: { type: 'FeatureCollection', features: [] } };
-        this.map.addSource(ACCURACY_ID, empty);
-        this.map.addSource(AIRCRAFT_ID, empty);
+    _drawAccuracy() {
+        const { aircraft } = this;
+        const isInaccurate = Boolean(aircraft && !aircraft.isStale && aircraft.accuracy > 50);
+        if (!this.isReady || (!isInaccurate && !this.showsAccuracy)) return;
+        this.showsAccuracy = isInaccurate;
+        this.map.getSource(ACCURACY_ID).setData(isInaccurate ? circle(aircraft) : EMPTY);
+    }
+
+    _addAccuracyLayer() {
+        this.map.addSource(ACCURACY_ID, { type: 'geojson', data: EMPTY });
         this.map.addLayer({
             id: ACCURACY_ID,
             type: 'fill',
             source: ACCURACY_ID,
-            paint: { 'fill-color': '#c2187a', 'fill-opacity': 0.15, 'fill-outline-color': '#c2187a' }
-        });
-        this.map.addLayer({
-            id: AIRCRAFT_ID,
-            type: 'symbol',
-            source: AIRCRAFT_ID,
-            layout: {
-                'icon-image': ['get', 'icon'],
-                'icon-rotate': ['get', 'track'],
-                'icon-rotation-alignment': 'map',
-                'icon-allow-overlap': true,
-                'icon-ignore-placement': true
-            }
+            paint: { 'fill-color': '#c2187a', 'fill-opacity': 0.12, 'fill-outline-color': '#c2187a' }
         });
     }
 
@@ -191,7 +228,7 @@ export class MapManager {
                 type: 'raster', tiles: [getOfficialUrl(layer)], tileSize: 256, minzoom: 7, maxzoom: 12,
                 bounds: [5.8, 45.7, 10.6, 47.95], attribution: 'Chart © FOCA, swisstopo'
             });
-            map.addLayer({ id: name, type: 'raster', source: name, minzoom: 7, layout: visibility(name) });
+            map.addLayer({ id: name, type: 'raster', source: name, minzoom: 7, layout: visibility(name), paint: { 'raster-fade-duration': 0 } });
         }
         for (const name of [AIRSPACE_ID, 'airfields', 'route', 'track', 'selection']) {
             map.addSource(name, { type: 'geojson', data: this.data[name] || EMPTY });
@@ -262,6 +299,7 @@ export class MapManager {
         const layers = { airspaces: [AIRSPACE_ID, 'airspace-lines'], airfields: ['airfields', 'airfield-labels'] }[name] || [name];
         layers.forEach(id => show(id, visible));
         show('airspace-labels', this._showsAirspaceLabels());
+        this._updateBase();
     }
 
     // The ICAO chart already names them
@@ -282,6 +320,10 @@ export class MapManager {
      * @param {object|null} direct - { from, to } instead of the active leg
      */
     setRoute(route, activeLeg, direct, isFlying) {
+        // Many changes of a flight don't concern the map
+        const key = JSON.stringify([route, activeLeg, direct, isFlying]);
+        if (key === this.routeKey) return;
+        this.routeKey = key;
         const line = (a, b, state) => ({
             type: 'Feature', geometry: { type: 'LineString', coordinates: [[a.lng, a.lat], [b.lng, b.lat]] }, properties: { state }
         });
@@ -319,13 +361,7 @@ export class MapManager {
             this.replayMarker?.remove();
             return;
         }
-        if (!this.replayMarker) {
-            const canvas = document.createElement('canvas');
-            canvas.width = canvas.height = ICON_SIZE * 2;
-            canvas.style.width = canvas.style.height = `${ICON_SIZE}px`;
-            canvas.getContext('2d').putImageData(drawAircraftIcon('plane', true), 0, 0);
-            this.replayMarker = new maplibregl.Marker({ element: canvas, rotationAlignment: 'map' });
-        }
+        this.replayMarker ??= createAircraftMarker('plane', true);
         this.replayMarker.setLngLat([position.lng, position.lat]).setRotation(position.track ?? 0).addTo(this.map);
     }
 
@@ -352,22 +388,25 @@ export class MapManager {
         return !this.layers.hidden.includes(id);
     }
 
-    setChartVisible(id, visible) {
+    async setChartVisible(id, visible) {
         const hidden = this.layers.hidden.filter(other => other !== id);
         this._saveLayers({ hidden: visible ? hidden : [...hidden, id] });
-        this.map.setLayoutProperty(`lyr-${id}`, 'visibility', visible ? 'visible' : 'none');
+        const chart = this.charts.find(other => other.id === id);
+        if (visible) await this._drawChart(chart);
+        if (chart.corners) this.map.setLayoutProperty(`lyr-${id}`, 'visibility', this.isChartVisible(id) ? 'visible' : 'none');
     }
 
     setChartOpacity(opacity) {
         this._saveLayers({ opacity });
-        for (const { id } of this.charts) this.map.setPaintProperty(`lyr-${id}`, 'raster-opacity', opacity);
+        for (const { id } of this.charts.filter(chart => chart.corners)) this.map.setPaintProperty(`lyr-${id}`, 'raster-opacity', opacity);
     }
 
-    showChart(id) {
+    async showChart(id) {
         const chart = this.charts.find(other => other.id === id);
         if (!chart) return;
         this._setFollowing(false);
-        this.setChartVisible(id, true);
+        await this.setChartVisible(id, true);
+        if (!chart.corners) return; // The error was reported
         const bounds = new maplibregl.LngLatBounds();
         chart.corners.forEach(corner => bounds.extend(corner));
         this.map.fitBounds(bounds, { padding: 24, animate: false });
@@ -379,33 +418,58 @@ export class MapManager {
     }
 
     async _loadCharts() {
-        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-        let ids = [];
+        let configs = [];
         try {
-            ids = await this.storage.getAllChartConfigNames();
+            const ids = await this.storage.getAllChartConfigNames();
+            configs = await Promise.all(ids.map(id => this.storage.getChartConfig(id)));
         } catch (err) {
             console.error('Could not read the saved charts:', err);
         }
         // The chart the user just placed comes first
-        ids.sort((a, b) => (b === this.chartToShow) - (a === this.chartToShow));
-        for (const id of ids) {
-            let title = 'A chart';
-            try {
-                const config = await this.storage.getChartConfig(id);
-                title = chartTitle(config.pdf_name);
-                await this._addChart(config);
-                if (id === this.chartToShow) this.showChart(id);
-                this.events.onChartsChange();
-            } catch (err) {
-                console.error(`Could not show ${title}:`, err);
-                this.events.onChartError(title);
-            }
+        configs.sort((a, b) => (b.configId === this.chartToShow) - (a.configId === this.chartToShow));
+        // "corners" are set once the chart is drawn. Hidden charts wait until they are switched on.
+        this.charts = configs.map(config => ({ id: config.configId, title: chartTitle(config.pdf_name), config, corners: null }));
+        this.events.onChartsChange();
+        for (const chart of [...this.charts]) {
+            if (chart.id === this.chartToShow) await this.showChart(chart.id);
+            else if (this.isChartVisible(chart.id)) await this._drawChart(chart);
         }
     }
 
-    async _addChart(config) {
-        const pdfBlob = await this.storage.getPDF(config.pdf_name);
+    _drawChart(chart) {
+        chart.drawing ??= this._addChart(chart).catch((err) => {
+            console.error(`Could not show ${chart.title}:`, err);
+            this.charts = this.charts.filter(other => other !== chart);
+            this.events.onChartError(chart.title);
+            this.events.onChartsChange();
+        });
+        return chart.drawing;
+    }
+
+    async _addChart(chart) {
+        const { id, config } = chart; // One PDF can be placed several times
+        const { image, aspectRatio } = await this._getPage(config.pdf_name);
+        const url = URL.createObjectURL(image);
+        const corners = getChartCorners(config, aspectRatio);
+        this.map.addSource(`src-${id}`, { type: 'image', url, coordinates: corners });
+        this.map.addLayer({
+            id: `lyr-${id}`,
+            type: 'raster',
+            source: `src-${id}`,
+            layout: { visibility: this.isChartVisible(id) ? 'visible' : 'none' },
+            paint: { 'raster-opacity': this.layers.opacity, 'raster-fade-duration': 0 }
+        }, AIRSPACE_ID); // Below the flight data and the aircraft, which must never be covered
+        chart.corners = corners;
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+    }
+
+    // First page of a PDF as an image. Drawing a PDF is expensive, so it only happens once.
+    async _getPage(name) {
+        const saved = await this.storage.get('chart_images', name);
+        if (saved) return saved;
+        const pdfBlob = await this.storage.getPDF(name);
         if (!pdfBlob) throw new Error('The PDF is not stored on this device');
+        await loadPdfJs();
         const pdf = await pdfjsLib.getDocument({ data: await pdfBlob.arrayBuffer() }).promise;
         const page = await pdf.getPage(1);
         const viewport = page.getViewport({ scale: 2.0 });
@@ -413,19 +477,46 @@ export class MapManager {
         canvas.width = viewport.width;
         canvas.height = viewport.height;
         await page.render({ canvasContext: canvas.getContext('2d', { willReadFrequently: true }), viewport }).promise;
-
-        const id = config.configId; // Unique, one PDF can be placed several times
-        const corners = getChartCorners(config, viewport.width / viewport.height);
-        this.map.addSource(`src-${id}`, { type: 'image', url: canvas.toDataURL('image/png'), coordinates: corners });
-        this.map.addLayer({
-            id: `lyr-${id}`,
-            type: 'raster',
-            source: `src-${id}`,
-            layout: { visibility: this.isChartVisible(id) ? 'visible' : 'none' },
-            paint: { 'raster-opacity': this.layers.opacity }
-        }, AIRSPACE_ID); // Below the flight data and the aircraft, which must never be covered
-        this.charts.push({ id, title: chartTitle(config.pdf_name), corners });
+        const image = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+        pdf.destroy();
+        const record = { id: name, image, aspectRatio: viewport.width / viewport.height };
+        await this.storage.put('chart_images', record).catch(err => console.warn('The chart image was not stored:', err));
+        return record;
     }
+}
+
+let pdfJs = null;
+function loadPdfJs() {
+    pdfJs ??= new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = `${PDF_JS}pdf.min.js`;
+        script.crossOrigin = 'anonymous';
+        script.onload = () => {
+            pdfjsLib.GlobalWorkerOptions.workerSrc = `${PDF_JS}pdf.worker.min.js`;
+            resolve();
+        };
+        script.onerror = () => {
+            pdfJs = null;
+            reject(new Error('pdf.js could not be loaded'));
+        };
+        document.head.append(script);
+    });
+    return pdfJs;
+}
+
+function isInChartArea({ x, y, z }) {
+    const toLng = (value) => (value / 2 ** z) * 360 - 180;
+    const toLat = (value) => (Math.atan(Math.sinh(Math.PI * (1 - (2 * value) / 2 ** z))) * 180) / Math.PI;
+    return toLng(x + 1) > CHART_AREA.west && toLng(x) < CHART_AREA.east && toLat(y) > CHART_AREA.south && toLat(y + 1) < CHART_AREA.north;
+}
+
+function createAircraftMarker(shape, isStale) {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = ICON_SIZE * 2;
+    canvas.style.width = canvas.style.height = `${ICON_SIZE}px`;
+    canvas.className = 'aircraft-marker';
+    canvas.getContext('2d').putImageData(drawAircraftIcon(shape, isStale), 0, 0);
+    return new maplibregl.Marker({ element: canvas, rotationAlignment: 'map' });
 }
 
 // Small fields only appear once there is space for them

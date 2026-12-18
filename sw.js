@@ -1,4 +1,4 @@
-const VERSION = '0.0.26'
+const VERSION = '0.0.27'
 // One app cache per version, so an update can't overwrite the files of the running version
 const CACHE_PREFIX = 'flight-tracker-';
 const CACHE_NAME = `${CACHE_PREFIX}${VERSION}`;
@@ -32,9 +32,11 @@ const ASSETS_TO_CACHE = [
     `${REPO_NAME}flight/charts.js`,
     `${REPO_NAME}flight/context.js`,
     `${REPO_NAME}flight/fly.js`,
+    `${REPO_NAME}flight/ink.js`,
     `${REPO_NAME}flight/log.js`,
     `${REPO_NAME}flight/mapCard.js`,
     `${REPO_NAME}flight/nav.js`,
+    `${REPO_NAME}flight/notes.js`,
     `${REPO_NAME}flight/offline.js`,
     `${REPO_NAME}flight/plan.js`,
     `${REPO_NAME}flight/preflight.js`,
@@ -67,8 +69,7 @@ const ASSETS_TO_CACHE = [
     'https://unpkg.com/maplibre-gl@4.5.0/dist/maplibre-gl.css',
     'https://unpkg.com/maplibre-gl@4.5.0/dist/maplibre-gl.js',
     'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js',
-    'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js',
-    'https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.9.2/proj4.js'
+    'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'
 ];
 
 // The map can't start without these, so fetch them up front

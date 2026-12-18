@@ -1,5 +1,7 @@
 // Small SVG charts for the panels. One value axis per chart.
 
+import { perFrame } from './../ui.js';
+
 const WIDTH = 340;
 const MARGIN = { left: 44, right: 10, top: 10, bottom: 22 };
 const svg = (tag, attributes = {}, text) => {
@@ -86,16 +88,16 @@ export function createChart({ title, series, markers = [], height = 150, yMin, d
             cursor.setAttribute('visibility', 'visible');
             caption.textContent = describe(x);
         };
-        const move = (event) => {
-            if (event.pointerType !== 'mouse' && event.type === 'pointermove' && !event.pressure) return;
+        const show = perFrame((clientX) => {
             const box = root.getBoundingClientRect();
-            const share = (((event.clientX - box.left) / box.width) * WIDTH - MARGIN.left) / (WIDTH - MARGIN.left - MARGIN.right);
+            const share = (((clientX - box.left) / box.width) * WIDTH - MARGIN.left) / (WIDTH - MARGIN.left - MARGIN.right);
             const x = x0 + Math.min(1, Math.max(0, share)) * (x1 - x0);
             figure.select(x);
             onSelect?.(x);
-        };
-        root.addEventListener('pointerdown', move);
-        root.addEventListener('pointermove', move);
+        });
+        root.addEventListener('pointerdown', event => show(event.clientX));
+        // Follows a dragged finger or pen and a hovering mouse or pen
+        root.addEventListener('pointermove', event => show(event.clientX));
     }
     return figure;
 }

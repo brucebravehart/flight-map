@@ -7,6 +7,7 @@ import { getElevation } from './terrain.js';
 
 const MIN_INTERVAL = 1900; // ms between stored points
 const SAVE_INTERVAL = 10000;
+const CHUNK_SIZE = 60; // Points. While recording only the latest part is written, not the whole track every time.
 const MAX_ERROR = 100; // m
 const TAKEOFF_SPEED = 40; // kt ground speed
 const LANDING_SPEED = 30;
@@ -17,6 +18,7 @@ const KNOTS = 1.94384;
 export class FlightRecorder {
     constructor(points = []) {
         this.points = points;
+        this.savedCount = points.length; // All before this index are stored for good
         this.fastSince = null;
         this.slowSince = null;
         this.lastSaved = 0;
@@ -25,8 +27,9 @@ export class FlightRecorder {
     }
 
     static async resume() {
-        const saved = await app.storage.get('tracks', app.flight.id);
-        return new FlightRecorder(saved?.points);
+        const { id } = app.flight;
+        const [saved, chunks] = await Promise.all([app.storage.get('tracks', id), app.storage.getByPrefix('tracks', `${id}#`)]);
+        return new FlightRecorder([...(saved?.points || []), ...chunks.flatMap(chunk => chunk.points)]);
     }
 
     get isAirborne() {
@@ -80,11 +83,19 @@ export class FlightRecorder {
 
     async save() {
         this.lastSaved = Date.now();
-        await app.storage.put('tracks', { id: app.flight.id, points: this.points });
+        while (this.savedCount < this.points.length) {
+            const start = this.savedCount;
+            const points = this.points.slice(start, start + CHUNK_SIZE);
+            // A chunk that isn't full yet is written again with more points next time
+            if (points.length === CHUNK_SIZE) this.savedCount += CHUNK_SIZE;
+            await app.storage.put('tracks', { id: `${app.flight.id}#${String(start).padStart(7, '0')}`, points });
+            if (points.length < CHUNK_SIZE) break;
+        }
     }
 
     async finish() {
-        await this.save();
+        const { id } = app.flight;
+        await app.storage.mergeInto('tracks', { id, points: this.points }, `${id}#`);
         const { times } = app.flight;
         const last = this.lastMoved || this.points.at(-1)?.[0] || Date.now();
         return { ...times, offBlock: times.offBlock || null, onBlock: new Date(last).toISOString() };

@@ -4,16 +4,17 @@ import { app, events, loadContext } from './flight/context.js';
 import { onGps, renderFly, setupFly } from './flight/fly.js';
 import { renderLog } from './flight/log.js';
 import { closeMapCard, openMapCard } from './flight/mapCard.js';
+import { loadInk, setupNotes } from './flight/notes.js';
 import { renderPlan } from './flight/plan.js';
 import { renderPreflight } from './flight/preflight.js';
 import { GpsTracker } from './gps.js';
 import { MapManager } from './mapManager.js';
 import { StorageManager } from './storageManager.js';
-import { button, confirmDialog, h, toast } from './ui.js';
+import { button, confirmDialog, h, toast, update } from './ui.js';
 
 const $ = (id) => document.getElementById(id);
-const NOTES_KEY = 'flighttrack_notes';
 let mapUI = null;
+let gps = null;
 const PHASES = {
     plan: { title: 'Plan', render: renderPlan },
     brief: { title: 'Brief', render: renderBrief },
@@ -25,10 +26,10 @@ let phase = null; // The chosen step, also while its panel is closed
 let phaseCleanup = null;
 let sheetOpener = null; // The button to return to when the menu or layers are closed
 
-setupNotes();
+setupNotes(() => { if (phase) showPhase(phase, false); }, () => mapUI?.map.resize());
 setupSheets();
 setupUpdates();
-keepScreenOn();
+const setScreenOn = keepScreenOn();
 
 // After placing a chart, the editor returns here with its id
 const chartToShow = new URLSearchParams(location.search).get('chart');
@@ -64,9 +65,12 @@ events.addEventListener('data', () => {
 events.addEventListener('flight', () => {
     const { route, activeLeg, direct, status } = app.flight;
     mapUI.setRoute(route, activeLeg, direct, status === 'flying');
+    if (status === 'flying' && gps?.parked) gps.start();
+    updateScreen();
 });
 try {
     await loadContext();
+    await loadInk(storage);
     await setupFly();
     setupPhases();
 } catch (err) {
@@ -74,13 +78,17 @@ try {
     toast('Your flights could not be opened. Close the app and open it again.', { type: 'error' });
 }
 
-const gps = new GpsTracker((state) => {
-    showPosition(state);
+gps = new GpsTracker((state) => {
+    if (!document.hidden) showPosition(state); // Nobody sees it otherwise
     if (app.flight) onGps(state).catch(err => console.error(err));
-});
+    updateScreen();
+}, isFlying);
 gps.start();
 
-$('btn-center').addEventListener('click', () => mapUI.centerOnAircraft());
+$('btn-center').addEventListener('click', () => {
+    if (gps.parked) gps.start();
+    mapUI.centerOnAircraft();
+});
 $('chart-opacity').value = mapUI.layers.opacity;
 $('chart-opacity').addEventListener('input', (e) => mapUI.setChartOpacity(Number(e.target.value)));
 $('btn-gps-help').addEventListener('click', async () => {
@@ -102,27 +110,36 @@ function showPosition({ status, age, fix, track }) {
 
     // Outdated values are never shown, they could be mistaken for current ones
     const show = (id, value, format) => {
-        $(id).textContent = isCurrent && value !== null ? format(value) : '--';
+        update($(id), { textContent: String(isCurrent && value !== null ? format(value) : '--') });
     };
     show('value-speed', fix?.speed ?? null, v => Math.round(v * 1.94384));
     show('value-track', track, v => String(Math.round(v) % 360 || 360).padStart(3, '0'));
     show('value-altitude', fix?.altitude ?? null, v => Math.round(v * 3.28084));
-    $('btn-center').disabled = !fix;
+    update($('btn-center'), { disabled: !fix });
 
     const [style, message] = {
         live: [],
         searching: ['neutral', 'Searching for GPS…'],
         inaccurate: ['', `GPS accuracy low: ±${Math.round(fix?.accuracy)} m`],
         lost: ['', 'GPS lost. Last position'],
+        parked: ['neutral', 'Parked. GPS is paused until you move'],
         denied: ['failure', "Location is off. Your position can't be shown."],
         unsupported: ['failure', 'This device has no location service.']
     }[status];
-    $('gps-banner').hidden = !message;
-    $('gps-banner').className = `gps-banner ${style}`;
-    // Only touch the text when it changes, so screen readers don't repeat it every second
-    if (message && $('gps-message').textContent !== message) $('gps-message').textContent = message;
-    $('gps-age').textContent = status === 'lost' ? `${formatAge(age)} ago` : '';
-    $('btn-gps-help').hidden = status !== 'denied';
+    update($('gps-banner'), { hidden: !message, className: `gps-banner ${style ?? ''}` });
+    if (message) update($('gps-message'), { textContent: message });
+    update($('gps-age'), { textContent: status === 'lost' ? `${formatAge(age)} ago` : '' });
+    update($('btn-gps-help'), { hidden: status !== 'denied' });
+}
+
+function isFlying() {
+    return app.flight?.status === 'flying';
+}
+
+// The screen needs the most power. It only has to stay on in flight and while taxiing.
+function updateScreen() {
+    const status = app.gps?.status;
+    setScreenOn(isFlying() || ['live', 'inaccurate', 'lost'].includes(status));
 }
 
 function formatAge(age) {
@@ -167,41 +184,6 @@ function showPhase(name, open = true) {
     phaseCleanup = new AbortController();
     PHASES[name].render($('phase-content'), phaseCleanup.signal);
     $('phase-content').scrollTop = 0;
-}
-
-// --- Notes ---
-
-function setupNotes() {
-    const notes = $('notes');
-    const save = () => {
-        try {
-            localStorage.setItem(NOTES_KEY, notes.value);
-            $('notes-saved').textContent = notes.value ? 'Saved' : '';
-        } catch {
-            $('notes-saved').textContent = 'Not saved, storage is full';
-        }
-        $('btn-notes-clear').disabled = !notes.value;
-    };
-    const show = (visible) => {
-        if (visible && phase) showPhase(phase, false);
-        $('notes-panel').hidden = !visible;
-        $('btn-notes').setAttribute('aria-expanded', visible);
-        mapUI?.map.resize();
-    };
-    notes.value = localStorage.getItem(NOTES_KEY) || '';
-    save();
-    notes.addEventListener('input', save);
-    $('btn-notes').addEventListener('click', () => show($('notes-panel').hidden));
-    $('btn-notes-close').addEventListener('click', () => show(false));
-    $('btn-notes-clear').addEventListener('click', () => {
-        const old = notes.value;
-        notes.value = '';
-        save();
-        toast('Notes cleared', {
-            duration: 6000,
-            action: { label: 'Undo', onClick: () => { notes.value = old + notes.value; save(); } }
-        });
-    });
 }
 
 // --- Menu and layers ---
@@ -286,21 +268,33 @@ function setupUpdates() {
     }).catch(err => console.error('Service worker could not be registered:', err));
 }
 
+// Returns a function that switches it on or off
 function keepScreenOn() {
     let lock = null;
+    let isNeeded = false;
+    let isPending = false;
     let warned = false;
     const request = async (canWarn) => {
-        if (document.hidden || (lock && !lock.released)) return;
+        if (!isNeeded || isPending || document.hidden || (lock && !lock.released)) return;
+        isPending = true;
         try {
             lock = await navigator.wakeLock.request('screen');
+            if (!isNeeded) lock.release();
         } catch {
             // Some devices only allow it after the first tap, so don't warn before that
             if (!canWarn || warned || !matchMedia('(pointer: coarse)').matches) return;
             warned = true;
             toast('The screen may turn off. Set Auto-Lock to Never for this flight.', { duration: 8000 });
+        } finally {
+            isPending = false;
         }
     };
-    request(false);
     document.addEventListener('visibilitychange', () => request(false));
     document.addEventListener('click', () => request(true));
+    return (needed) => {
+        if (needed === isNeeded) return;
+        isNeeded = needed;
+        if (needed) request(false);
+        else lock?.release();
+    };
 }

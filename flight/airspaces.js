@@ -138,10 +138,28 @@ export function isInAirspace(space, position, altitude, conditions = {}) {
  * @returns {Array} { space, sample } for the first sample in every airspace that is touched
  */
 export function findCrossings(spaces, samples, qnh) {
+    const way = getBounds(samples.map(s => [s.lng, s.lat]));
     return spaces.flatMap((space) => {
+        // Most airspaces are far away, comparing the bounds is enough for them
+        if (!bounds.has(space)) bounds.set(space, getBounds(space.polygons.flat()));
+        const box = bounds.get(space);
+        if (box[0] > way[2] || box[2] < way[0] || box[1] > way[3] || box[3] < way[1]) return [];
         const sample = samples.find(s => isInAirspace(space, s, s.altitude, { ground: s.ground, qnh }));
         return sample ? [{ space, sample }] : [];
     }).sort((a, b) => a.sample.d - b.sample.d);
+}
+
+const bounds = new WeakMap(); // Airspace -> [west, south, east, north]
+
+function getBounds(positions) {
+    const box = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const [lng, lat] of positions) {
+        box[0] = Math.min(box[0], lng);
+        box[1] = Math.min(box[1], lat);
+        box[2] = Math.max(box[2], lng);
+        box[3] = Math.max(box[3], lat);
+    }
+    return box;
 }
 
 export const findAirspacesAt = (spaces, position) => spaces.filter(s => s.polygons.some(p => isInside(position, p)));

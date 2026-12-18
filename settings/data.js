@@ -7,7 +7,7 @@ import { StorageManager } from './../storageManager.js';
 import { button, confirmDialog, downloadFile, field, h, toast } from './../ui.js';
 
 const $ = (id) => document.getElementById(id);
-const BACKUP_STORES = ['aircraft', 'flights', 'tracks', 'logbook', 'chart_configs'];
+const BACKUP_STORES = ['aircraft', 'flights', 'tracks', 'logbook', 'chart_configs', 'ink'];
 const storage = new StorageManager();
 
 renderPilot();

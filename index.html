@@ -29,8 +29,6 @@
     <link rel="stylesheet" href="style.css">
 
     <script src="https://unpkg.com/maplibre-gl@4.5.0/dist/maplibre-gl.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" crossorigin="anonymous"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.9.2/proj4.js"></script>
 </head>
 
 <body>
@@ -97,13 +95,24 @@
 
         <section id="notes-panel" class="side-panel notes-panel" aria-label="Notes" hidden>
             <div class="row">
-                <h2 class="grow">Notes</h2>
+                <div class="segmented grow" role="group" aria-label="Kind of notes">
+                    <button id="notes-type" type="button">Type</button>
+                    <button id="notes-write" type="button">Write</button>
+                </div>
                 <span id="notes-saved" class="secondary-text small" role="status"></span>
                 <button id="btn-notes-clear" class="btn quiet" type="button">Clear</button>
                 <button id="btn-notes-close" class="btn quiet icon-only" type="button" data-icon="close"
                     aria-label="Close notes"></button>
             </div>
             <textarea id="notes" aria-label="Notes" placeholder="Clearance, squawk, frequencies…"></textarea>
+            <div id="ink-area" class="ink-area" hidden>
+                <canvas id="ink" class="ink" aria-label="Area for handwriting"></canvas>
+                <div class="button-row">
+                    <button id="btn-ink-undo" class="btn" type="button">Undo</button>
+                    <button id="btn-ink-erase" class="btn" type="button" aria-pressed="false">Eraser</button>
+                    <button id="btn-ink-finger" class="btn" type="button" aria-pressed="true">Finger</button>
+                </div>
+            </div>
         </section>
     </div>
 
