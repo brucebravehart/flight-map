@@ -1,7 +1,17 @@
+// Stores of the flight workflow and the field that identifies their records
+const RECORD_STORES = {
+    flights: 'id', // See flight/context.js
+    tracks: 'id', // Recorded positions, same id as the flight
+    logbook: 'id',
+    aircraft: 'id',
+    airfields: 'id', // Airfields and navaids, see flight/airfields.js
+    airspaces: 'id'
+};
+
 export class StorageManager {
     constructor() {
         this.dbName = 'AviationPWA_Storage';
-        this.dbVersion = 2;
+        this.dbVersion = 3;
         this.db = null;
     }
 
@@ -12,6 +22,8 @@ export class StorageManager {
             request.onerror = () => reject('Database failed to open');
             request.onsuccess = (event) => {
                 this.db = event.target.result;
+                // Let a newer version of the app upgrade the database
+                this.db.onversionchange = () => this.db.close();
                 resolve();
             };
 
@@ -29,7 +41,46 @@ export class StorageManager {
                     // 2. CRITICAL: Create an index so we can search configs by their parent PDF name
                     configStore.createIndex('by_pdf', 'pdf_name', { unique: false });
                 }
+
+                for (const [name, keyPath] of Object.entries(RECORD_STORES)) {
+                    if (!db.objectStoreNames.contains(name)) db.createObjectStore(name, { keyPath });
+                }
             };
+        });
+    }
+
+    // --- Records of the flight workflow ---
+
+    _run(storeName, mode, work) {
+        return new Promise((resolve, reject) => {
+            const transaction = this.db.transaction([storeName], mode);
+            const request = work(transaction.objectStore(storeName));
+            transaction.oncomplete = () => resolve(request?.result);
+            transaction.onerror = transaction.onabort = () => reject(transaction.error);
+        });
+    }
+
+    get(store, id) {
+        return this._run(store, 'readonly', s => s.get(id));
+    }
+
+    getAll(store) {
+        return this._run(store, 'readonly', s => s.getAll());
+    }
+
+    put(store, record) {
+        return this._run(store, 'readwrite', s => s.put(record));
+    }
+
+    remove(store, id) {
+        return this._run(store, 'readwrite', s => s.delete(id));
+    }
+
+    // All or nothing, so a failed download doesn't destroy the data that is already there
+    replaceAll(store, records) {
+        return this._run(store, 'readwrite', (s) => {
+            s.clear();
+            records.forEach(record => s.put(record));
         });
     }
 

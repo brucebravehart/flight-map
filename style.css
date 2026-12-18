@@ -11,6 +11,8 @@ body {
   background: var(--surface);
 }
 
+body { display: flex; flex-direction: column; }
+
 /* In a browser tab, 100vh would reach below the toolbar and hide the buttons */
 @media (display-mode: browser) {
   html,
@@ -20,9 +22,11 @@ body {
 }
 
 .app {
+  --safe-bottom: 0px; /* The bar below takes care of it */
   display: flex;
+  flex: 1;
   width: 100%;
-  height: 100%;
+  min-height: 0;
 }
 
 .map-area {
@@ -135,15 +139,208 @@ body {
 .maplibregl-ctrl-attrib,
 .maplibregl-ctrl-attrib a { color: #1a2129; }
 
-/* Notes share the space with the map, so the position stays visible while writing */
-.notes-panel {
+/* Panels share the space with the map, so the position stays visible */
+.side-panel {
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
   gap: 8px;
-  width: calc(360px + var(--safe-right));
+  width: calc(390px + var(--safe-right));
   padding: calc(12px + var(--safe-top)) calc(16px + var(--safe-right)) calc(16px + var(--safe-bottom)) 16px;
   background: var(--surface);
 }
+
+.side-panel > .row { gap: 4px; }
+
+.phase-content {
+  flex: 1;
+  min-height: 0;
+  margin: 0 -16px -16px;
+  padding: 4px 16px 24px;
+  overflow-y: auto;
+}
+
+.stack { display: flex; flex-direction: column; gap: 12px; }
+.stack > * { flex-shrink: 0; }
+.stack > div:empty { display: none; }
+.stack .card + .card { margin-top: 0; }
+.side-panel .card { background: var(--bg); }
+.side-panel .card > * + * { margin-top: 8px; }
+.side-panel .card.fields > * { margin-top: 0; }
+
+/* The five steps, always in the same place */
+.phase-bar {
+  display: flex;
+  flex-shrink: 0;
+  padding: 0 var(--safe-right) var(--safe-bottom) var(--safe-left);
+  border-top: 1px solid var(--divider);
+  background: var(--surface);
+}
+
+.phase-bar button {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+  min-height: 60px;
+  padding: 4px 0;
+  border: 0;
+  border-top: 3px solid transparent;
+  background: transparent;
+  color: var(--text-2);
+  font: 600 13px/1.2 var(--font);
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.phase-bar button:focus-visible { outline-offset: -3px; }
+.phase-bar button[aria-current] { border-top-color: var(--accent); color: var(--text); }
+.phase-bar button[aria-current] .icon { color: var(--accent); }
+
+/* Messages must not cover the steps */
+.toasts { bottom: calc(76px + var(--safe-bottom)); }
+
+/* Content of the steps */
+.value-row { display: flex; justify-content: space-between; gap: 12px; }
+.value-row > span { color: var(--text-2); }
+.value-row b { font-variant-numeric: tabular-nums; text-align: right; }
+.side-panel .card > .value-row + .value-row { margin-top: 4px; }
+.side-panel .card > .value-row.total { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--divider); }
+
+.side-panel table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.side-panel th,
+.side-panel td { padding: 8px 4px; border-top: 1px solid var(--divider); font-weight: 400; text-align: right; }
+.side-panel th:first-child { text-align: left; }
+.side-panel tbody th { font-weight: 600; overflow-wrap: anywhere; }
+.side-panel thead th { border-top: 0; color: var(--text-2); font-size: 14px; }
+
+.route-list,
+.leg-list,
+.plain-list,
+.check-list,
+.issue-list { margin: 0; padding: 0; list-style: none; }
+
+.route-list li,
+.leg-list li,
+.check-list li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 56px;
+  padding: 4px 0;
+  border-top: 1px solid var(--divider);
+}
+
+.leg-list.card { padding: 4px 16px; }
+.stack > .back { align-self: flex-start; }
+.side-panel .leg-list.card > li { margin: 0; }
+.leg-list li:first-child,
+.plain-list li:first-child { border-top: 0; }
+.route-list .grow,
+.leg-list .grow { display: flex; flex: 1; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.leg-list li.active b { color: var(--accent); }
+.plain-list li { display: flex; flex-direction: column; padding: 8px 0; border-top: 1px solid var(--divider); }
+
+.side-panel code,
+.side-panel pre {
+  margin: 0;
+  color: var(--text-2);
+  font: 14px/1.45 ui-monospace, Menlo, Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.side-panel a:not(.btn) { display: inline-block; padding: 8px 0; color: var(--accent); }
+
+.check-list label,
+.check-line { display: flex; flex: 1; align-items: center; gap: 12px; min-height: 52px; cursor: pointer; }
+.check-list label > span { display: flex; flex-direction: column; }
+
+.issue-list li { padding: 10px 12px; border-left: 4px solid var(--warn); border-radius: 4px; background: var(--raised); }
+.issue-list li + li { margin-top: 6px; }
+.issue-list li.serious { border-left-color: var(--danger); font-weight: 600; }
+.issue-list small { color: var(--accent); font-weight: 600; white-space: nowrap; }
+
+.issue-list button,
+.search-results button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.issue-list button { justify-content: space-between; width: calc(100% + 24px); margin: -10px -12px; padding: 10px 12px; }
+.search-results button { padding: 4px 8px; border-bottom: 1px solid var(--divider); }
+.search-results button:active { background: var(--raised); }
+.search-results b { flex: 0 0 64px; }
+
+.side-panel summary { display: flex; align-items: center; min-height: var(--tap); cursor: pointer; font-weight: 600; list-style: none; }
+.side-panel summary::-webkit-details-marker { display: none; }
+.side-panel summary small { margin-left: auto; font-weight: 400; }
+
+.side-panel summary::after {
+  content: "";
+  width: 9px;
+  height: 9px;
+  margin: 0 6px 4px auto;
+  border: solid var(--text-2);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+.side-panel summary small + *,
+.side-panel summary:has(small)::after { margin-left: 12px; }
+.side-panel details[open] > summary::after { margin-bottom: -4px; transform: rotate(225deg); }
+.side-panel details .fields { margin-top: 8px; }
+.runway { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; border-top: 1px solid var(--divider); }
+
+.segmented { display: flex; border: 1px solid var(--border); border-radius: var(--r-control); background: var(--raised); overflow: hidden; }
+.segmented button { flex: 1; min-height: var(--tap); padding: 0 8px; border: 0; background: transparent; color: var(--text); font: 600 15px/1.2 var(--font); cursor: pointer; }
+.segmented button:focus-visible { outline-offset: -3px; }
+.segmented button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
+
+/* Next waypoint */
+.nav-strip { padding: 0; color: var(--text); font-family: var(--font); text-align: left; cursor: pointer; }
+.nav-strip > span { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; padding: 8px 12px; }
+.nav-strip > span + span { border-left: 1px solid var(--divider); }
+.nav-strip small { font-size: 13px; line-height: 16px; white-space: nowrap; }
+.nav-strip b { max-width: 110px; overflow: hidden; font-size: 22px; font-weight: 600; line-height: 28px; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
+#flight-alert { flex-wrap: nowrap; justify-content: space-between; }
+#flight-alert .btn { flex-shrink: 0; border-color: currentColor; }
+
+.map-card {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  left: 16px;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 440px;
+  max-height: 60%;
+  margin: 0 auto;
+  padding: 12px 16px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-card);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.map-card-content { min-height: 0; overflow-y: auto; }
+.map-card h2 { font-size: 18px; }
+.map-card a:not(.btn) { color: var(--accent); }
 
 .notes-panel .row { gap: 4px; }
 .notes-panel textarea { flex: 1; min-height: 0; font-size: 20px; resize: none; }
@@ -174,7 +371,7 @@ body {
 .sheet nav .btn { justify-content: flex-start; gap: 14px; min-height: var(--tap-map); padding: 8px 12px; font-size: 18px; }
 #no-charts .btn { margin-top: 16px; }
 
-#chart-list li {
+.layer-list li {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -182,8 +379,8 @@ body {
   border-top: 1px solid var(--divider);
 }
 
-#chart-list label { display: flex; flex: 1; align-items: center; gap: 12px; min-width: 0; cursor: pointer; }
-#chart-list label span { min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+.layer-list label { display: flex; flex: 1; align-items: center; gap: 12px; min-width: 0; cursor: pointer; }
+.layer-list label span { min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
 
 #btn-menu { position: relative; }
 
@@ -202,7 +399,8 @@ body {
 
 @media (orientation: portrait) {
   .app { flex-direction: column; }
-  .notes-panel { width: 100%; height: 40%; padding-top: 12px; }
+  .side-panel { width: 100%; height: 50%; padding-top: 12px; }
+  .notes-panel { height: 40%; }
 }
 
 /* Phones, upright or turned: icons only, the names stay readable for screen readers */
@@ -226,9 +424,35 @@ body {
   .data-strip > div:last-child { min-width: 0; padding: 6px 10px; }
   .data-strip dd { font-size: 22px; line-height: 28px; }
   .map-buttons { align-self: flex-end; }
-  .notes-panel { height: 50%; }
+  .side-panel { height: 55%; }
+  /* No space for these next to an open panel */
+  .app:has(.side-panel:not([hidden])) .map-buttons { display: none; }
+  .nav-strip > span { padding: 6px 7px; }
+  .nav-strip small { font-size: 12px; }
+  .nav-strip b { max-width: 84px; font-size: 17px; }
 }
 
 @media (max-height: 500px) and (orientation: landscape) {
-  .notes-panel { width: calc(300px + var(--safe-right)); }
+  .side-panel { width: calc(320px + var(--safe-right)); }
+  .app:has(.side-panel:not([hidden])) .map-buttons { display: none; }
+  .phase-bar button { flex-direction: row; gap: 8px; min-height: 48px; }
+}
+
+/* Operational flight plan on paper */
+@media print {
+  html,
+  body { position: static; display: block; height: auto; overflow: visible; background: #fff; }
+  .map-area,
+  .phase-bar,
+  .notes-panel,
+  .toasts,
+  .side-panel > .row,
+  .side-panel .btn,
+  .side-panel .search { display: none !important; }
+  .app { display: block; }
+  .side-panel,
+  .phase-content { display: block; width: auto; height: auto; margin: 0; padding: 0; overflow: visible; background: #fff; }
+  .side-panel .card { margin-bottom: 12px; border: 1px solid #999; background: #fff; break-inside: avoid; }
+  .side-panel * { color: #000 !important; }
+  .chart text { fill: #000; }
 }

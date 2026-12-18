@@ -1,0 +1,51 @@
+// What was tapped on the map, and what can be done with it
+
+import { button, h } from './../ui.js';
+import { findAirspacesAt, formatLimits } from './airspaces.js';
+import { createFieldDetails } from './brief.js';
+import { addToRoute, app, toWaypoint, updateFlight } from './context.js';
+import { flyDirect } from './fly.js';
+import { bearing, distance, formatDirection, formatDistance, formatIcaoPosition } from './nav.js';
+import { getElevation } from './terrain.js';
+
+const card = document.getElementById('map-card');
+
+export function closeMapCard() {
+    card.hidden = true;
+    app.map.setSelection(null);
+}
+
+/**
+ * @param {string|null} fieldId - Airfield at this position
+ */
+export async function openMapCard({ lng, lat }, fieldId) {
+    const airfield = fieldId && app.fields.all.find(f => f.id === fieldId);
+    const position = airfield || { lng, lat };
+    const waypoint = airfield ? toWaypoint(airfield) : { name: formatIcaoPosition(position), lng, lat };
+    const { route, status } = app.flight;
+    const ground = h('span', {}, '');
+    const spaces = findAirspacesAt(app.airspaces, position);
+    const from = app.gps?.fix;
+    const act = (action) => () => { closeMapCard(); action(); };
+
+    const add = button('Add to route', { className: status === 'flying' ? '' : 'primary', iconName: 'plus', onClick: act(() => addToRoute(waypoint, distance)) });
+    const direct = status === 'flying' && button('Direct to', { className: 'primary', onClick: act(() => flyDirect(waypoint)) });
+    card.replaceChildren(
+        h('div', { class: 'row' },
+            h('h2', { class: 'grow' }, airfield ? `${airfield.ident} ${airfield.name}` : 'Position'),
+            button('Close', { className: 'quiet', iconName: 'close', iconOnly: true, onClick: closeMapCard })),
+        h('div', { class: 'map-card-content' },
+            h('p', { class: 'secondary-text' }, !airfield && `${formatIcaoPosition(position)} `, ground,
+                from && `${formatDirection(bearing(from, position))}°T, ${formatDistance(distance(from, position))} NM from you`),
+            airfield && createFieldDetails(airfield),
+            spaces.length > 0 && h('ul', { class: 'plain-list' }, spaces.map(s => h('li', {}, h('b', {}, s.name), h('span', { class: 'secondary-text' }, formatLimits(s)))))),
+        h('div', { class: 'button-row' }, direct, add,
+            airfield && route.length > 1 && status !== 'flying' && button('As alternate', { onClick: act(() => updateFlight({ alternate: waypoint })) }))
+    );
+    card.hidden = false;
+    app.map.setSelection(position);
+    if (!airfield) {
+        const elevation = await getElevation(position);
+        if (elevation !== null) ground.textContent = `Ground ${Math.round(elevation / 10) * 10} ft. `;
+    }
+}

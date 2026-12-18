@@ -134,7 +134,8 @@ ul { list-style: none; }
 
 /* Form fields. 16px keeps iOS from zooming in. */
 select,
-textarea {
+textarea,
+input:not([type="range"], [type="checkbox"], [type="file"]) {
   width: 100%;
   min-height: var(--tap);
   padding: 10px 14px;
@@ -143,6 +144,21 @@ textarea {
   background: var(--raised);
   color: var(--text);
   font: 400 16px/1.45 var(--font);
+}
+
+input:not([type="range"], [type="checkbox"], [type="file"]) { font-variant-numeric: tabular-nums; }
+
+.field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.field > span { color: var(--text-2); font-size: 14px; }
+.fields { display: grid; align-items: end; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; }
+.fields > .wide { grid-column: 1 / -1; }
+
+input[type="checkbox"].tick {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  margin: 0;
+  accent-color: var(--accent);
 }
 
 input[type="range"] {
@@ -267,3 +283,16 @@ dialog.confirm .button-row { justify-content: flex-end; }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
 }
+
+/* Small line charts, see flight/charts.js */
+.chart { margin: 0; }
+.chart svg { display: block; width: 100%; height: auto; touch-action: pan-y; }
+.chart text { fill: var(--text-2); font: 400 12px var(--font); }
+.chart .label { fill: var(--text); font-weight: 600; }
+.chart .grid { stroke: var(--divider); stroke-width: 1; }
+.chart .line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
+.chart .area { fill: #55616d; }
+.chart .envelope { fill: rgba(77, 163, 255, 0.12); stroke: var(--accent); stroke-width: 2; }
+.chart .marker { fill: var(--text); stroke: var(--surface); stroke-width: 2; }
+.chart .cursor { stroke: var(--text-2); stroke-width: 1; }
+.chart figcaption { min-height: 20px; color: var(--text-2); font-size: 14px; font-variant-numeric: tabular-nums; }

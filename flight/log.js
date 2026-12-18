@@ -1,0 +1,340 @@
+// Step 5: debriefing with replay, and the logbook
+
+import { button, confirmDialog, downloadFile, field, h, selectField, toast } from './../ui.js';
+import { computePlan, countRecentLandings } from './calculations.js';
+import { createChart } from './charts.js';
+import { app, getAircraft, getPilot, getRouteName } from './context.js';
+import { formatClock, formatDuration, isNight } from './nav.js';
+
+const DAY = 86400000;
+let openFlightRecord = null; // Shown in the debriefing, the list otherwise
+let editedEntry = null;
+
+export function openDebrief(flight) {
+    openFlightRecord = flight;
+    editedEntry = null;
+}
+
+export function renderLog(root, signal) {
+    signal.addEventListener('abort', () => app.map.setTrack([]));
+    show(root);
+}
+
+async function show(root) {
+    app.map.setTrack([]);
+    if (editedEntry) return root.replaceChildren(...createEntryForm(root));
+    if (openFlightRecord) return renderDebrief(root, openFlightRecord);
+    const flights = (await app.storage.getAll('flights')).filter(f => f.status === 'done').sort((a, b) => b.created.localeCompare(a.created));
+    root.replaceChildren(createTotals(), createFlightList(root, flights), createLogbook(root));
+}
+
+const countLandings = (entry) => (entry.landingsDay || 0) + (entry.landingsNight || 0);
+const entryMinutes = (entry) => entry.minutes || 0;
+const sum = (list, get) => list.reduce((total, item) => total + (get(item) || 0), 0);
+
+function createTotals() {
+    const entries = app.logbook;
+    const year = entries.filter(e => Date.now() - Date.parse(e.date) < 365 * DAY);
+    const row = (label, value) => h('div', { class: 'value-row' }, h('span', {}, label), h('b', {}, value));
+    const recent = countRecentLandings();
+    return h('div', { class: 'card' },
+        h('h3', {}, 'Totals'),
+        row('Total time', formatDuration(sum(entries, entryMinutes))),
+        row('As pilot in command', formatDuration(sum(entries.filter(e => e.role === 'PIC'), entryMinutes))),
+        row('Last 12 months', formatDuration(sum(year, entryMinutes))),
+        row('Landings', sum(entries, countLandings)),
+        row('Landings in 90 days', recent),
+        h('p', { class: 'small secondary-text' }, recent < 3 ? 'Carrying passengers needs 3 take-offs and landings in 90 days on the same class or type.' : 'Counts all aircraft. The 90-day rule applies per class or type.'));
+}
+
+function createFlightList(root, flights) {
+    return h('div', { class: 'card' },
+        h('h3', {}, 'Recorded flights'),
+        flights.length
+            ? h('ul', { class: 'leg-list' }, flights.map(f => h('li', {},
+                h('span', { class: 'grow' }, h('b', {}, getRouteName(f)), h('small', { class: 'secondary-text' },
+                    [(f.times.offBlock || f.created).slice(0, 10), getAircraft(f)?.registration, app.logbook.some(e => e.id === f.id) ? 'in the logbook' : 'not in the logbook yet'].filter(Boolean).join(', '))),
+                button('Open', { onClick: () => { openDebrief(f); show(root); } }))))
+            : h('p', { class: 'secondary-text' }, 'Flights appear here after you end them in Fly.'));
+}
+
+function createLogbook(root) {
+    const entries = app.logbook.toSorted((a, b) => `${b.date}${b.departureTime}`.localeCompare(`${a.date}${a.departureTime}`));
+    return h('div', { class: 'card' },
+        h('h3', {}, 'Logbook'),
+        h('div', { class: 'button-row' },
+            button('Add entry', { iconName: 'plus', onClick: () => { editedEntry = createEntry(); show(root); } }),
+            entries.length > 0 && button('Export CSV', { iconName: 'download', onClick: exportCsv })),
+        h('ul', { class: 'leg-list' }, entries.map(e => h('li', {},
+            h('span', { class: 'grow' },
+                h('b', {}, `${e.date}  ${e.departure || '?'} – ${e.arrival || '?'}`),
+                h('small', { class: 'secondary-text' }, `${formatDuration(entryMinutes(e))}, ${e.registration || 'no aircraft'}, ${e.role}, ${countLandings(e)} landing${countLandings(e) === 1 ? '' : 's'}`)),
+            button('Edit', { onClick: () => { editedEntry = { ...e }; show(root); } })))));
+}
+
+// --- Debriefing ---
+
+async function renderDebrief(root, flight) {
+    const saved = await app.storage.get('tracks', flight.id);
+    const points = saved?.points || [];
+    const back = button('All flights', { className: 'quiet back', iconName: 'back', onClick: () => { openFlightRecord = null; show(root); } });
+    const save = async (change) => {
+        Object.assign(flight, change);
+        await app.storage.put('flights', flight);
+        renderComparison();
+    };
+    const comparison = h('div', { class: 'card' });
+    const renderComparison = () => comparison.replaceChildren(...createComparison(flight));
+    const timeField = (label, key) => field(`${label} (UTC)`, flight.times[key]?.slice(11, 16), (value) => {
+        const start = flight.times.offBlock || flight.times.takeoff || flight.offBlock;
+        let time = value ? Date.parse(`${start.slice(0, 10)}T${value}Z`) : null;
+        if (time && key !== 'offBlock' && time < Date.parse(start) - DAY / 2) time += DAY; // After midnight
+        save({ times: { ...flight.times, [key]: time ? new Date(time).toISOString() : null } });
+    }, { type: 'time' });
+    const replay = points.length > 1 ? createReplay(points) : h('p', { class: 'card secondary-text' }, 'No track was recorded.');
+
+    root.replaceChildren(
+        back,
+        h('h3', {}, `${getRouteName(flight)}, ${(flight.times.offBlock || flight.created).slice(0, 10)}`),
+        replay,
+        h('div', { class: 'card' },
+            h('h3', {}, 'Times and fuel'),
+            h('div', { class: 'fields' },
+                timeField('Off-block', 'offBlock'), timeField('Take-off', 'takeoff'), timeField('Landing', 'landing'), timeField('On-block', 'onBlock'),
+                field('Landings', flight.landings, v => save({ landings: v || 0 }), { type: 'number', step: 1 }),
+                field('Fuel used', flight.fuelUsed, v => save({ fuelUsed: v }), { type: 'number', unit: 'l' })),
+            h('p', { class: 'small secondary-text' }, 'Take-off and landing are detected from the speed. Touch-and-goes are not counted, correct them here.')),
+        comparison,
+        h('div', { class: 'card stack' },
+            h('h3', {}, 'Review'),
+            h('label', { class: 'field' }, h('span', {}, 'What went well, what will you do differently?'),
+                h('textarea', { rows: 4, value: flight.lessons, onchange: e => save({ lessons: e.target.value }) })),
+            h('label', { class: 'field' }, h('span', {}, 'Notes from the flight'),
+                h('textarea', { rows: 3, value: flight.notes, onchange: e => save({ notes: e.target.value }) })),
+            createDefectForm(flight)),
+        h('div', { class: 'button-row' },
+            button(app.logbook.some(e => e.id === flight.id) ? 'Update logbook' : 'Save to logbook', {
+                className: 'primary', iconName: 'log', onClick: () => {
+                    const existing = app.logbook.find(e => e.id === flight.id);
+                    editedEntry = { ...existing, ...createEntry(flight, points), ...(existing && { role: existing.role, pic: existing.pic, remarks: existing.remarks }) };
+                    show(root);
+                }
+            }),
+            points.length > 1 && button('Export GPX', { iconName: 'download', onClick: () => exportGpx(flight, points) }),
+            button('Delete', {
+                className: 'danger', onClick: async () => {
+                    if (!await confirmDialog({ title: 'Delete this flight?', text: 'The track and review are lost. The logbook entry stays.', confirm: 'Delete', danger: true })) return;
+                    await Promise.all([app.storage.remove('flights', flight.id), app.storage.remove('tracks', flight.id)]);
+                    openFlightRecord = null;
+                    show(root);
+                }
+            }))
+    );
+    renderComparison();
+}
+
+function createComparison(flight) {
+    const plan = computePlan(flight);
+    const between = (a, b) => (flight.times[a] && flight.times[b] ? (Date.parse(flight.times[b]) - Date.parse(flight.times[a])) / 60000 : null);
+    const inAir = between('takeoff', 'landing');
+    const block = between('offBlock', 'onBlock');
+    const text = (minutes) => (minutes === null || minutes < 0 ? '--' : formatDuration(minutes));
+    const row = (name, planned, actual) => h('tr', {}, h('th', { scope: 'row' }, name), h('td', {}, planned), h('td', {}, actual));
+    const aircraft = getAircraft(flight);
+    const isOdd = block !== null && block < 0;
+    return [
+        h('h3', {}, 'Plan and reality'),
+        h('table', {},
+            h('thead', {}, h('tr', {}, ['', 'Planned', 'Actual'].map(t => h('th', { scope: 'col' }, t)))),
+            h('tbody', {},
+                row('In the air', text(plan.minutes), text(inAir)),
+                row('Block time', '--', text(block)),
+                row('Fuel', plan.fuel ? `${Math.round(plan.fuel.taxi + plan.fuel.trip)} l` : '--', flight.fuelUsed === null ? '--' : `${flight.fuelUsed} l`),
+                row('Fuel per hour', aircraft?.fuelFlow ? `${aircraft.fuelFlow} l` : '--',
+                    flight.fuelUsed && block > 0 ? `${(flight.fuelUsed / (block / 60)).toFixed(1)} l` : '--'))),
+        isOdd && h('p', { class: 'error-text' }, 'On-block is before off-block.') || ''
+    ];
+}
+
+function createDefectForm(flight) {
+    const aircraft = getAircraft(flight);
+    if (!aircraft) return '';
+    const input = h('input', { type: 'text', placeholder: 'For example: landing light broken' });
+    input.setAttribute('aria-label', 'Defect');
+    return h('div', { class: 'field' }, h('span', {}, `Defect on ${aircraft.registration}, shown before the next flight`),
+        h('div', { class: 'row' }, input, button('Add', {
+            onClick: async () => {
+                if (!input.value.trim()) return;
+                aircraft.defects = [...(aircraft.defects || []), { text: input.value.trim(), date: new Date().toISOString().slice(0, 10), resolved: false }];
+                await app.storage.put('aircraft', aircraft);
+                input.value = '';
+                toast('Defect recorded');
+            }
+        })));
+}
+
+function createReplay(points) {
+    const start = points[0][0];
+    const minute = (p) => (p[0] - start) / 60000;
+    const last = minute(points.at(-1));
+    app.map.setTrack(points.map(p => [p[1], p[2]]));
+    app.map.showPoints(points.map(([, lng, lat]) => ({ lng, lat })));
+
+    // A few hundred points are enough for the width of the panel
+    const step = Math.ceil(points.length / 400);
+    const thin = points.filter((p, i) => i % step === 0 || i === points.length - 1);
+    const at = (x) => points.reduce((a, b) => (Math.abs(minute(b) - x) < Math.abs(minute(a) - x) ? b : a));
+    const charts = [];
+    const select = (x) => {
+        const p = at(x);
+        app.map.setReplay({ lng: p[1], lat: p[2], track: p[5] });
+        slider.value = x;
+        charts.forEach(c => c.select(x));
+    };
+    const chart = (title, index, unit) => {
+        if (points.every(p => p[index] === null)) return null;
+        const c = createChart({
+            title, yMin: index === 4 ? 0 : undefined, height: 120, onSelect: select,
+            series: [{ points: thin.map(p => [minute(p), p[index]]) }],
+            describe: (x) => { const p = at(x); return `${formatClock(p[0])} UTC: ${p[index] === null ? 'unknown' : `${p[index]} ${unit}`}`; },
+            hint: 'Tap to replay', formatX: x => `${x} min`
+        });
+        charts.push(c);
+        return [h('b', {}, title), c];
+    };
+    let timer = null;
+    const slider = h('input', { type: 'range', min: 0, max: last, step: 'any', value: 0, oninput: () => { stop(); select(Number(slider.value)); } });
+    slider.setAttribute('aria-label', 'Time');
+    const stop = () => {
+        clearInterval(timer);
+        timer = null;
+        play.textContent = 'Play';
+    };
+    const play = button('Play', {
+        onClick: () => {
+            if (timer) return stop();
+            let x = Number(slider.value) >= last ? 0 : Number(slider.value);
+            play.textContent = 'Stop';
+            timer = setInterval(() => {
+                x += last / 300; // 30 seconds for every flight
+                if (x >= last || !slider.isConnected) stop();
+                if (slider.isConnected) select(Math.min(x, last));
+            }, 100);
+        }
+    });
+    return h('div', { class: 'card' }, h('div', { class: 'row' }, play, slider),
+        chart('GPS altitude', 3, 'ft'), chart('Ground speed', 4, 'kt'));
+}
+
+function exportGpx(flight, points) {
+    const name = getRouteName(flight).replace(/[<>&]/g, '');
+    const rows = points.map(([time, lng, lat, altitude]) => `<trkpt lat="${lat}" lon="${lng}">${altitude === null ? '' : `<ele>${(altitude / 3.28084).toFixed(1)}</ele>`}<time>${new Date(time).toISOString()}</time></trkpt>`);
+    downloadFile(`${points.length ? new Date(points[0][0]).toISOString().slice(0, 10) : 'flight'} ${name}.gpx`,
+        `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="FlightTrack" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>${name}</name><trkseg>\n${rows.join('\n')}\n</trkseg></trk></gpx>`,
+        'application/gpx+xml');
+}
+
+// --- Logbook entries with the columns of AMC1 FCL.050 ---
+
+function createEntry(flight, points = []) {
+    const aircraft = flight ? getAircraft(flight) : app.aircraft[0];
+    const times = flight?.times || {};
+    const off = times.offBlock && new Date(times.offBlock);
+    const on = times.onBlock && new Date(times.onBlock);
+    const end = flight?.route.at(-1) || (points.length ? { lng: points.at(-1)[1], lat: points.at(-1)[2] } : null);
+    const landedAtNight = Boolean(times.landing && end) && isNight(new Date(times.landing), end);
+    const landings = flight?.landings ?? 1;
+    // Time between points that were flown at night
+    const night = points.reduce((total, p, i) => {
+        const isCounted = i && off && on && p[0] > off && p[0] <= on && isNight(new Date(p[0]), { lng: p[1], lat: p[2] });
+        return isCounted ? total + Math.min(60000, p[0] - points[i - 1][0]) : total;
+    }, 0);
+    return {
+        id: flight?.id || `entry-${Date.now()}`,
+        date: (off || new Date()).toISOString().slice(0, 10),
+        departure: flight?.route[0]?.name || '',
+        departureTime: off ? formatClock(off) : '',
+        arrival: flight?.route.at(-1)?.name || '',
+        arrivalTime: on ? formatClock(on) : '',
+        minutes: off && on && on > off ? Math.round((on - off) / 60000) : null,
+        nightMinutes: Math.round(night / 60000),
+        registration: aircraft?.registration || '',
+        type: aircraft?.type || '',
+        engine: aircraft?.engine || 'SE',
+        landingsDay: landedAtNight ? 0 : landings,
+        landingsNight: landedAtNight ? landings : 0,
+        role: 'PIC',
+        pic: getPilot().name || 'SELF',
+        remarks: ''
+    };
+}
+
+function createEntryForm(root) {
+    const entry = editedEntry;
+    const isNew = !app.logbook.some(e => e.id === entry.id);
+    const text = (label, key, options) => field(label, entry[key], (v) => { entry[key] = v; }, options);
+    const minutes = field('Total time (h:mm)', entry.minutes ? formatDuration(entry.minutes) : '', (value) => {
+        const match = value.trim().match(/^(\d{1,2})[:.](\d{2})$/);
+        entry.minutes = match ? Number(match[1]) * 60 + Number(match[2]) : null;
+    });
+    const updateTotal = () => {
+        const [from, to] = [entry.departureTime, entry.arrivalTime].map(t => (t ? Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5)) : null));
+        if (from === null || to === null) return;
+        entry.minutes = (to - from + 1440) % 1440;
+        minutes.querySelector('input').value = formatDuration(entry.minutes);
+    };
+    const time = (label, key) => field(label, entry[key], (v) => { entry[key] = v; updateTotal(); }, { type: 'time' });
+    const close = () => { editedEntry = null; show(root); };
+    return [
+        h('h3', {}, isNew ? 'New logbook entry' : 'Logbook entry'),
+        h('div', { class: 'card fields' },
+            h('div', { class: 'wide' }, text('Date', 'date', { type: 'date' })),
+            text('Departure', 'departure'), time('Off-block (UTC)', 'departureTime'),
+            text('Arrival', 'arrival'), time('On-block (UTC)', 'arrivalTime'),
+            text('Registration', 'registration'), text('Type', 'type'),
+            selectField('Engines', entry.engine, [['SE', 'Single engine'], ['ME', 'Multi engine']], (v) => { entry.engine = v; }),
+            minutes,
+            text('Landings by day', 'landingsDay', { type: 'number', step: 1 }), text('Landings at night', 'landingsNight', { type: 'number', step: 1 }),
+            text('Night time (min)', 'nightMinutes', { type: 'number', step: 1 }),
+            selectField('Function', entry.role, [['PIC', 'PIC'], ['Dual', 'Dual'], ['Instructor', 'Instructor']], (v) => { entry.role = v; }),
+            h('div', { class: 'wide' }, text('Name of the PIC', 'pic')),
+            h('label', { class: 'field wide' }, h('span', {}, 'Remarks'), h('textarea', { rows: 2, value: entry.remarks, onchange: (e) => { entry.remarks = e.target.value; } }))),
+        h('div', { class: 'button-row' },
+            button('Save', {
+                className: 'primary', onClick: async () => {
+                    if (!entry.date || !entry.minutes) {
+                        toast('Enter the date and the times.', { type: 'error' });
+                        return;
+                    }
+                    await app.storage.put('logbook', entry);
+                    app.logbook = [...app.logbook.filter(e => e.id !== entry.id), entry];
+                    toast('Saved to the logbook');
+                    openFlightRecord = null;
+                    close();
+                }
+            }),
+            button('Cancel', { onClick: close }),
+            !isNew && button('Delete', {
+                className: 'danger', onClick: async () => {
+                    if (!await confirmDialog({ title: 'Delete this entry?', text: `${entry.date} ${entry.departure} – ${entry.arrival}`, confirm: 'Delete', danger: true })) return;
+                    await app.storage.remove('logbook', entry.id);
+                    app.logbook = app.logbook.filter(e => e.id !== entry.id);
+                    close();
+                }
+            }))
+    ];
+}
+
+const CSV_COLUMNS = [
+    ['Date', 'date'], ['Departure', 'departure'], ['Off-block UTC', 'departureTime'], ['Arrival', 'arrival'], ['On-block UTC', 'arrivalTime'],
+    ['Type', 'type'], ['Registration', 'registration'], ['Engines', 'engine'], ['Total time', e => formatDuration(entryMinutes(e))], ['PIC name', 'pic'],
+    ['Landings day', 'landingsDay'], ['Landings night', 'landingsNight'], ['Night time', e => formatDuration(e.nightMinutes || 0)],
+    ['Function', 'role'], ['Remarks', 'remarks']
+];
+
+function exportCsv() {
+    const quote = (value) => `"${String(value ?? '').replaceAll('"', '""')}"`;
+    const rows = app.logbook.toSorted((a, b) => a.date.localeCompare(b.date))
+        .map(e => CSV_COLUMNS.map(([, get]) => quote(typeof get === 'function' ? get(e) : e[get])).join(','));
+    downloadFile('logbook.csv', `\ufeff${[CSV_COLUMNS.map(([name]) => quote(name)).join(','), ...rows].join('\r\n')}`, 'text/csv');
+}

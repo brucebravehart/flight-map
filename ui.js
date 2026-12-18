@@ -10,7 +10,16 @@ const ICONS = {
     plus: '<path d="M12 5v14M5 12h14"/>',
     trash: '<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>',
     chart: '<path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2zM9 4v14M15 6v14"/>',
-    settings: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>'
+    settings: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
+    plan: '<circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M8.5 18H15a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h6.500"/>',
+    brief: '<path d="M7 18a4 4 0 0 1-.5-8A6 6 0 0 1 18 9.500a4.300 4.300 0 0 1-.5 8.500z"/>',
+    check: '<path d="M6 4h12v17H6zM9 4V2.500h6V4M9 13l2.200 2.200L15.500 11"/>',
+    plane: '<path d="M12 3c1 0 1.500 1.500 1.500 3v3.500L21 14v2l-7.500-2v4l2.500 1.800V21l-4-1-4 1v-1.200L10.500 18v-4L3 16v-2l7.500-4.500V6c0-1.500.5-3 1.500-3z"/>',
+    log: '<path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM9 9h6M9 13h6"/>',
+    up: '<path d="m6 15 6-6 6 6"/>',
+    down: '<path d="m6 9 6 6 6-6"/>',
+    download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
+    warning: '<path d="M12 4 2.500 20h19zM12 10v5M12 17.500v.1"/>'
 };
 
 export function icon(name) {
@@ -34,6 +43,47 @@ export function button(label, { className = '', iconName, iconOnly = false, onCl
     else element.append(label);
     if (onClick) element.addEventListener('click', onClick);
     return element;
+}
+
+/**
+ * Creates an element: h('p', { class: 'small' }, 'Text', otherElement). Text is never read as HTML.
+ * Empty children (null, false) are skipped, lists are allowed.
+ */
+export function h(tag, props = {}, ...children) {
+    const element = document.createElement(tag);
+    for (const [name, value] of Object.entries(props)) {
+        if (value === undefined || value === null) continue;
+        if (name === 'class') element.className = value;
+        else if (name.startsWith('on')) element.addEventListener(name.slice(2), value);
+        else if (name in element && name !== 'list') element[name] = value;
+        else element.setAttribute(name, value);
+    }
+    element.append(...children.flat(Infinity).filter(child => child !== null && child !== undefined && child !== false));
+    return element;
+}
+
+/**
+ * Labeled input. onChange gets the value: a number or null for type "number", otherwise the text.
+ */
+export function field(label, value, onChange, { type = 'text', unit, ...props } = {}) {
+    const input = h('input', {
+        type, value: value ?? '', ...(type === 'number' && { inputMode: 'decimal', step: 'any', min: 0 }), ...props,
+        onchange: () => onChange(type === 'number' ? (input.value === '' ? null : input.valueAsNumber) : input.value)
+    });
+    return h('label', { class: 'field' }, h('span', {}, label, unit && ` (${unit})`), input);
+}
+
+// options: [[value, text], ...]
+export function selectField(label, value, options, onChange) {
+    const select = h('select', { onchange: () => onChange(select.value) }, options.map(([v, text]) => h('option', { value: v }, text)));
+    select.value = value ?? '';
+    return h('label', { class: 'field' }, h('span', {}, label), select);
+}
+
+export function downloadFile(name, text, type) {
+    const link = h('a', { href: URL.createObjectURL(new Blob([text], { type })), download: name });
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
 }
 
 /**
@@ -90,7 +140,7 @@ export function confirmDialog({ title, text, confirm, cancel = 'Cancel', danger 
 
 // The map credits start open and would cover buttons on phones. They stay available behind the (i).
 export function collapseMapCredits(map) {
-    if (window.innerWidth > 600) return;
+    if (window.innerWidth > 600 && window.innerHeight > 500) return;
     const credits = map.getContainer().querySelector('.maplibregl-ctrl-attrib');
     credits?.classList.remove('maplibregl-compact-show');
     credits?.removeAttribute('open');

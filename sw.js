@@ -1,4 +1,4 @@
-const VERSION = '0.0.25'
+const VERSION = '0.0.26'
 // One app cache per version, so an update can't overwrite the files of the running version
 const CACHE_PREFIX = 'flight-tracker-';
 const CACHE_NAME = `${CACHE_PREFIX}${VERSION}`;
@@ -6,6 +6,11 @@ const CACHE_NAME = `${CACHE_PREFIX}${VERSION}`;
 const MAP_CACHE = `${CACHE_PREFIX}map`;
 const TILE_CACHE = `${CACHE_PREFIX}tiles`;
 const MAX_TILES = 3000;
+// Official charts and terrain, refreshed when they are used after a week
+const CHART_CACHE = `${CACHE_PREFIX}charts`;
+const CHART_HOSTS = ['wmts.geo.admin.ch', 's3.amazonaws.com'];
+const MAX_CHART_TILES = 5000;
+const CHART_AGE = 7 * 24 * 3600 * 1000;
 const MAP_HOST = 'tiles.openfreemap.org';
 // Add all local assets you want instantly available offline
 const REPO_NAME = self.location.pathname.substring(0, location.pathname.lastIndexOf('/') + 1);
@@ -20,6 +25,25 @@ const ASSETS_TO_CACHE = [
     `${REPO_NAME}theme.css`,
     `${REPO_NAME}ui.js`,
     `${REPO_NAME}gps.js`,
+    `${REPO_NAME}flight/airfields.js`,
+    `${REPO_NAME}flight/airspaces.js`,
+    `${REPO_NAME}flight/brief.js`,
+    `${REPO_NAME}flight/calculations.js`,
+    `${REPO_NAME}flight/charts.js`,
+    `${REPO_NAME}flight/context.js`,
+    `${REPO_NAME}flight/fly.js`,
+    `${REPO_NAME}flight/log.js`,
+    `${REPO_NAME}flight/mapCard.js`,
+    `${REPO_NAME}flight/nav.js`,
+    `${REPO_NAME}flight/offline.js`,
+    `${REPO_NAME}flight/plan.js`,
+    `${REPO_NAME}flight/preflight.js`,
+    `${REPO_NAME}flight/recorder.js`,
+    `${REPO_NAME}flight/terrain.js`,
+    `${REPO_NAME}flight/weather.js`,
+    `${REPO_NAME}settings/data.js`,
+    `${REPO_NAME}settings/aircraft/index.html`,
+    `${REPO_NAME}settings/aircraft/app.js`,
     `${REPO_NAME}mapManager.js`,
     `${REPO_NAME}chartGeometry.js`,
     `${REPO_NAME}storageManager.js`,
@@ -97,7 +121,7 @@ self.addEventListener('activate', (event) => {
                 keys.map((key) => {
                     // Other projects on the same github.io origin have caches too, leave those alone
                     const isOurs = key.startsWith(CACHE_PREFIX);
-                    if (isOurs && ![CACHE_NAME, MAP_CACHE, TILE_CACHE].includes(key)) return caches.delete(key);
+                    if (isOurs && ![CACHE_NAME, MAP_CACHE, TILE_CACHE, CHART_CACHE].includes(key)) return caches.delete(key);
                 })
             );
         })
@@ -110,7 +134,9 @@ self.addEventListener('fetch', (event) => {
     if (event.request.method !== 'GET') return;
 
     const url = new URL(event.request.url);
-    if (url.hostname !== MAP_HOST) {
+    if (CHART_HOSTS.includes(url.hostname)) {
+        event.respondWith(respondWithChartTile(event));
+    } else if (url.hostname !== MAP_HOST) {
         event.respondWith(respondFromApp(event.request, url));
     } else if (/\/\d+\/\d+\/\d+\.\w+$/.test(url.pathname)) {
         event.respondWith(respondWithTile(event, url));
@@ -182,14 +208,32 @@ async function respondWithTile(event, url) {
     }
 }
 
+async function respondWithChartTile(event) {
+    const cache = await caches.open(CHART_CACHE);
+    const cached = await cache.match(event.request);
+    const load = async () => {
+        const response = await fetch(event.request);
+        if (response.ok) {
+            // Remembers when the tile was stored
+            const headers = { 'Content-Type': response.headers.get('Content-Type') || 'image/png', 'X-Stored': String(Date.now()) };
+            const copy = new Response(await response.clone().blob(), { headers });
+            await storeTile(cache, event.request, copy, MAX_CHART_TILES);
+        }
+        return response;
+    };
+    if (!cached) return load();
+    if (Date.now() - cached.headers.get('X-Stored') > CHART_AGE) event.waitUntil(load().catch(() => { }));
+    return cached;
+}
+
 let tilesSinceTrim = 0;
-async function storeTile(cache, key, response) {
+async function storeTile(cache, key, response, maxTiles = MAX_TILES) {
     await cache.put(key, response);
     // Listing the cache is slow, so only trim now and then
     if (++tilesSinceTrim < 100) return;
     tilesSinceTrim = 0;
     const keys = await cache.keys();
-    await Promise.all(keys.slice(0, Math.max(0, keys.length - MAX_TILES)).map(k => cache.delete(k)));
+    await Promise.all(keys.slice(0, Math.max(0, keys.length - maxTiles)).map(k => cache.delete(k)));
 }
 
 self.addEventListener('message', (event) => {

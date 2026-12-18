@@ -1,0 +1,125 @@
+// METARs (VATSIM's mirror of the real reports) and the forecast of Open-Meteo. Both may be read by web apps.
+
+import { FEET, normalize } from './nav.js';
+
+// Pressure levels and their height in the standard atmosphere, in feet
+const LEVELS = [[1000, 364], [950, 1773], [925, 2500], [900, 3243], [850, 4781], [800, 6394], [700, 9882], [600, 13801], [500, 18289]];
+const HOUR = 3600000;
+
+async function getJson(url) {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`Weather: ${response.status}`);
+    return response.json();
+}
+
+/**
+ * @returns {Promise<Array>} Decoded METARs, stations without one are left out
+ */
+export async function fetchMetars(idents) {
+    if (!idents.length) return [];
+    const response = await fetch(`https://metar.vatsim.net/${idents.join(',')}`);
+    if (!response.ok) throw new Error(`METAR: ${response.status}`);
+    return (await response.text()).split('\n').map(line => line.trim()).filter(Boolean).map(line => parseMetar(line)).filter(Boolean);
+}
+
+export function parseMetar(raw, now = new Date()) {
+    const header = raw.match(/^(?:METAR |SPECI )?([A-Z]{4}) (\d{2})(\d{2})(\d{2})Z/);
+    if (!header) return null;
+    const text = raw.split(/ (?:TEMPO|BECMG|NOSIG|RMK)/)[0];
+
+    const time = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), Number(header[2]), Number(header[3]), Number(header[4])));
+    if (time - now > 24 * HOUR) time.setUTCMonth(time.getUTCMonth() - 1);
+
+    const wind = text.match(/ (VRB|\d{3})(\d{2,3})(?:G(\d{2,3}))?(KT|MPS)/);
+    const knots = (value) => Math.round(Number(value) * (wind[4] === 'MPS' ? 1.94384 : 1));
+    const visibility = text.match(/ (\d{4})(?:NDV)?(?= |$)/);
+    const isCavok = / CAVOK/.test(text);
+    const ceilings = [...text.matchAll(/ (?:BKN|OVC|VV)(\d{3})/g)].map(m => Number(m[1]) * 100);
+    const temperature = text.match(/ (M?\d{2})\/(M?\d{2})?/);
+    const qnh = text.match(/ (?:Q(\d{4})|A(\d{4}))/);
+    const celsius = (value) => Number(value.replace('M', '-'));
+    return {
+        ident: header[1],
+        raw,
+        time: time.toISOString(),
+        wind: wind && { dir: wind[1] === 'VRB' ? null : Number(wind[1]), speed: knots(wind[2]), gust: wind[3] ? knots(wind[3]) : null },
+        visibility: isCavok ? 10000 : visibility && (visibility[1] === '9999' ? 10000 : Number(visibility[1])),
+        ceiling: ceilings.length ? Math.min(...ceilings) : null, // ft above the airfield, null: none reported
+        temperature: temperature ? celsius(temperature[1]) : null,
+        qnh: qnh && (qnh[1] ? Number(qnh[1]) : Math.round(qnh[2] * 0.338639)),
+        hasThunderstorm: /[ +-](?:VC)?TS|CB/.test(text)
+    };
+}
+
+/**
+ * @param {Array} points - { lng, lat, time: Date } for which the forecast is needed
+ * @param {number} altitude - For the wind, in feet
+ * @returns {Promise<Array>} One forecast per point, null outside the forecast period
+ */
+export async function fetchForecast(points, altitude) {
+    const times = points.map(p => p.time.getTime());
+    const hour = (time) => new Date(time).toISOString().slice(0, 13) + ':00';
+    const upper = Math.max(1, LEVELS.findIndex(([, height]) => height >= altitude));
+    const levels = altitude > LEVELS.at(-1)[1] ? LEVELS.slice(-2) : LEVELS.slice(upper - 1, upper + 1);
+    const params = new URLSearchParams({
+        latitude: points.map(p => p.lat.toFixed(3)).join(),
+        longitude: points.map(p => p.lng.toFixed(3)).join(),
+        hourly: [
+            'temperature_2m', 'pressure_msl', 'wind_speed_10m', 'wind_direction_10m', 'wind_gusts_10m', 'precipitation', 'weather_code',
+            'cloud_cover_low', 'cloud_cover_mid', 'visibility', 'freezing_level_height',
+            ...levels.flatMap(([level]) => [`wind_speed_${level}hPa`, `wind_direction_${level}hPa`])
+        ].join(),
+        start_hour: hour(Math.min(...times)),
+        end_hour: hour(Math.max(...times) + HOUR),
+        wind_speed_unit: 'kn',
+        timezone: 'UTC'
+    });
+    const answer = await getJson(`https://api.open-meteo.com/v1/forecast?${params}`);
+    const places = Array.isArray(answer) ? answer : [answer];
+    return points.map((point, i) => {
+        const { hourly } = places[i];
+        const index = hourly.time.findIndex(time => Math.abs(Date.parse(`${time}Z`) - point.time) <= HOUR / 2);
+        const get = (name) => (index < 0 ? null : hourly[name][index] ?? null);
+        if (get('temperature_2m') === null) return null;
+        const winds = levels.map(([level]) => ({ dir: get(`wind_direction_${level}hPa`), speed: get(`wind_speed_${level}hPa`) }));
+        const [low, high] = levels.map(([, height]) => height);
+        const freezing = get('freezing_level_height');
+        return {
+            time: point.time.toISOString(),
+            wind: winds.some(w => w.speed === null) ? null : mixWinds(winds, Math.min(1, Math.max(0, (altitude - low) / (high - low)))),
+            surfaceWind: { dir: get('wind_direction_10m'), speed: Math.round(get('wind_speed_10m')), gust: Math.round(get('wind_gusts_10m')) },
+            temperature: Math.round(get('temperature_2m')),
+            qnh: Math.round(get('pressure_msl')),
+            lowCloud: get('cloud_cover_low'),
+            midCloud: get('cloud_cover_mid'),
+            visibility: get('visibility'),
+            freezingLevel: freezing === null ? null : Math.round((freezing * FEET) / 100) * 100,
+            precipitation: get('precipitation'),
+            hasThunderstorm: get('weather_code') >= 95
+        };
+    });
+}
+
+// Mixes the wind vectors, the directions alone would fail around north
+function mixWinds([a, b], share) {
+    const part = (w, f) => w.speed * f((w.dir * Math.PI) / 180);
+    const x = part(a, Math.sin) * (1 - share) + part(b, Math.sin) * share;
+    const y = part(a, Math.cos) * (1 - share) + part(b, Math.cos) * share;
+    return { dir: Math.round(normalize((Math.atan2(x, y) * 180) / Math.PI)), speed: Math.round(Math.hypot(x, y)) };
+}
+
+// Reasons for concern in VFR flight. Not a decision, the limits are the usual values for day VFR.
+export function findWeatherIssues({ visibility, ceiling, lowCloud, precipitation, hasThunderstorm, gust }) {
+    return [
+        hasThunderstorm && 'thunderstorms',
+        visibility !== null && visibility < 5000 && `visibility ${formatVisibility(visibility)}`,
+        ceiling != null && ceiling < 1500 && `ceiling ${ceiling} ft`,
+        lowCloud > 70 && `low cloud ${lowCloud}%`,
+        precipitation >= 0.5 && 'rain',
+        gust >= 25 && `gusts ${gust} kt`
+    ].filter(Boolean);
+}
+
+export const formatVisibility = (meters) => (meters >= 10000 ? '10 km or more' : meters >= 5000 ? `${Math.round(meters / 1000)} km` : `${Math.round(meters / 100) * 100} m`);
+export const formatWind = ({ dir, speed, gust }) => (speed === 0 ? 'calm'
+    : `${dir === null ? 'variable' : `${String(dir || 360).padStart(3, '0')}°`} ${speed} kt${gust > speed ? `, gusts ${gust}` : ''}`);

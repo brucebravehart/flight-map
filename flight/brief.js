@@ -1,0 +1,208 @@
+// Step 2: weather, official sources, daylight, airfields, ICAO flight plan
+
+import { button, h, toast } from './../ui.js';
+import { describeSurface } from './airfields.js';
+import { buildFlightPlanText, computePlan, OFFICIAL_CHECKS } from './calculations.js';
+import { app, events, getField, updateFlight } from './context.js';
+import { formatClock, formatDistance, sunTimes, windComponents } from './nav.js';
+import { fetchForecast, fetchMetars, findWeatherIssues, formatVisibility, formatWind } from './weather.js';
+
+export function renderBrief(root, signal) {
+    if (app.flight.route.length < 2) {
+        root.append(h('div', { class: 'card' }, h('p', { class: 'secondary-text' }, 'The briefing needs a route.'),
+            button('Plan a route', { className: 'primary', onClick: () => app.showPhase('plan') })));
+        return;
+    }
+    const weather = h('div', { class: 'stack' });
+    const checks = h('div', { class: 'card' });
+    const places = h('div', { class: 'stack' });
+    const filing = h('div', { class: 'card' });
+    root.append(weather, checks, places, filing);
+    const refresh = () => {
+        renderWeather(weather);
+        renderChecks(checks);
+        places.replaceChildren(createDaylight(), ...createAirfieldCards());
+        renderFiling(filing);
+    };
+    refresh();
+    events.addEventListener('flight', refresh, { signal });
+    const age = app.flight.briefing ? Date.now() - Date.parse(app.flight.briefing.loaded) : Infinity;
+    if (age > 1800000 && navigator.onLine) loadBriefing();
+}
+
+let isLoading = false;
+
+export async function loadBriefing() {
+    const { flight } = app;
+    if (isLoading) return;
+    isLoading = true;
+    try {
+        const plan = computePlan();
+        const start = new Date(flight.offBlock);
+        const destination = flight.route.at(-1);
+        const arrival = plan.arrival || start;
+        const halfway = plan.legs[Math.floor(plan.legs.length / 2)];
+        const points = [
+            { ...flight.route[0], time: start },
+            { ...(plan.legs.length > 1 ? halfway.from : middle(flight.route[0], destination)), name: 'On the way', time: new Date((start.getTime() + arrival.getTime()) / 2) },
+            { ...destination, time: arrival },
+            ...(flight.alternate ? [{ ...flight.alternate, time: arrival }] : [])
+        ];
+        // Small airfields have no METAR, so ask the larger ones around as well
+        const stations = [flight.route[0], destination, flight.alternate].filter(Boolean).flatMap(w => [
+            w.name, ...app.fields.nearest(w, 3, f => f.size >= 2).filter(n => n.distance < 40).map(n => n.airfield.ident)
+        ]).filter(ident => /^[A-Z]{4}$/.test(ident));
+        const [metars, forecasts] = await Promise.allSettled([fetchMetars([...new Set(stations)]), fetchForecast(points, flight.altitude)]);
+        if (metars.status === 'rejected' && forecasts.status === 'rejected') throw metars.reason;
+
+        const reports = metars.value || [];
+        const rows = (forecasts.value || []).map((f, i) => f && { name: points[i].name, ...f }).filter(Boolean);
+        const issues = [
+            ...reports.map(m => [m.ident, findWeatherIssues({ ...m, gust: m.wind?.gust })]),
+            ...rows.map(f => [`Forecast ${f.name}`, findWeatherIssues({ ...f, gust: f.surfaceWind.gust })])
+        ].filter(([, list]) => list.length).map(([name, list]) => `${name}: ${list.join(', ')}`);
+        const at = (i) => forecasts.value?.[i] || null;
+        const briefing = {
+            loaded: new Date().toISOString(),
+            metars: reports, forecasts: rows, issues,
+            places: { departure: at(0), destination: at(2) },
+            qnh: reports[0]?.qnh ?? at(0)?.qnh ?? null
+        };
+        isLoading = false;
+        if (app.flight === flight) await updateFlight({ briefing });
+        if (forecasts.status === 'rejected' || metars.status === 'rejected') {
+            toast(metars.status === 'rejected' ? 'METARs could not be loaded.' : 'The forecast could not be loaded.', { type: 'error' });
+        }
+    } catch (err) {
+        console.error(err);
+        toast('The weather could not be loaded. Check your connection.', { type: 'error' });
+    }
+    isLoading = false;
+}
+
+const middle = (a, b) => ({ lng: (a.lng + b.lng) / 2, lat: (a.lat + b.lat) / 2 });
+
+function renderWeather(root) {
+    const { briefing } = app.flight;
+    const reload = button(briefing ? 'Update weather' : 'Load weather', { className: briefing ? '' : 'primary', onClick: loadBriefing });
+    if (!briefing) return root.replaceChildren(h('div', { class: 'card' }, h('h3', {}, 'Weather'), reload));
+    const minutes = Math.round((Date.now() - Date.parse(briefing.loaded)) / 60000);
+    root.replaceChildren(
+        h('div', { class: 'card' },
+            h('h3', {}, 'Weather'),
+            h('p', { class: minutes > 180 ? 'error-text' : 'secondary-text' }, minutes < 2 ? 'Loaded just now' : `Loaded ${minutes < 120 ? `${minutes} min` : `${Math.round(minutes / 60)} hours`} ago`),
+            briefing.issues.length
+                ? h('ul', { class: 'issue-list' }, briefing.issues.map(text => h('li', { class: 'caution' }, text)))
+                : h('p', {}, 'No low visibility, low cloud, rain, strong gusts or thunderstorms in this data.'),
+            reload),
+        h('div', { class: 'card' },
+            h('h3', {}, 'METAR'),
+            briefing.metars.length ? h('ul', { class: 'plain-list' }, briefing.metars.map(m => h('li', {},
+                h('b', {}, `${m.ident}, ${formatClock(m.time)} UTC`),
+                h('span', {}, [
+                    m.wind && `Wind ${formatWind(m.wind)}`, m.visibility !== null && formatVisibility(m.visibility),
+                    m.ceiling !== null ? `ceiling ${m.ceiling} ft` : 'no ceiling', m.temperature !== null && `${m.temperature} °C`, m.qnh && `QNH ${m.qnh}`
+                ].filter(Boolean).join(', ')),
+                h('code', {}, m.raw)))) : h('p', { class: 'secondary-text' }, 'No reports near these airfields.')),
+        h('div', { class: 'card' },
+            h('h3', {}, 'Forecast at your time'),
+            briefing.forecasts.length ? h('ul', { class: 'plain-list' }, briefing.forecasts.map(f => h('li', {},
+                h('b', {}, `${f.name}, ${formatClock(f.time)} UTC`),
+                h('span', {}, [
+                    `Ground wind ${formatWind(f.surfaceWind)}`, f.wind && `${app.flight.altitude} ft ${formatWind(f.wind)}`,
+                    f.visibility !== null && formatVisibility(f.visibility), `low cloud ${f.lowCloud}%`, `mid cloud ${f.midCloud}%`,
+                    f.precipitation > 0 ? `rain ${f.precipitation} mm/h` : 'dry', f.freezingLevel !== null && `0 °C at ${f.freezingLevel} ft`
+                ].filter(Boolean).join(', '))))) : h('p', { class: 'secondary-text' }, 'No forecast for this time, it reaches about 15 days ahead.'),
+            h('p', { class: 'small secondary-text' }, 'Computer model of Open-Meteo, not an aviation forecast. Valleys and fog can be very different.'))
+    );
+}
+
+function renderChecks(root) {
+    const { checks } = app.flight;
+    root.replaceChildren(
+        h('h3', {}, 'Official sources'),
+        h('p', { class: 'secondary-text small' }, 'Read them there and tick them off here.'),
+        h('ul', { class: 'check-list' }, OFFICIAL_CHECKS.map(({ id, name, url, source }) => h('li', {},
+            h('label', {},
+                h('input', {
+                    type: 'checkbox', class: 'tick', checked: Boolean(checks[id]),
+                    onchange: e => updateFlight({ checks: { ...checks, [id]: e.target.checked ? new Date().toISOString() : null } })
+                }),
+                h('span', {}, name, checks[id] && h('small', { class: 'secondary-text' }, `Checked ${checks[id].slice(0, 10)} ${formatClock(checks[id])} UTC`))),
+            h('a', { class: 'btn', href: url, target: '_blank', rel: 'noopener', title: source }, 'Open'))))
+    );
+}
+
+function createDaylight() {
+    const { flight } = app;
+    const destination = flight.route.at(-1);
+    const arrival = computePlan().arrival;
+    const { sunrise, sunset, dusk } = sunTimes(arrival || new Date(flight.offBlock), destination);
+    const clock = (date) => (date ? `${formatClock(date)} UTC` : 'none');
+    return h('div', { class: 'card' },
+        h('h3', {}, `Daylight at ${destination.name}`),
+        h('div', { class: 'value-row' }, h('span', {}, 'Sunrise'), h('b', {}, clock(sunrise))),
+        arrival && h('div', { class: 'value-row' }, h('span', {}, 'Your arrival'), h('b', {}, clock(arrival))),
+        h('div', { class: 'value-row' }, h('span', {}, 'Sunset'), h('b', {}, clock(sunset))),
+        h('div', { class: 'value-row' }, h('span', {}, 'End of civil twilight'), h('b', {}, clock(dusk))));
+}
+
+function createAirfieldCards() {
+    const { route, alternate, briefing } = app.flight;
+    const list = [['departure', route[0]], ['destination', route.at(-1)], [null, alternate]].filter(([, w]) => getField(w));
+    return list.filter(([, w], i) => list.findIndex(([, other]) => other.name === w.name) === i).map(([which, waypoint]) => {
+        const airfield = getField(waypoint);
+        const report = briefing?.metars.find(m => m.ident === airfield.ident);
+        const wind = report?.wind?.dir != null ? report.wind : briefing?.places?.[which]?.surfaceWind;
+        return h('div', { class: 'card' }, h('h3', {}, `${airfield.ident} ${airfield.name}`), createFieldDetails(airfield, wind));
+    });
+}
+
+/**
+ * Elevation, runways (with wind components if the wind is known) and frequencies
+ */
+export function createFieldDetails(airfield, wind) {
+    return [
+        airfield.elevation !== null && h('p', { class: 'secondary-text' }, `Elevation ${airfield.elevation} ft`),
+        h('ul', { class: 'plain-list' }, airfield.runways.map(r => h('li', {},
+            h('b', {}, `Runway ${r.ends.map(e => e.ident).join('/')}`),
+            h('span', {}, `${r.length} × ${r.width} m, ${describeSurface(r.surface)}`),
+            wind && r.ends.filter(e => e.heading !== null).map((end) => {
+                const { headwind, crosswind } = windComponents(end.heading, wind);
+                return h('span', { class: headwind < -0.5 ? 'secondary-text' : '' },
+                    `${end.ident}: ${headwind < -0.5 ? 'tailwind' : 'headwind'} ${Math.abs(Math.round(headwind))} kt, crosswind ${Math.abs(Math.round(crosswind))} kt`);
+            })))),
+        airfield.frequencies.length > 0 && h('p', {}, airfield.frequencies.map(f => `${f.name || f.type} ${f.mhz.toFixed(3)}`).join(', ')),
+        airfield.link && h('a', { href: /^https?:/.test(airfield.link) ? airfield.link : `https://${airfield.link}`, target: '_blank', rel: 'noopener' }, 'Website'),
+        h('p', { class: 'small secondary-text' }, 'From OurAirports, not official. Check the AIP.')
+    ];
+}
+
+export const describeDistance = (nm) => `${formatDistance(nm)} NM`;
+
+function renderFiling(root) {
+    const { flight } = app;
+    const text = buildFlightPlanText();
+    root.replaceChildren(h('h3', {}, 'ICAO flight plan'));
+    if (!text) return root.append(h('p', { class: 'secondary-text' }, 'Needs an aircraft with a cruise speed.'));
+    root.append(
+        h('pre', {}, text),
+        h('p', { class: 'small secondary-text' }, 'Check equipment and times before you file it.'),
+        h('div', { class: 'button-row' },
+            button('Copy', {
+                onClick: async () => {
+                    try {
+                        await navigator.clipboard.writeText(text);
+                        toast('Flight plan copied');
+                    } catch {
+                        toast('Could not copy. Select the text instead.', { type: 'error' });
+                    }
+                }
+            }),
+            h('a', { class: 'btn', href: 'https://www.skybriefing.com/', target: '_blank', rel: 'noopener' }, 'File at skybriefing')),
+        h('label', { class: 'check-line' }, h('input', {
+            type: 'checkbox', class: 'tick', checked: Boolean(flight.checks.filed),
+            onchange: e => updateFlight({ checks: { ...flight.checks, filed: e.target.checked ? new Date().toISOString() : null } })
+        }), h('span', {}, 'Filed. Remind me to close it after landing.'))
+    );
+}

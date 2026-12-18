@@ -55,6 +55,17 @@
                             <dd><span id="value-altitude">--</span> <small>ft</small></dd>
                         </div>
                     </dl>
+                    <button id="nav-strip" class="data-strip nav-strip" type="button" hidden>
+                        <span><small>NEXT</small><b id="nav-next">--</b></span>
+                        <span><small>BRG °T</small><b id="nav-bearing">--</b></span>
+                        <span><small>NM</small><b id="nav-distance">--</b></span>
+                        <span><small>TIME</small><b id="nav-time">--</b></span>
+                        <span><small>ft AGL</small><b id="nav-height">--</b></span>
+                    </button>
+                    <div id="flight-alert" class="gps-banner" hidden>
+                        <span id="alert-text" role="alert"></span>
+                        <button id="alert-ok" class="btn" type="button">OK</button>
+                    </div>
                     <div id="gps-banner" class="gps-banner" hidden>
                         <span id="gps-message" role="status"></span>
                         <span id="gps-age" class="gps-age"></span>
@@ -72,9 +83,19 @@
                 aria-controls="notes-panel"><span>Notes</span></button>
             <button id="btn-center" class="btn map-btn center-btn" type="button" data-icon="locate"
                 disabled><span>Center</span></button>
+            <section id="map-card" class="map-card" aria-label="Selected place" hidden></section>
         </main>
 
-        <section id="notes-panel" class="notes-panel" aria-label="Notes" hidden>
+        <section id="phase-panel" class="side-panel" aria-labelledby="phase-title" hidden>
+            <div class="row">
+                <h2 id="phase-title" class="grow"></h2>
+                <button id="btn-phase-close" class="btn quiet icon-only" type="button" data-icon="close"
+                    aria-label="Close panel"></button>
+            </div>
+            <div id="phase-content" class="stack phase-content"></div>
+        </section>
+
+        <section id="notes-panel" class="side-panel notes-panel" aria-label="Notes" hidden>
             <div class="row">
                 <h2 class="grow">Notes</h2>
                 <span id="notes-saved" class="secondary-text small" role="status"></span>
@@ -86,6 +107,14 @@
         </section>
     </div>
 
+    <nav class="phase-bar" aria-label="Steps of the flight">
+        <button type="button" data-phase="plan" data-icon="plan">Plan</button>
+        <button type="button" data-phase="brief" data-icon="brief">Brief</button>
+        <button type="button" data-phase="preflight" data-icon="check">Preflight</button>
+        <button type="button" data-phase="fly" data-icon="plane">Fly</button>
+        <button type="button" data-phase="log" data-icon="log">Log</button>
+    </nav>
+
     <div id="scrim" class="scrim" hidden></div>
 
     <aside id="menu-sheet" class="sheet" aria-label="Menu" inert>
@@ -95,6 +124,7 @@
         </div>
         <nav>
             <a class="btn quiet" href="./settings/documents/" data-icon="chart">Charts</a>
+            <a class="btn quiet" href="./settings/aircraft/" data-icon="plane">Aircraft</a>
             <a class="btn quiet" href="./settings/" data-icon="settings">Settings<span id="update-hint"
                     class="update-hint" hidden>Update ready</span></a>
         </nav>
@@ -105,14 +135,16 @@
             <h2 class="grow">Layers</h2>
             <button class="btn quiet icon-only" type="button" data-close data-icon="close" aria-label="Close layers"></button>
         </div>
+        <ul id="extra-layers" class="layer-list"></ul>
+        <h3>Your charts</h3>
         <div id="no-charts">
-            <p class="secondary-text">No charts on the map yet.</p>
+            <p class="secondary-text">No PDF charts on the map yet.</p>
             <a class="btn primary" href="./settings/documents/" data-icon="plus">Add a chart</a>
         </div>
         <div id="chart-layers" hidden>
             <label class="small secondary-text" for="chart-opacity">Chart opacity</label>
             <input id="chart-opacity" type="range" min="0.2" max="1" step="0.05">
-            <ul id="chart-list"></ul>
+            <ul id="chart-list" class="layer-list"></ul>
         </div>
     </aside>
 

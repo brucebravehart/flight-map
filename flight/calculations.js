@@ -1,0 +1,240 @@
+// Flight plan, fuel, mass and balance, runway distances and the list of open points.
+// Missing input gives null, never a guess.
+
+import { app, getAircraft, getField, getPilot } from './context.js';
+import { longestRunway } from './airfields.js';
+import {
+    bearing, densityAltitude, distance, formatClock, formatIcaoPosition, isInside, isNight, isaTemperature, normalize, sunTimes, windTriangle
+} from './nav.js';
+
+const DAY = 86400000;
+const CONTINGENCY = 0.05;
+
+// Terrain belongs to a certain route
+export const getRouteKey = (f) => JSON.stringify(f.route.map(w => [w.lng, w.lat]));
+
+// Winds belong to a certain route, altitude and time
+export const getWindKey = (f) => JSON.stringify([f.route.map(w => [w.lng, w.lat]), f.altitude, f.offBlock]);
+
+export function computePlan(flight = app.flight) {
+    const aircraft = getAircraft(flight);
+    const tas = aircraft?.tas || null;
+    const flow = aircraft?.fuelFlow || null;
+    const hasForecast = flight.legWinds?.key === getWindKey(flight);
+    let elapsed = 0;
+
+    const legs = flight.route.slice(1).map((to, i) => {
+        const from = flight.route[i];
+        const leg = { from, to, distance: distance(from, to), course: bearing(from, to) };
+        leg.wind = flight.manualWind || (hasForecast && flight.legWinds.winds[i]) || null;
+        const solution = tas && windTriangle(leg.course, tas, leg.wind || { dir: 0, speed: 0 });
+        if (solution) {
+            leg.magneticHeading = normalize(solution.heading - flight.variation);
+            leg.groundSpeed = solution.groundSpeed;
+            leg.minutes = (leg.distance / solution.groundSpeed) * 60;
+            elapsed += leg.minutes;
+            leg.eta = new Date(Date.parse(flight.offBlock) + elapsed * 60000);
+        }
+        return leg;
+    });
+    const isComplete = legs.length > 0 && legs.every(leg => leg.minutes);
+    const minutes = isComplete ? elapsed : null;
+    const destination = flight.route.at(-1);
+    const arrival = isComplete ? legs.at(-1).eta : null;
+
+    let fuel = null;
+    if (isComplete && flow) {
+        const trip = (minutes / 60) * flow;
+        const reserveMinutes = isNight(arrival, destination) ? 45 : 30;
+        fuel = {
+            taxi: aircraft.taxiFuel || 0,
+            trip,
+            contingency: trip * CONTINGENCY,
+            alternate: flight.alternate ? (distance(destination, flight.alternate) / tas) * flow : 0,
+            reserve: (reserveMinutes / 60) * flow,
+            reserveMinutes
+        };
+        fuel.required = fuel.taxi + fuel.trip + fuel.contingency + fuel.alternate + fuel.reserve;
+        if (flight.fuelOnBoard) {
+            fuel.margin = flight.fuelOnBoard - fuel.required;
+            fuel.endurance = ((flight.fuelOnBoard - fuel.taxi) / flow) * 60;
+            fuel.atLanding = flight.fuelOnBoard - fuel.taxi - trip;
+        }
+    }
+    return {
+        legs, minutes, arrival, fuel,
+        distance: legs.reduce((sum, leg) => sum + leg.distance, 0),
+        hasWind: legs.length > 0 && legs.every(leg => leg.wind)
+    };
+}
+
+export function computeBalance(flight = app.flight, plan = computePlan(flight)) {
+    const aircraft = getAircraft(flight);
+    if (!aircraft?.emptyMass || !aircraft.emptyArm || !aircraft.fuelArm || flight.fuelOnBoard === null) return null;
+    const loads = aircraft.stations.map((station, i) => ({ ...station, mass: flight.loads[i] || 0 }));
+    const state = (liters) => {
+        const items = [
+            { mass: aircraft.emptyMass, arm: aircraft.emptyArm },
+            ...loads,
+            { mass: Math.max(0, liters) * (aircraft.fuelDensity || 0.72), arm: aircraft.fuelArm }
+        ];
+        const mass = items.reduce((sum, item) => sum + item.mass, 0);
+        const arm = items.reduce((sum, item) => sum + item.mass * item.arm, 0) / mass;
+        const hasEnvelope = aircraft.envelope?.length > 2;
+        return { mass, arm, isInside: hasEnvelope ? isInside({ lng: arm, lat: mass }, aircraft.envelope) : null };
+    };
+    const atTakeoff = flight.fuelOnBoard - (aircraft.taxiFuel || 0);
+    return {
+        takeoff: state(atTakeoff),
+        landing: plan.fuel ? state(atTakeoff - plan.fuel.trip) : null,
+        zeroFuel: state(0),
+        overloaded: loads.filter(load => load.max && load.mass > load.max),
+        hasLoad: loads.some(load => load.mass > 0)
+    };
+}
+
+// Factors of the UK CAA Safety Sense Leaflet 7c for distances to 50 ft, based on the AFM values at sea level and 15 °C
+const SURFACES = { hard: [1, 1], 'dry grass': [1.2, 1.15], 'wet grass': [1.3, 1.35] };
+export const SURFACE_NAMES = Object.keys(SURFACES);
+
+export function computeRunway(which, flight = app.flight) {
+    const aircraft = getAircraft(flight);
+    const field = getField(which === 'departure' ? flight.route[0] : flight.route.at(-1));
+    const isTakeoff = which === 'departure';
+    const base = isTakeoff ? aircraft?.takeoffDistance : aircraft?.landingDistance;
+    if (!field || field.elevation === null) return null;
+
+    const weather = flight.briefing?.places?.[which];
+    const report = flight.briefing?.metars?.find(m => m.ident === field.ident);
+    const temperature = report?.temperature ?? weather?.temperature ?? null;
+    const qnh = report?.qnh ?? weather?.qnh ?? null;
+    const runway = longestRunway(field);
+    const surface = flight.surface[which] || (runway && /GR|TURF/i.test(runway.surface) ? 'dry grass' : 'hard');
+    const result = { field, runway, surface, temperature, qnh, densityAltitude: null, needed: null };
+    if (temperature === null || qnh === null) return result;
+
+    result.densityAltitude = densityAltitude(field.elevation, temperature, qnh);
+    if (base) {
+        const pressureAltitude = Math.max(0, field.elevation + (1013.25 - qnh) * 27);
+        const warmer = Math.max(0, temperature - isaTemperature(pressureAltitude));
+        const perStep = isTakeoff ? 1.1 : 1.05;
+        result.needed = base * perStep ** (pressureAltitude / 1000) * perStep ** (warmer / 10) *
+            SURFACES[surface][isTakeoff ? 0 : 1] * (isTakeoff ? 1.33 : 1.43);
+    }
+    return result;
+}
+
+/**
+ * Landings of the last 90 days, needed to carry passengers
+ */
+export function countRecentLandings(now = Date.now()) {
+    return app.logbook.filter(e => now - Date.parse(e.date) < 90 * DAY && Date.parse(e.date) <= now)
+        .reduce((sum, e) => sum + (e.landingsDay || 0) + (e.landingsNight || 0), 0);
+}
+
+/**
+ * What speaks against the flight or wasn't checked yet: [{ text, phase, isSerious }]
+ */
+export function findOpenPoints(flight = app.flight) {
+    const aircraft = getAircraft(flight);
+    const pilot = getPilot();
+    const plan = computePlan(flight);
+    const balance = computeBalance(flight, plan);
+    const points = [];
+    const add = (phase, text, isSerious = false) => points.push({ phase, text, isSerious });
+
+    if (flight.route.length < 2) add('plan', 'No route planned');
+    if (!aircraft) add('plan', 'No aircraft chosen');
+    else if (!plan.minutes && flight.route.length > 1) add('plan', aircraft.tas ? 'The wind is too strong to fly this route' : 'Cruise speed of the aircraft is missing', true);
+    if (plan.minutes && !plan.hasWind) add('plan', 'Times are calculated without wind');
+    if (flight.route.length > 1 && !flight.alternate) add('plan', 'No alternate airfield chosen');
+    const ground = flight.highestGround?.key === getRouteKey(flight) ? flight.highestGround.value : null;
+    if (ground !== null && flight.altitude < ground + 1000) {
+        const height = flight.altitude - ground;
+        add('plan', height < 0 ? `Planned altitude is below the terrain (${Math.ceil(ground / 100) * 100} ft)` : `Only ${Math.floor(height / 100) * 100} ft above the highest ground`, true);
+    }
+    const day = new Date(flight.offBlock);
+    if (plan.arrival) {
+        const { sunset, dusk } = sunTimes(plan.arrival, flight.route.at(-1));
+        if (isNight(plan.arrival, flight.route.at(-1))) add('brief', `Arrival at night (twilight ends ${dusk ? formatClock(dusk) : '--'} UTC)`, true);
+        else if (sunset && sunset - plan.arrival < 3600000) add('brief', `Less than 1 hour from arrival to sunset (${formatClock(sunset)} UTC)`);
+    }
+
+    const age = flight.briefing ? (Date.now() - Date.parse(flight.briefing.loaded)) / 3600000 : null;
+    if (age === null) add('brief', 'Weather not loaded');
+    else if (age > 3) add('brief', `Weather is ${Math.round(age)} hours old`);
+    for (const issue of flight.briefing?.issues || []) add('brief', issue);
+    for (const { id, name } of OFFICIAL_CHECKS) {
+        const checked = flight.checks[id];
+        if (!checked) add('brief', `${name} not checked`, id === 'notam');
+        else if (Math.abs(day - Date.parse(checked)) > 12 * 3600000) add('brief', `${name} checked more than 12 hours before the flight`);
+    }
+
+    if (flight.fuelOnBoard === null) add('preflight', 'Fuel on board not entered');
+    else if (plan.fuel?.margin < 0) add('preflight', `${Math.ceil(-plan.fuel.margin)} l of fuel are missing`, true);
+    if (aircraft?.usableFuel && flight.fuelOnBoard > aircraft.usableFuel) add('preflight', 'More fuel entered than the tanks hold', true);
+    if (aircraft && flight.fuelOnBoard !== null) {
+        if (!balance) add('preflight', 'Mass and balance data of the aircraft is missing');
+        else {
+            if (!balance.hasLoad) add('preflight', 'No load entered, not even the pilot');
+            if (aircraft.mtom && balance.takeoff.mass > aircraft.mtom) add('preflight', `${Math.ceil(balance.takeoff.mass - aircraft.mtom)} kg too heavy for take-off`, true);
+            if (balance.overloaded.length) add('preflight', `Too much load: ${balance.overloaded.map(s => s.name).join(', ')}`, true);
+            const states = [balance.takeoff, balance.landing, balance.zeroFuel].filter(Boolean);
+            if (states.some(s => s.isInside === false)) add('preflight', 'Center of gravity or mass outside the limits', true);
+            else if (states[0].isInside === null) add('preflight', 'Center of gravity can\'t be checked, the aircraft has no envelope');
+        }
+    }
+    for (const which of ['departure', 'destination']) {
+        const r = computeRunway(which, flight);
+        if (r?.needed && r.runway && r.needed > r.runway.length) {
+            add('preflight', `${r.field.ident}: runway may be too short (${Math.round(r.needed)} m needed, ${r.runway.length} m available)`, true);
+        }
+    }
+    for (const defect of (aircraft?.defects || []).filter(d => !d.resolved)) add('preflight', `Open defect: ${defect.text}`, true);
+    for (const [key, name] of [['ratingValid', 'Class rating'], ['medicalValid', 'Medical']]) {
+        if (!pilot[key]) add('preflight', `${name}: expiry date not entered`);
+        else if (Date.parse(pilot[key]) + DAY < day) add('preflight', `${name} expired`, true);
+        else if (Date.parse(pilot[key]) - day < 30 * DAY) add('preflight', `${name} expires on ${pilot[key]}`);
+    }
+    if (flight.persons > 1 && countRecentLandings(day) < 3) add('preflight', `Passengers: only ${countRecentLandings(day)} of 3 landings in 90 days in the logbook`, true);
+    if (!flight.checks.fit) add('preflight', 'Fitness to fly not confirmed');
+    return points.sort((a, b) => b.isSerious - a.isSerious);
+}
+
+export const OFFICIAL_CHECKS = [
+    { id: 'notam', name: 'NOTAM', url: 'https://www.skybriefing.com/', source: 'skybriefing' },
+    { id: 'dabs', name: 'DABS', url: 'https://www.skybriefing.com/dabs', source: 'skybriefing' },
+    { id: 'weather', name: 'Aviation weather (TAF, GAFOR, SIGMET)', url: 'https://www.skybriefing.com/', source: 'skybriefing' },
+    { id: 'airfields', name: 'Airfield information (AIP, opening hours, PPR)', url: 'https://www.skybriefing.com/', source: 'eAIP via skybriefing' }
+];
+
+/**
+ * ICAO flight plan text to copy into the filing service
+ */
+export function buildFlightPlanText(flight = app.flight) {
+    const aircraft = getAircraft(flight);
+    const plan = computePlan(flight);
+    if (!plan.minutes) return null;
+    const time = (date) => formatClock(date).replace(':', '');
+    const hours = (minutes) => `${String(Math.floor(minutes / 60)).padStart(2, '0')}${String(Math.round(minutes) % 60).padStart(2, '0')}`;
+    const extra = [];
+    const aerodrome = (waypoint, code) => {
+        if (/^[A-Z]{4}$/.test(waypoint.name) && waypoint.fieldId) return waypoint.name;
+        extra.push(`${code}/${formatIcaoPosition(waypoint)} ${waypoint.name}`);
+        return 'ZZZZ';
+    };
+    const departure = aerodrome(flight.route[0], 'DEP');
+    const destination = aerodrome(flight.route.at(-1), 'DEST');
+    const alternate = flight.alternate ? ` ${aerodrome(flight.alternate, 'ALTN')}` : '';
+    const via = flight.route.slice(1, -1).map(w => `DCT ${formatIcaoPosition(w)}`).join(' ');
+    const date = flight.offBlock.slice(2, 10).replaceAll('-', '');
+    return [
+        `(FPL-${aircraft.registration.replace(/[^A-Za-z0-9]/g, '').toUpperCase()}-VG`,
+        `-${aircraft.type || 'ZZZZ'}/L-${aircraft.equipment || 'VY/S'}`,
+        `-${departure}${time(flight.offBlock)}`,
+        `-N${String(Math.round(aircraft.tas)).padStart(4, '0')}VFR ${via ? `${via} DCT` : 'DCT'}`,
+        `-${destination}${hours(plan.minutes)}${alternate}`,
+        `-DOF/${date}${extra.length ? ` ${extra.join(' ')}` : ''}`,
+        `-${plan.fuel?.endurance ? `E/${hours(plan.fuel.endurance)} ` : ''}P/${String(flight.persons).padStart(3, '0')}${getPilot().name ? ` C/${getPilot().name.toUpperCase()}` : ''})`
+    ].join('\n');
+}

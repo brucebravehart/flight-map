@@ -1,0 +1,101 @@
+// Small SVG charts for the panels. One value axis per chart.
+
+const WIDTH = 340;
+const MARGIN = { left: 44, right: 10, top: 10, bottom: 22 };
+const svg = (tag, attributes = {}, text) => {
+    const element = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
+    if (text !== undefined) element.textContent = text;
+    return element;
+};
+
+function getTicks(min, max, count) {
+    const rough = (max - min) / count;
+    const power = 10 ** Math.floor(Math.log10(rough));
+    const step = [1, 2, 5, 10].map(f => f * power).find(s => s >= rough);
+    const ticks = [];
+    for (let t = Math.ceil(min / step) * step; t <= max + step / 1e6; t += step) ticks.push(Number(t.toPrecision(12)));
+    return ticks;
+}
+
+/**
+ * @param {object} options
+ *   series: [{ points: [[x, y|null], ...], kind: 'line'|'area'|'envelope' }]
+ *   markers: [{ x, y, label }]
+ *   describe(x): text for the spot under the finger, hint: text before that
+ */
+export function createChart({ title, series, markers = [], height = 150, yMin, describe, hint = '', formatX = String, formatY = String, onSelect }) {
+    const all = [...series.flatMap(s => s.points), ...markers.map(m => [m.x, m.y])].filter(([, y]) => y !== null);
+    const xs = all.map(p => p[0]);
+    const ys = all.map(p => p[1]);
+    const isEnvelope = series.some(s => s.kind === 'envelope');
+    const range = (values, pad, low) => {
+        const min = low ?? Math.min(...values);
+        const max = Math.max(...values);
+        const space = (max - min || 1) * pad;
+        return [low ?? min - space, max + space];
+    };
+    const [x0, x1] = range(xs, isEnvelope ? 0.1 : 0);
+    const [y0, y1] = range(ys, 0.1, yMin);
+    const px = (x) => MARGIN.left + ((x - x0) / (x1 - x0)) * (WIDTH - MARGIN.left - MARGIN.right);
+    const py = (y) => height - MARGIN.bottom - ((y - y0) / (y1 - y0)) * (height - MARGIN.top - MARGIN.bottom);
+
+    const root = svg('svg', { viewBox: `0 0 ${WIDTH} ${height}`, role: 'img', 'aria-label': title });
+    for (const y of getTicks(y0, y1, 3)) {
+        root.append(
+            svg('line', { class: 'grid', x1: MARGIN.left, x2: WIDTH - MARGIN.right, y1: py(y), y2: py(y) }),
+            svg('text', { x: MARGIN.left - 6, y: py(y) + 4, 'text-anchor': 'end' }, formatY(y))
+        );
+    }
+    for (const x of getTicks(x0, x1, 4)) {
+        root.append(svg('text', { x: Math.min(px(x), WIDTH - 16), y: height - 5, 'text-anchor': 'middle' }, formatX(x)));
+    }
+    for (const { points, kind = 'line' } of series) {
+        // Unknown values leave a gap
+        const runs = points.reduce((list, p) => {
+            if (p[1] === null) list.push([]);
+            else list.at(-1).push(p);
+            return list;
+        }, [[]]).filter(run => run.length);
+        for (const run of runs) {
+            const path = `M${run.map(([x, y]) => `${px(x).toFixed(1)} ${py(y).toFixed(1)}`).join('L')}`;
+            const end = kind === 'envelope' ? 'Z' : kind === 'area' ? `L${px(run.at(-1)[0])} ${py(y0)}L${px(run[0][0])} ${py(y0)}Z` : '';
+            root.append(svg('path', { class: kind, d: path + end }));
+        }
+    }
+    for (const { x, y, label } of markers) {
+        const isRight = px(x) > WIDTH * 0.6;
+        root.append(
+            svg('circle', { class: 'marker', cx: px(x), cy: py(y), r: 5 }),
+            svg('text', { class: 'label', x: px(x) + (isRight ? -9 : 9), y: py(y) + 4, 'text-anchor': isRight ? 'end' : 'start' }, label)
+        );
+    }
+
+    const figure = document.createElement('figure');
+    figure.className = 'chart';
+    const caption = document.createElement('figcaption');
+    caption.textContent = hint;
+    figure.append(root, caption);
+
+    if (describe) {
+        const cursor = svg('line', { class: 'cursor', y1: MARGIN.top, y2: height - MARGIN.bottom, visibility: 'hidden' });
+        root.append(cursor);
+        figure.select = (x) => {
+            cursor.setAttribute('x1', px(x));
+            cursor.setAttribute('x2', px(x));
+            cursor.setAttribute('visibility', 'visible');
+            caption.textContent = describe(x);
+        };
+        const move = (event) => {
+            if (event.pointerType !== 'mouse' && event.type === 'pointermove' && !event.pressure) return;
+            const box = root.getBoundingClientRect();
+            const share = (((event.clientX - box.left) / box.width) * WIDTH - MARGIN.left) / (WIDTH - MARGIN.left - MARGIN.right);
+            const x = x0 + Math.min(1, Math.max(0, share)) * (x1 - x0);
+            figure.select(x);
+            onSelect?.(x);
+        };
+        root.addEventListener('pointerdown', move);
+        root.addEventListener('pointermove', move);
+    }
+    return figure;
+}

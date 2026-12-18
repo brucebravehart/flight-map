@@ -7,6 +7,11 @@
     <title>Settings – FlightTrack</title>
     <meta name="theme-color" content="#0f1419">
     <link rel="stylesheet" href="../theme.css">
+    <style>
+        .card > h2 { margin-bottom: 8px; }
+        #data > * + * { margin-top: 8px; }
+        #backup .button-row { margin-top: 12px; }
+    </style>
 </head>
 
 <body>
@@ -26,6 +31,29 @@
 
         <section class="card row">
             <div class="grow">
+                <h2>Aircraft</h2>
+                <p class="secondary-text">Performance, mass and balance, checklists.</p>
+            </div>
+            <a class="btn" href="./aircraft/">Open</a>
+        </section>
+
+        <section class="card">
+            <h2>Pilot</h2>
+            <div id="pilot"></div>
+        </section>
+
+        <section class="card">
+            <h2>Flight data</h2>
+            <div id="data"></div>
+        </section>
+
+        <section class="card">
+            <h2>Backup</h2>
+            <div id="backup"></div>
+        </section>
+
+        <section class="card row">
+            <div class="grow">
                 <h2>App update</h2>
                 <p id="update-status" class="secondary-text" role="status">FlightTrack</p>
             </div>
@@ -33,6 +61,7 @@
         </section>
     </main>
 
+    <script type="module" src="data.js"></script>
     <script type="module" src="app.js"></script>
 </body>
 

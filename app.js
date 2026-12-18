@@ -1,11 +1,28 @@
+import { airspacesToGeoJson } from './flight/airspaces.js';
+import { renderBrief } from './flight/brief.js';
+import { app, events, loadContext } from './flight/context.js';
+import { onGps, renderFly, setupFly } from './flight/fly.js';
+import { renderLog } from './flight/log.js';
+import { closeMapCard, openMapCard } from './flight/mapCard.js';
+import { renderPlan } from './flight/plan.js';
+import { renderPreflight } from './flight/preflight.js';
 import { GpsTracker } from './gps.js';
 import { MapManager } from './mapManager.js';
 import { StorageManager } from './storageManager.js';
-import { button, confirmDialog, toast } from './ui.js';
+import { button, confirmDialog, h, toast } from './ui.js';
 
 const $ = (id) => document.getElementById(id);
 const NOTES_KEY = 'flighttrack_notes';
 let mapUI = null;
+const PHASES = {
+    plan: { title: 'Plan', render: renderPlan },
+    brief: { title: 'Brief', render: renderBrief },
+    preflight: { title: 'Preflight', render: renderPreflight },
+    fly: { title: 'Fly', render: renderFly },
+    log: { title: 'Log', render: renderLog }
+};
+let phase = null; // The chosen step, also while its panel is closed
+let phaseCleanup = null;
 let sheetOpener = null; // The button to return to when the menu or layers are closed
 
 setupNotes();
@@ -31,11 +48,36 @@ mapUI = new MapManager('map', storage, {
     onMapStatus: (status) => {
         $('map-status').hidden = status === 'ready';
         if (status === 'failed') $('map-status').textContent = 'The map could not be loaded. Check your connection.';
+    },
+    onMapClick: (position, fieldId) => {
+        if (app.flight) openMapCard(position, fieldId);
     }
 }, chartToShow);
 showFollowing(mapUI.following);
+renderExtraLayers();
 
-const gps = new GpsTracker(showPosition);
+Object.assign(app, { storage, map: mapUI, showPhase });
+events.addEventListener('data', () => {
+    mapUI.setAirfields(app.fields.toGeoJson());
+    mapUI.setAirspaces(airspacesToGeoJson(app.airspaces));
+});
+events.addEventListener('flight', () => {
+    const { route, activeLeg, direct, status } = app.flight;
+    mapUI.setRoute(route, activeLeg, direct, status === 'flying');
+});
+try {
+    await loadContext();
+    await setupFly();
+    setupPhases();
+} catch (err) {
+    console.error(err);
+    toast('Your flights could not be opened. Close the app and open it again.', { type: 'error' });
+}
+
+const gps = new GpsTracker((state) => {
+    showPosition(state);
+    if (app.flight) onGps(state).catch(err => console.error(err));
+});
 gps.start();
 
 $('btn-center').addEventListener('click', () => mapUI.centerOnAircraft());
@@ -94,6 +136,39 @@ function showFollowing(following) {
     $('btn-center').querySelector('span').textContent = following ? 'Following' : 'Center';
 }
 
+// --- Steps of the flight ---
+
+function setupPhases() {
+    document.querySelectorAll('[data-phase]').forEach(element => element.addEventListener('click', () => {
+        const name = element.dataset.phase;
+        // A second tap on the chosen step closes its panel
+        showPhase(name, name !== phase || $('phase-panel').hidden);
+    }));
+    $('btn-phase-close').addEventListener('click', () => showPhase(phase, false));
+    if (app.flight.status === 'flying') showPhase('fly', false);
+    else showPhase('plan', !chartToShow && app.flight.route.length > 0);
+}
+
+function showPhase(name, open = true) {
+    phaseCleanup?.abort();
+    phaseCleanup = null;
+    phase = name;
+    document.querySelectorAll('[data-phase]').forEach((element) => {
+        if (element.dataset.phase === name) element.setAttribute('aria-current', 'step');
+        else element.removeAttribute('aria-current');
+    });
+    closeMapCard();
+    if (open) $('notes-panel').hidden = true;
+    $('phase-panel').hidden = !open;
+    $('phase-title').textContent = PHASES[name].title;
+    $('phase-content').replaceChildren();
+    mapUI.map.resize();
+    if (!open) return;
+    phaseCleanup = new AbortController();
+    PHASES[name].render($('phase-content'), phaseCleanup.signal);
+    $('phase-content').scrollTop = 0;
+}
+
 // --- Notes ---
 
 function setupNotes() {
@@ -108,6 +183,7 @@ function setupNotes() {
         $('btn-notes-clear').disabled = !notes.value;
     };
     const show = (visible) => {
+        if (visible && phase) showPhase(phase, false);
         $('notes-panel').hidden = !visible;
         $('btn-notes').setAttribute('aria-expanded', visible);
         mapUI?.map.resize();
@@ -153,6 +229,14 @@ function closeSheets() {
     $('scrim').hidden = true;
     sheetOpener.focus({ preventScroll: true });
     sheetOpener = null;
+}
+
+function renderExtraLayers() {
+    const names = { icao: 'ICAO chart of Switzerland', glider: 'Glider chart of Switzerland', airspaces: 'Airspaces', airfields: 'Airfields' };
+    $('extra-layers').replaceChildren(...Object.entries(names).map(([id, name]) => {
+        const toggle = h('input', { type: 'checkbox', class: 'switch', checked: mapUI.extras[id], onchange: () => mapUI.setExtra(id, toggle.checked) });
+        return h('li', {}, h('label', {}, toggle, h('span', {}, name)));
+    }));
 }
 
 function renderLayers() {

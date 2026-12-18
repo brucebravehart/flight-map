@@ -7,6 +7,16 @@ const FOLLOW_ZOOM = 11;
 const ICON_SIZE = 48;
 const AIRCRAFT_ID = 'aircraft';
 const ACCURACY_ID = 'aircraft-accuracy';
+const AIRSPACE_ID = 'airspaces'; // The lowest layer of the flight data, PDF charts go below it
+const EMPTY = { type: 'FeatureCollection', features: [] };
+const FONT = ['Noto Sans Bold'];
+// Official charts as map tiles, free to use with the source named
+const OFFICIAL_CHARTS = {
+    icao: 'ch.bazl.luftfahrtkarten-icao',
+    glider: 'ch.bazl.segelflugkarte'
+};
+const getOfficialUrl = (layer) => `https://wmts.geo.admin.ch/1.0.0/${layer}/default/current/3857/{z}/{x}/{y}.png`;
+const fillTemplate = (template) => (z, x, y) => template.replace('{z}', z).replace('{x}', x).replace('{y}', y);
 
 function load(key, fallback) {
     try {
@@ -26,14 +36,17 @@ function save(key, value) {
 
 export class MapManager {
     /**
-     * @param {object} events - onFollowChange(following), onChartsChange(), onChartError(title), onMapStatus('ready'|'failed')
+     * @param {object} events - onFollowChange(following), onChartsChange(), onChartError(title), onMapStatus('ready'|'failed'),
+     *   onMapClick(position, airfieldId|null)
      * @param {string|null} chartToShow - configId of a chart to open the map at, instead of the own position
      */
     constructor(containerId, storage, events, chartToShow = null) {
         const camera = load(CAMERA_KEY, { center: [8.23, 46.8], zoom: 7 }); // Switzerland
         this.storage = storage;
         this.events = events;
-        this.layers = load(LAYERS_KEY, { hidden: [], opacity: 0.7 });
+        this.layers = load(LAYERS_KEY, { hidden: [], opacity: 0.7, extras: {} });
+        this.extras = { icao: true, glider: false, airspaces: true, airfields: true, ...this.layers.extras };
+        this.data = {}; // Latest data of the flight layers, also before the map is ready
         this.charts = [];
         this.aircraft = null;
         this.following = !chartToShow;
@@ -58,15 +71,23 @@ export class MapManager {
         // 'load' would wait for the tiles, which may never come without a connection
         this.map.once('style.load', () => {
             events.onMapStatus('ready');
+            this._addFlightLayers();
             this._addAircraftLayers();
             this._drawAircraft();
             this._follow();
             this._loadCharts();
         });
         this.map.once('load', () => collapseMapCredits(this.map));
+        this.map.on('resize', () => collapseMapCredits(this.map));
         this.map.on('error', ({ error }) => {
             console.error(error);
             if (!this.map.getLayer(AIRCRAFT_ID)) events.onMapStatus('failed');
+        });
+        this.map.on('click', ({ point: { x, y }, lngLat }) => {
+            const found = this.map.getLayer('airfields') && this.extras.airfields
+                ? this.map.queryRenderedFeatures([[x - 18, y - 18], [x + 18, y + 18]], { layers: ['airfields'] }) : [];
+            const field = found.sort((a, b) => b.properties.size - a.properties.size)[0];
+            events.onMapClick({ lng: lngLat.lng, lat: lngLat.lat }, field?.properties.id ?? null);
         });
         this.map.on('dragstart', ({ originalEvent }) => {
             // Zooming with two fingers keeps following
@@ -160,6 +181,171 @@ export class MapManager {
         });
     }
 
+    // --- Flight data ---
+
+    _addFlightLayers() {
+        const { map } = this;
+        const visibility = (name) => ({ visibility: this.extras[name] ? 'visible' : 'none' });
+        for (const [name, layer] of Object.entries(OFFICIAL_CHARTS)) {
+            map.addSource(name, {
+                type: 'raster', tiles: [getOfficialUrl(layer)], tileSize: 256, minzoom: 7, maxzoom: 12,
+                bounds: [5.8, 45.7, 10.6, 47.95], attribution: 'Chart © FOCA, swisstopo'
+            });
+            map.addLayer({ id: name, type: 'raster', source: name, minzoom: 7, layout: visibility(name) });
+        }
+        for (const name of [AIRSPACE_ID, 'airfields', 'route', 'track', 'selection']) {
+            map.addSource(name, { type: 'geojson', data: this.data[name] || EMPTY });
+        }
+
+        const airspaceColor = ['match', ['get', 'type'], 'CTR', '#c93a2e', 'TMA', '#1466c9', '#8a3fa0'];
+        const airspace = { source: AIRSPACE_ID, minzoom: 6, layout: visibility('airspaces') };
+        map.addLayer({ ...airspace, id: AIRSPACE_ID, type: 'fill', paint: { 'fill-color': airspaceColor, 'fill-opacity': 0.05 } });
+        map.addLayer({ ...airspace, id: 'airspace-lines', type: 'line', paint: { 'line-color': airspaceColor, 'line-width': 1.5 } });
+        map.addLayer({
+            ...airspace, id: 'airspace-labels', type: 'symbol', minzoom: 10,
+            layout: {
+                visibility: this._showsAirspaceLabels() ? 'visible' : 'none', 'symbol-placement': 'line', 'symbol-spacing': 400,
+                'text-field': ['get', 'label'], 'text-font': FONT, 'text-size': 11
+            },
+            paint: { 'text-color': airspaceColor, 'text-halo-color': '#ffffff', 'text-halo-width': 1.5 }
+        });
+
+        const round = { 'line-cap': 'round', 'line-join': 'round' };
+        const isActive = ['==', ['get', 'state'], 'active'];
+        const routeColor = ['case', isActive, '#c2187a', '#1466c9'];
+        const routeLine = { type: 'line', source: 'route', filter: ['==', ['geometry-type'], 'LineString'], layout: round };
+        const routePoint = { source: 'route', filter: ['==', ['geometry-type'], 'Point'] };
+        map.addLayer({ id: 'track', type: 'line', source: 'track', layout: round, paint: { 'line-color': '#0b1015', 'line-width': 3 } });
+        map.addLayer({ ...routeLine, id: 'route-casing', paint: { 'line-color': '#ffffff', 'line-width': 7 } });
+        map.addLayer({ ...routeLine, id: 'route', paint: { 'line-color': routeColor, 'line-width': 4 } });
+
+        map.addLayer({
+            id: 'airfields', type: 'circle', source: 'airfields', minzoom: 5, filter: FIELD_FILTER, layout: visibility('airfields'),
+            paint: {
+                'circle-radius': ['interpolate', ['linear'], ['zoom'], 6, 3, 11, 7], 'circle-color': '#ffffff',
+                'circle-stroke-color': ['case', ['get', 'isHeliport'], '#5b6670', '#1466c9'], 'circle-stroke-width': 2.5
+            }
+        });
+        const label = { 'text-font': FONT, 'text-size': 12 };
+        const halo = { 'text-color': '#0b1015', 'text-halo-color': '#ffffff', 'text-halo-width': 2 };
+        map.addLayer({
+            id: 'airfield-labels', type: 'symbol', source: 'airfields', minzoom: 7, paint: { ...halo, 'text-color': '#123a73' },
+            layout: {
+                ...visibility('airfields'), ...label, 'text-field': ['get', 'ident'], 'text-anchor': 'top', 'text-offset': [0, 0.7],
+                'symbol-sort-key': ['-', 3, ['get', 'size']]
+            }
+        });
+        map.addLayer({
+            ...routePoint, id: 'waypoints', type: 'circle',
+            paint: { 'circle-radius': 6, 'circle-color': '#ffffff', 'circle-stroke-color': routeColor, 'circle-stroke-width': 3 }
+        });
+        map.addLayer({
+            ...routePoint, id: 'waypoint-labels', type: 'symbol', paint: halo,
+            layout: { ...label, 'text-size': 14, 'text-field': ['get', 'name'], 'text-anchor': 'bottom', 'text-offset': [0, -0.8], 'text-allow-overlap': true }
+        });
+        map.addLayer({
+            id: 'selection', type: 'circle', source: 'selection',
+            paint: { 'circle-radius': 14, 'circle-color': 'transparent', 'circle-stroke-color': '#c2187a', 'circle-stroke-width': 3 }
+        });
+        this._filterFieldLabels();
+    }
+
+    _setData(name, features) {
+        this.data[name] = Array.isArray(features) ? { type: 'FeatureCollection', features } : features;
+        this.map.getSource(name)?.setData(this.data[name]);
+    }
+
+    setExtra(name, visible) {
+        this.extras[name] = visible;
+        this._saveLayers({ extras: this.extras });
+        const show = (id, isShown) => this.map.getLayer(id) && this.map.setLayoutProperty(id, 'visibility', isShown ? 'visible' : 'none');
+        const layers = { airspaces: [AIRSPACE_ID, 'airspace-lines'], airfields: ['airfields', 'airfield-labels'] }[name] || [name];
+        layers.forEach(id => show(id, visible));
+        show('airspace-labels', this._showsAirspaceLabels());
+    }
+
+    // The ICAO chart already names them
+    _showsAirspaceLabels() {
+        return this.extras.airspaces && !this.extras.icao;
+    }
+
+    setAirfields(geoJson) {
+        this._setData('airfields', geoJson);
+    }
+
+    setAirspaces(geoJson) {
+        this._setData(AIRSPACE_ID, geoJson);
+    }
+
+    /**
+     * @param {Array} route - Waypoints, activeLeg is the index of the one ahead
+     * @param {object|null} direct - { from, to } instead of the active leg
+     */
+    setRoute(route, activeLeg, direct, isFlying) {
+        const line = (a, b, state) => ({
+            type: 'Feature', geometry: { type: 'LineString', coordinates: [[a.lng, a.lat], [b.lng, b.lat]] }, properties: { state }
+        });
+        const getState = (i) => (isFlying && !direct && i === activeLeg ? 'active' : '');
+        const points = route.map((w, i) => toPoint(w, { name: w.name, state: getState(i) }));
+        const lines = route.slice(1).map((w, i) => line(route[i], w, getState(i + 1)));
+        if (direct) {
+            lines.push(line(direct.from, direct.to, 'active'));
+            points.push(toPoint(direct.to, { name: direct.to.name, state: 'active' }));
+        }
+        this._setData('route', [...lines, ...points]);
+        this._filterFieldLabels();
+    }
+
+    // Airfields on the route already carry the label of their waypoint
+    _filterFieldLabels() {
+        if (!this.map.getLayer('airfield-labels')) return;
+        const names = (this.data.route?.features || []).map(f => f.properties.name).filter(Boolean);
+        this.map.setFilter('airfield-labels', ['all', FIELD_FILTER, ['!', ['in', ['get', 'ident'], ['literal', names]]]]);
+    }
+
+    setSelection(position) {
+        this._setData('selection', position ? [toPoint(position)] : []);
+    }
+
+    setTrack(coordinates) {
+        const hasTrack = coordinates.length > 1;
+        this._setData('track', hasTrack ? [{ type: 'Feature', geometry: { type: 'LineString', coordinates }, properties: {} }] : []);
+        if (!hasTrack) this.setReplay(null);
+    }
+
+    // Position in the debriefing, gray like every position that isn't live
+    setReplay(position) {
+        if (!position) {
+            this.replayMarker?.remove();
+            return;
+        }
+        if (!this.replayMarker) {
+            const canvas = document.createElement('canvas');
+            canvas.width = canvas.height = ICON_SIZE * 2;
+            canvas.style.width = canvas.style.height = `${ICON_SIZE}px`;
+            canvas.getContext('2d').putImageData(drawAircraftIcon('plane', true), 0, 0);
+            this.replayMarker = new maplibregl.Marker({ element: canvas, rotationAlignment: 'map' });
+        }
+        this.replayMarker.setLngLat([position.lng, position.lat]).setRotation(position.track ?? 0).addTo(this.map);
+    }
+
+    showPoints(points) {
+        if (!points.length) return;
+        this._setFollowing(false);
+        const bounds = new maplibregl.LngLatBounds();
+        points.forEach(p => bounds.extend([p.lng, p.lat]));
+        const top = Math.min(170, this.map.getContainer().clientHeight * 0.35); // Below the displays
+        this.map.fitBounds(bounds, { padding: { top, bottom: 80, left: 50, right: 50 }, maxZoom: 11, animate: false });
+    }
+
+    // URL functions (z, x, y) for storing tiles ahead
+    getBaseTileUrl() {
+        const template = this.map.getSource('openmaptiles')?.tiles?.[0];
+        return template ? fillTemplate(template) : null;
+    }
+
+    getChartTileUrl = fillTemplate(getOfficialUrl(OFFICIAL_CHARTS.icao));
+
     // --- Charts ---
 
     isChartVisible(id) {
@@ -237,10 +423,15 @@ export class MapManager {
             source: `src-${id}`,
             layout: { visibility: this.isChartVisible(id) ? 'visible' : 'none' },
             paint: { 'raster-opacity': this.layers.opacity }
-        }, ACCURACY_ID); // Below the aircraft, which must never be covered
+        }, AIRSPACE_ID); // Below the flight data and the aircraft, which must never be covered
         this.charts.push({ id, title: chartTitle(config.pdf_name), corners });
     }
 }
+
+// Small fields only appear once there is space for them
+const FIELD_FILTER = ['>=', ['zoom'], ['match', ['get', 'size'], 3, 5, 2, 7, 1, 8, 10]];
+
+const toPoint = ({ lng, lat }, properties = {}) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [lng, lat] }, properties });
 
 // Plane when the track is known, round when it isn't. Outdated positions are gray and hollow.
 function drawAircraftIcon(shape, isStale) {
