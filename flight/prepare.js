@@ -4,14 +4,13 @@
 // - PDF charts, converted to images
 // - the weather
 
-import { toMercator } from './../chartGeometry.js';
 import { button, h } from './../ui.js';
 import { loadBriefing } from './brief.js';
 import { app, events, updateFlight } from './context.js';
 import { samplePath } from './nav.js';
-import { prepareTerrain, TERRAIN_ZOOM, terrainUrl } from './terrain.js';
+import { prepareTerrain, TERRAIN_ZOOM } from './terrain.js';
+import { getTiles, getTileUrls, storeTiles } from './tiles.js';
 
-const PARALLEL = 6;
 const WIDTH = 8; // NM on both sides of the route
 const LOCAL_WIDTH = 15; // NM around the airfield without a route
 const MAX_AGE = 7 * 86400000; // Then the stored charts are refreshed
@@ -39,33 +38,6 @@ function getArea() {
     return { key, way: way.length ? way : points, ends: points, width: isLocal ? LOCAL_WIDTH : WIDTH };
 }
 
-function getTiles(points, zoom, width) {
-    const tiles = new Map();
-    for (const { lng, lat } of points) {
-        const dLat = width / 60;
-        const dLng = dLat / Math.cos((lat * Math.PI) / 180);
-        const [x0, y0] = toMercator([lng - dLng, lat + dLat]).map(v => Math.floor(v * 2 ** zoom));
-        const [x1, y1] = toMercator([lng + dLng, lat - dLat]).map(v => Math.floor(v * 2 ** zoom));
-        for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) tiles.set(`${x}/${y}`, [x, y]);
-    }
-    return [...tiles.values()];
-}
-
-function getUrls({ way, ends, width }) {
-    const urls = new Set();
-    const add = (points, zoom, distance, getUrl) => getTiles(points, zoom, distance).forEach(([x, y]) => urls.add(getUrl(zoom, x, y)));
-    const base = app.map.getBaseTileUrl();
-    for (let zoom = 5; base && zoom <= 14; zoom++) {
-        if (zoom <= 11) add(way, zoom, width, base);
-        else add(ends, zoom, 1, base);
-    }
-    for (const chart of app.map.getChartTileUrls()) {
-        for (let zoom = 7; zoom <= 12; zoom++) add(way, zoom, width, chart);
-    }
-    add(way, TERRAIN_ZOOM, width, (zoom, x, y) => terrainUrl(x, y));
-    return [...urls];
-}
-
 // Also after a restart in the air, where the stored tiles only have to be read again
 export async function loadTerrain() {
     const area = getArea();
@@ -91,33 +63,12 @@ export async function prepareFlight({ retry = false } = {}) {
     if (!navigator.serviceWorker?.controller) return state === current && setState({ maps: 'impossible' });
     const { stored } = app.flight;
     const isStored = stored?.key === area.key && Date.now() - Date.parse(stored.time) < MAX_AGE;
-    const missing = isStored ? 0 : await storeTiles(getUrls(area), current);
+    const missing = isStored ? 0 : await storeTiles(getTileUrls(area, app.map.getBaseTileUrl(), app.map.getChartTileUrls()), {
+        isCurrent: () => state === current, onProgress: progress => setState({ progress })
+    });
     if (state !== current) return; // The route has changed meanwhile
     setState({ maps: missing ? 'incomplete' : 'stored', missing });
     if (!missing && !isStored && app.flight === flight) updateFlight({ stored: { key: area.key, time: new Date().toISOString() } });
-}
-
-async function storeTiles(urls, current) {
-    const total = urls.length;
-    let done = 0;
-    let failed = 0;
-    const work = async () => {
-        while (urls.length && state === current) {
-            try {
-                const response = await fetch(urls.pop());
-                // Outside Switzerland there is no ICAO chart (400, 404), that is not a failure
-                if (response.status >= 500 || response.status === 429) failed++;
-                await response.arrayBuffer();
-            } catch {
-                failed++;
-            }
-            done++;
-            const progress = Math.floor((done / total) * 100);
-            if (state === current && progress !== current.progress) setState({ progress });
-        }
-    };
-    await Promise.all(Array.from({ length: PARALLEL }, work));
-    return failed;
 }
 
 /**

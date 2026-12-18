@@ -1,5 +1,6 @@
 // Units for display and input. Everything is stored and calculated in the first unit of each list,
 // so changing the units never changes any data.
+// Every aircraft has its own units, those of its flight manual. They are used while the aircraft is chosen.
 
 import { button, field, h, selectField } from './ui.js';
 
@@ -29,21 +30,56 @@ const PRESETS = {
     Imperial: { speed: 'mph', distance: 'mi', altitude: 'ft', fuel: 'gal', mass: 'lb', arm: 'in', length: 'ft' }
 };
 
+// These belong to the aircraft. Distances and altitudes fit the chart and are the same for all.
+const AIRCRAFT_QUANTITIES = ['speed', 'fuel', 'mass', 'arm', 'length'];
+
 const changes = new EventTarget();
-let chosen = { ...PRESETS.Aviation };
+let general = { ...PRESETS.Aviation };
+let owner = null; // { units, name, save } of the aircraft in use
 try {
     const saved = JSON.parse(localStorage.getItem(KEY)) || {};
-    for (const [quantity, unit] of Object.entries(saved)) if (UNITS[quantity]?.[unit]) chosen[quantity] = unit;
+    for (const [quantity, unit] of Object.entries(saved)) if (UNITS[quantity]?.[unit]) general[quantity] = unit;
 } catch (err) {
     console.warn('Could not read the units:', err);
 }
 
-export const getUnits = () => ({ ...chosen });
+let chosen = general; // What is shown now
+
+const pick = (units) => Object.fromEntries(AIRCRAFT_QUANTITIES.filter(q => UNITS[q][units?.[q]]).map(q => [q, units[q]]));
+
+function apply() {
+    const next = { ...general, ...owner?.units };
+    const isSame = Object.keys(next).every(q => next[q] === chosen[q]);
+    chosen = next;
+    if (!isSame) changes.dispatchEvent(new Event('change'));
+}
+
+// The units without an aircraft, also used for new ones
+export const getUnits = () => ({ ...general });
+export const getAircraftUnits = () => pick(chosen);
+
+/**
+ * Switches to the units of this aircraft, or back to the general ones with null
+ * @param {Function} save - Gets the units when they are changed on the screen
+ */
+export function useAircraftUnits(aircraft, save) {
+    owner = aircraft && { units: pick(aircraft.units), name: aircraft.registration, save };
+    apply();
+}
 
 export function setUnits(change) {
-    chosen = { ...chosen, ...change };
-    localStorage.setItem(KEY, JSON.stringify(chosen));
-    changes.dispatchEvent(new Event('change'));
+    const rest = { ...change };
+    if (owner) {
+        const own = pick(change);
+        Object.keys(own).forEach(q => delete rest[q]);
+        if (Object.keys(own).length) {
+            owner.units = { ...pick(chosen), ...own };
+            owner.save?.(owner.units);
+        }
+    }
+    general = { ...general, ...rest };
+    localStorage.setItem(KEY, JSON.stringify(general));
+    apply();
 }
 
 export const onUnitsChange = (callback, options) => changes.addEventListener('change', callback, options);
@@ -100,16 +136,23 @@ export function showUnits() {
     document.querySelectorAll('[data-unit]').forEach((element) => { element.textContent = unitOf(element.dataset.unit); });
 }
 
-export function createUnitsForm() {
+/**
+ * @param {boolean} isAircraft - Only the units that belong to an aircraft
+ */
+export function createUnitsForm({ isAircraft = false, note } = {}) {
+    const quantities = isAircraft ? AIRCRAFT_QUANTITIES : Object.keys(NAMES);
     const root = h('div', { class: 'stack' });
     const render = () => root.replaceChildren(
         h('div', { class: 'segmented', role: 'group', 'aria-label': 'Units' }, Object.entries(PRESETS).map(([name, units]) => {
-            const isChosen = Object.keys(units).every(q => units[q] === chosen[q]);
-            return h('button', { type: 'button', 'aria-pressed': String(isChosen), onclick: () => { setUnits(units); render(); } }, name);
+            const isChosen = quantities.every(q => units[q] === chosen[q]);
+            const change = Object.fromEntries(quantities.map(q => [q, units[q]]));
+            return h('button', { type: 'button', 'aria-pressed': String(isChosen), onclick: () => { setUnits(change); render(); } }, name);
         })),
-        h('div', { class: 'fields' }, Object.keys(NAMES).map(quantity => selectField(NAMES[quantity], chosen[quantity],
+        h('div', { class: 'fields' }, quantities.map(quantity => selectField(NAMES[quantity], chosen[quantity],
             Object.keys(UNITS[quantity]).map(unit => [unit, UNIT_NAMES[unit]]), (unit) => { setUnits({ [quantity]: unit }); render(); }))),
-        h('p', { class: 'small secondary-text' }, 'Aviation is the usual choice in Europe, with the units of the ICAO chart. Your data is converted, nothing has to be entered again.')
+        h('p', { class: 'small secondary-text' }, note || (owner
+            ? `Speed, fuel, mass, arm and runway length belong to ${owner.name || 'this aircraft'}, distance and altitude to the whole app.`
+            : 'Aviation is the usual choice in Europe, with the units of the ICAO chart. New aircraft start with these units, and each can have its own.'))
     );
     render();
     return root;

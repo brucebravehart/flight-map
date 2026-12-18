@@ -25,6 +25,8 @@ FlightTrack helps. Written for VFR flights with light aircraft in Switzerland an
 
 ## 0. Setup
 
+The installed app starts with a guided setup through these steps. Each one can be skipped and done later in the settings.
+
 | Step | Support |
 | --- | --- |
 | Store the aircraft: registration, type, cruise speed, fuel flow, usable fuel | App |
@@ -34,6 +36,7 @@ FlightTrack helps. Written for VFR flights with light aircraft in Switzerland an
 | Store the pilot: name, class rating and medical expiry | App |
 | Load the airfield database (airfields, runways, frequencies, navaids) | App |
 | Load airspaces (Swiss control zones and areas, or an OpenAir file) | App |
+| Choose the home airfield and store the maps around it | App |
 | Add approach charts as PDF and place them on the map | App |
 | Back up and restore everything | App |
 

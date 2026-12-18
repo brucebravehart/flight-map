@@ -1,13 +1,15 @@
 // Step 1: route, times, fuel, terrain and airspaces
 
-import { button, confirmDialog, field, h, selectField, toast } from './../ui.js';
-import { downloadSwissAirspaces, findCrossings, formatLimits } from './airspaces.js';
+import { createAircraftPicture } from './../aircraftPicture.js';
+import { button, confirmDialog, field, h, selectField, setCodeInput, toast } from './../ui.js';
+import { findCrossings, formatLimits } from './airspaces.js';
 import { longestRunway } from './airfields.js';
 import { computePlan, getRouteKey, getWindKey } from './calculations.js';
 import { createChart } from './charts.js';
 import {
-    addToRoute, app, createFlight, emitData, events, getField, getRouteName, openFlight, setRoute, toWaypoint, updateFlight
+    addToRoute, app, createFlight, emitData, events, getAircraft, getField, getRouteName, openFlight, setRoute, toWaypoint, updateFlight
 } from './context.js';
+import { downloadFlightData } from './flightData.js';
 import { distance, formatClock, formatDirection, formatDuration, parsePosition } from './nav.js';
 import { createReadyCard } from './prepare.js';
 import { getProfile } from './terrain.js';
@@ -22,6 +24,7 @@ export function renderPlan(root, signal) {
     const results = h('div', { class: 'stack' });
     const data = h('div');
     const alternate = h('div', { class: 'wide' });
+    const picture = h('div');
     const { flight } = app;
 
     const wind = flight.manualWind || {};
@@ -39,10 +42,10 @@ export function renderPlan(root, signal) {
         h('div', { class: 'card fields' },
             h('div', { class: 'wide' }, offBlock),
             app.aircraft.length
-                ? selectField('Aircraft', flight.aircraftId, app.aircraft.map(a => [a.id, a.registration]), (id) => {
+                ? h('div', { class: 'wide row aircraft-choice' }, picture, selectField('Aircraft', flight.aircraftId, app.aircraft.map(a => [a.id, a.registration]), (id) => {
                     localStorage.setItem('flighttrack_last_aircraft', id);
                     updateFlight({ aircraftId: id, loads: {} });
-                })
+                }))
                 : h('a', { class: 'btn primary', href: './settings/aircraft/' }, 'Add your aircraft'),
             unitField('Altitude', 'altitude', flight.altitude, v => updateFlight({ altitude: v || 0 }), { step: unitOf('altitude') === 'm' ? 50 : 100 }),
             alternate,
@@ -63,6 +66,7 @@ export function renderPlan(root, signal) {
     const refresh = () => {
         renderRoute(route);
         renderAlternate(alternate);
+        picture.replaceChildren(...(getAircraft() ? [createAircraftPicture(getAircraft())] : []));
         renderResults(results);
         loadWinds();
         loadProfile(() => !signal.aborted && renderResults(results));
@@ -104,12 +108,7 @@ export function createDataCard() {
             load.disabled = true;
             status.textContent = 'Downloading…';
             try {
-                await app.fields.download(app.storage);
-                const spaces = await downloadSwissAirspaces();
-                const others = app.airspaces.filter(s => s.source !== 'swiss');
-                app.airspaces = [...others, ...spaces];
-                await app.storage.replaceAll('airspaces', app.airspaces);
-                localStorage.setItem('flighttrack_airspaces_date', new Date().toISOString());
+                app.airspaces = await downloadFlightData(app.storage, app.fields);
                 emitData();
                 toast('Flight data is stored on this device');
             } catch (err) {
@@ -171,6 +170,7 @@ function createSearch() {
         onkeydown: (e) => { if (e.key === 'Enter') results.querySelector('button')?.click(); }
     });
     input.setAttribute('aria-label', 'Add to route');
+    setCodeInput(input);
     return h('div', { class: 'search' }, input, results, h('p', { class: 'secondary-text small' }, 'Or tap the map.'));
 }
 

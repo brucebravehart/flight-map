@@ -1,6 +1,6 @@
 import { airspacesToGeoJson } from './flight/airspaces.js';
 import { renderBrief } from './flight/brief.js';
-import { app, events, loadContext } from './flight/context.js';
+import { app, events, getAircraft, loadContext } from './flight/context.js';
 import { onGps, renderFly, renderStrip, setupFly } from './flight/fly.js';
 import { renderLog } from './flight/log.js';
 import { closeMapCard, openMapCard } from './flight/mapCard.js';
@@ -10,7 +10,7 @@ import { renderPreflight } from './flight/preflight.js';
 import { GpsTracker, LONG_TROUBLE } from './gps.js';
 import { MapManager } from './mapManager.js';
 import { StorageManager } from './storageManager.js';
-import { format, formatNumber, onUnitsChange, openUnits, showUnits } from './units.js';
+import { format, formatNumber, onUnitsChange, openUnits, showUnits, useAircraftUnits } from './units.js';
 import { button, confirmDialog, h, toast, update } from './ui.js';
 
 const $ = (id) => document.getElementById(id);
@@ -63,6 +63,14 @@ events.addEventListener('data', () => {
     mapUI.setAirfields(app.fields.toGeoJson());
     mapUI.setAirspaces(airspacesToGeoJson(app.airspaces));
 });
+// Before all other listeners, the panels already need the units of the aircraft
+events.addEventListener('flight', () => {
+    const aircraft = getAircraft();
+    useAircraftUnits(aircraft, (units) => {
+        aircraft.units = units;
+        storage.put('aircraft', aircraft).catch(err => console.error(err));
+    });
+});
 events.addEventListener('flight', () => {
     const { route, activeLeg, direct, status } = app.flight;
     mapUI.setRoute(route, activeLeg, direct, status === 'flying');
@@ -94,7 +102,10 @@ onUnitsChange(() => {
     if (app.gps) showPosition(app.gps);
     renderStrip();
     mapUI.setAirspaces(airspacesToGeoJson(app.airspaces));
+    if (!phase) return;
+    const { scrollTop } = $('phase-content');
     showPhase(phase, !$('phase-panel').hidden);
+    $('phase-content').scrollTop = scrollTop;
 });
 
 $('btn-center').addEventListener('click', () => {

@@ -1,17 +1,65 @@
 .setup {
   display: flex;
   flex-direction: column;
-  justify-content: safe center;
-  max-width: 480px;
+  padding-bottom: 0;
 }
 
-header {
-  margin-bottom: 24px;
-  text-align: center;
+header img { border-radius: 10px; }
+
+#progress { display: flex; gap: 6px; margin: 16px 0 24px; padding: 0; list-style: none; }
+#progress li { flex: 1; height: 4px; border-radius: 2px; background: var(--raised); }
+#progress .past { background: var(--text-2); }
+#progress .current { background: var(--accent); }
+
+#text { margin-top: 4px; }
+#content { flex: 1; margin: 20px 0 24px; }
+.card > h2 { margin-bottom: 8px; }
+.stack > * + * { margin-top: 12px; }
+.card.search { margin-bottom: 12px; }
+.search > * + * { margin-top: 8px; }
+
+/* The buttons stay in reach below long forms */
+#actions {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 -16px;
+  padding: 12px 16px calc(12px + var(--safe-bottom));
+  border-top: 1px solid var(--divider);
+  background: var(--bg);
 }
 
-header img { border-radius: 16px; }
-.card h2 { margin-bottom: 4px; }
-.card .btn { width: 100%; margin-top: 16px; }
-#chart-list li { margin-top: 12px; overflow-wrap: anywhere; font-weight: 600; }
-#btn-finish { min-height: 56px; margin-top: 24px; }
+#actions > .grow { flex: 1; }
+#actions > p { flex: 1 1 100%; }
+#actions > p:empty { display: none; }
+#actions .btn { padding: 8px 14px; }
+
+.results button,
+.overview button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: var(--tap);
+  padding: 8px;
+  border: 0;
+  border-bottom: 1px solid var(--divider);
+  background: transparent;
+  color: var(--text);
+  font: 400 16px/1.35 var(--font);
+  text-align: left;
+  cursor: pointer;
+}
+
+.results b { flex: 0 0 64px; }
+.overview.card { padding: 4px 8px; }
+.overview li:last-child button { border-bottom: 0; }
+.overview .grow { flex: 1; min-width: 0; }
+.overview .grow > * { display: block; overflow-wrap: anywhere; }
+.mark { flex: 0 0 28px; height: 28px; border-radius: 50%; background: var(--raised); font-weight: 700; line-height: 28px; text-align: center; }
+.mark.done { color: var(--ok); }
+.mark.open { color: var(--warn); }
+.charts li { margin-bottom: 12px; overflow-wrap: anywhere; font-weight: 600; }

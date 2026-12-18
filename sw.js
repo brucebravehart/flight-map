@@ -1,4 +1,4 @@
-const VERSION = '0.0.28'
+const VERSION = '0.0.29'
 // One app cache per version, so an update can't overwrite the files of the running version
 const CACHE_PREFIX = 'flight-tracker-';
 const CACHE_NAME = `${CACHE_PREFIX}${VERSION}`;
@@ -25,6 +25,7 @@ const ASSETS_TO_CACHE = [
     `${REPO_NAME}theme.css`,
     `${REPO_NAME}ui.js`,
     `${REPO_NAME}units.js`,
+    `${REPO_NAME}aircraftPicture.js`,
     `${REPO_NAME}gps.js`,
     `${REPO_NAME}flight/airfields.js`,
     `${REPO_NAME}flight/airspaces.js`,
@@ -32,6 +33,7 @@ const ASSETS_TO_CACHE = [
     `${REPO_NAME}flight/calculations.js`,
     `${REPO_NAME}flight/charts.js`,
     `${REPO_NAME}flight/context.js`,
+    `${REPO_NAME}flight/flightData.js`,
     `${REPO_NAME}flight/fly.js`,
     `${REPO_NAME}flight/ink.js`,
     `${REPO_NAME}flight/log.js`,
@@ -43,10 +45,13 @@ const ASSETS_TO_CACHE = [
     `${REPO_NAME}flight/preflight.js`,
     `${REPO_NAME}flight/recorder.js`,
     `${REPO_NAME}flight/terrain.js`,
+    `${REPO_NAME}flight/tiles.js`,
     `${REPO_NAME}flight/weather.js`,
     `${REPO_NAME}settings/data.js`,
     `${REPO_NAME}settings/aircraft/index.html`,
     `${REPO_NAME}settings/aircraft/app.js`,
+    `${REPO_NAME}settings/aircraft/form.js`,
+    `${REPO_NAME}settings/aircraft/form.css`,
     `${REPO_NAME}mapManager.js`,
     `${REPO_NAME}chartGeometry.js`,
     `${REPO_NAME}storageManager.js`,

@@ -222,6 +222,7 @@ body { display: flex; flex-direction: column; }
 .toasts { bottom: calc(76px + var(--safe-bottom)); }
 
 /* Content of the steps */
+.aircraft-choice .field { flex: 1; }
 .value-row { display: flex; justify-content: space-between; gap: 12px; }
 .value-row > span { color: var(--text-2); }
 .value-row b { font-variant-numeric: tabular-nums; text-align: right; }

@@ -92,8 +92,9 @@ export function setFieldError(label, message) {
 /**
  * Labeled input. onChange gets the value: a number or null for type "number", otherwise the text.
  * Numbers use a text input, because number inputs give no value at all for a comma in the wrong language.
+ * isCode is for registrations and the like: capital letters without the shift key, no corrections.
  */
-export function field(label, value, onChange, { type = 'text', unit, ...props } = {}) {
+export function field(label, value, onChange, { type = 'text', unit, isCode = false, ...props } = {}) {
     const isNumber = type === 'number';
     const { min, max, step, ...others } = { min: 0, ...props };
     const readNumber = () => {
@@ -113,10 +114,23 @@ export function field(label, value, onChange, { type = 'text', unit, ...props } 
         // The number pad of phones has no minus
         ...(isNumber ? { inputMode: min >= 0 ? 'decimal' : 'text', autocomplete: 'off', ...others } : props),
         onkeydown: (e) => { if (e.key === 'Enter') input.blur(); }, // Closes the keyboard on the screen
-        onchange: () => (isNumber ? readNumber() : onChange(input.value))
+        onchange: () => {
+            if (isCode) input.value = input.value.trim().toUpperCase();
+            if (isNumber) readNumber();
+            else onChange(input.value);
+        }
     });
+    if (isCode) setCodeInput(input);
     const root = h('label', { class: 'field' }, h('span', {}, label, unit && ` (${unit})`), input);
     return root;
+}
+
+// The keyboard on the screen starts with capital letters, and the text always looks like them
+export function setCodeInput(input) {
+    input.classList.add('code');
+    for (const [name, value] of Object.entries({ autocapitalize: 'characters', autocorrect: 'off', autocomplete: 'off', spellcheck: 'false' })) {
+        input.setAttribute(name, value);
+    }
 }
 
 // options: [[value, text], ...]

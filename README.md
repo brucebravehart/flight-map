@@ -13,7 +13,8 @@ This is both a website and Progressive Web-App (PWA) to plan and execute flights
 - Typed and handwritten notes, with finger, Apple Pencil or any other pen
 - Flight recording with replay, logbook, GPX and CSV export
 - Backup of all data except the PDF charts
-- Aviation, metric or imperial units
+- Guided setup: location, flight data, pilot, aircraft, home airfield with maps, charts
+- Aviation, metric or imperial units, also different for each aircraft
 - Reset that deletes all data on the device
 - Open Source Vector Map
 - GPS Tracking

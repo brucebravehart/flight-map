@@ -1,8 +1,8 @@
 // Pilot, flight data and backup on the settings page
 
-import { AirfieldDirectory } from './../flight/airfields.js';
-import { downloadSwissAirspaces, parseOpenAir } from './../flight/airspaces.js';
+import { parseOpenAir } from './../flight/airspaces.js';
 import { getPilot, savePilot } from './../flight/context.js';
+import { downloadFlightData } from './../flight/flightData.js';
 import { StorageManager } from './../storageManager.js';
 import { button, confirmDialog, downloadFile, field, h, toast } from './../ui.js';
 import { createUnitsForm, getUnits, setUnits } from './../units.js';
@@ -27,7 +27,7 @@ function renderPilot() {
     const pilot = getPilot();
     const entry = (label, key, options) => field(label, pilot[key], (v) => { pilot[key] = v; savePilot(pilot); }, options);
     $('pilot').append(h('div', { class: 'fields' },
-        h('div', { class: 'wide' }, entry('Name', 'name', { autocomplete: 'off' })),
+        h('div', { class: 'wide' }, entry('Name', 'name', { autocomplete: 'off', autocapitalize: 'words' })),
         entry('Class rating valid until', 'ratingValid', { type: 'date' }),
         entry('Medical valid until', 'medicalValid', { type: 'date' })));
 }
@@ -48,12 +48,7 @@ async function renderData() {
         await renderData();
     };
     const update = button(airfields.length ? 'Update' : 'Download, about 20 MB', {
-        iconName: 'download', onClick: () => run(update, async () => {
-            await new AirfieldDirectory().download(storage);
-            const swiss = await downloadSwissAirspaces();
-            await storage.replaceAll('airspaces', [...airspaces.filter(s => s.source !== 'swiss'), ...swiss]);
-            localStorage.setItem('flighttrack_airspaces_date', new Date().toISOString());
-        }, 'Flight data updated')
+        iconName: 'download', onClick: () => run(update, () => downloadFlightData(storage), 'Flight data updated')
     });
     const input = h('input', {
         type: 'file', accept: '.txt,.openair,text/plain', hidden: true, onchange: () => {

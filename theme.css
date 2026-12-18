@@ -154,6 +154,7 @@ input:not([type="range"], [type="checkbox"], [type="file"]) { font-variant-numer
 .fields { display: grid; align-items: end; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; }
 .fields > .wide { grid-column: 1 / -1; }
 
+input.code:not(:placeholder-shown) { text-transform: uppercase; }
 input[aria-invalid="true"] { border-color: var(--danger) !important; }
 .field-error { font-size: 14px; }
 
@@ -239,6 +240,7 @@ input[type="checkbox"].switch:checked::after { transform: translateX(24px); back
 
 .row > .grow { flex: 1; min-width: 0; }
 .button-row { display: flex; flex-wrap: wrap; gap: 12px; }
+.aircraft-picture { display: block; width: 112px; height: auto; flex-shrink: 0; }
 
 /* Choice between a few options */
 .segmented { display: flex; border: 1px solid var(--border); border-radius: var(--r-control); background: var(--raised); overflow: hidden; }

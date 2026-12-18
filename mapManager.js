@@ -1,4 +1,5 @@
 import { getChartCorners } from './chartGeometry.js';
+import { fillTemplate, getOfficialUrl, OFFICIAL_CHARTS } from './flight/tiles.js';
 import { chartTitle, collapseMapCredits } from './ui.js';
 
 const CAMERA_KEY = 'flighttrack_camera';
@@ -12,13 +13,6 @@ const ACCURACY_ID = 'aircraft-accuracy';
 const AIRSPACE_ID = 'airspaces'; // The lowest layer of the flight data, PDF charts go below it
 const EMPTY = { type: 'FeatureCollection', features: [] };
 const FONT = ['Noto Sans Bold'];
-// Official charts as map tiles, free to use with the source named
-const OFFICIAL_CHARTS = {
-    icao: 'ch.bazl.luftfahrtkarten-icao',
-    glider: 'ch.bazl.segelflugkarte'
-};
-const getOfficialUrl = (layer) => `https://wmts.geo.admin.ch/1.0.0/${layer}/default/current/3857/{z}/{x}/{y}.png`;
-const fillTemplate = (template) => (z, x, y) => template.replace('{z}', z).replace('{x}', x).replace('{y}', y);
 
 function load(key, fallback) {
     try {
