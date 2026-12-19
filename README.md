@@ -26,6 +26,8 @@ This is both a website and Progressive Web-App (PWA) to plan and execute flights
 - UTC clock with a stopwatch on the map
 - Night colors, and a simple mode with fewer and larger buttons
 - Guided from the first start: first steps, the five stages of a flight at the top, and a button at every open point that leads to the place to solve it
+- Flight information for every leg of the route: Zurich, Geneva or Basel with its frequency, and the place where it changes. The border between them is drawn on the map like on the ICAO chart. In flight, the station of the own position comes first
+- Official data first in Switzerland: places, elevations and main frequencies of all airfields. From the AIP charts you add, the app also reads runways with TORA and LDA, all frequencies, reporting points, operating hours, fuel and local rules, and names source and date
 - Circuits read from the Swiss visual approach charts you add, with their altitude. There are no ready-made circuits, because most Swiss ones are not standard. Dashed circuits, photos and charts of other countries can't be read
 - Simulator that follows the planned route exactly and only leaves it for take-off and landing, and a help page with the words used in aviation
 - Typed and handwritten notes, with finger, Apple Pencil or any other pen
@@ -86,9 +88,12 @@ nothing is published if a test fails.
 | --- | --- |
 | ICAO and glider chart, topographic map, aerial photo, terrain | swisstopo, FOCA |
 | Obstacles in Switzerland from 60 m | FOCA, on opendata.swiss. `python tools/build_obstacles.py` makes a new `data/obstacles.json` |
-| Airfields, runways, frequencies | OurAirports |
-| Restricted areas, neighbouring countries, reporting points, TORA and LDA | [open flightmaps](https://www.openflightmaps.org/), made by volunteers, not certified. Please report errors there. The files of Switzerland and Austria are used, the other neighbours have none of their own. Outside are the north of Germany, most of France and the south of Italy; a route that goes there becomes an open point. |
-| Magnetic variation | open flightmaps, only values with a year that is not too old |
+| Swiss airfields: place, elevation, main frequency | FOCA on geo.admin.ch and the ICAO chart 2026. `python tools/build_official.py` makes a new `data/official.json`. The numbers of the chart are in this script, compare them with every new issue. |
+| Flight information (Zurich, Geneva, Basel) | Frequencies and border as on the ICAO chart 2026, in the same file. The border between Zurich and Geneva has the coordinates of the two control areas (CTA) of the FOCA. |
+| What the pilot's own AIP charts say | Read from the text of the PDF on the device: elevation, frequencies, runways with TORA and LDA, variation, reporting points, hours, local rules. It replaces all other data of this airfield. |
+| Other airfields, runways, frequencies and navaids | OurAirports |
+| Restricted and danger areas, neighbouring countries, and where no own AIP chart is there also reporting points, TORA and LDA | [open flightmaps](https://www.openflightmaps.org/), made by volunteers, not certified. There is no official source for these areas that a web app can read, the ICAO chart is only a picture. Please report errors there. The files of Switzerland and Austria are used, the other neighbours have none of their own. Outside are the north of Germany, most of France and the south of Italy; a route that goes there becomes an open point. |
+| Magnetic variation | Own AIP charts, otherwise open flightmaps, only values with a year that is not too old |
 | Towns, mountains and other places | swisstopo search, Switzerland only, needs a connection |
 | Measured wind | MeteoSwiss, every 10 minutes |
 | Forecast | Open-Meteo. The number of requests is limited, so the forecast map is a grid of 9 x 7 points |

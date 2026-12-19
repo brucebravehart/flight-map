@@ -167,7 +167,7 @@ function renderData() {
         createItem({
             id: 'data', name: 'Airfields and Swiss airspaces', size: data.isStored ? formatSize(sizeOf(['airfields']) + measure(swiss)) : 'About 20 MB',
             state: describe(data, AIRFIELDS_DATE, `${stores.airfields.count} airfields and navaids`, `${swiss.length} airspaces`),
-            text: 'Needed for planning. Airfields, runways, frequencies and navaids of Europe from OurAirports. CTR, TMA and FIZ from the Federal Office of Civil Aviation.',
+            text: 'Needed for planning. Airfields, runways, frequencies and navaids of Europe from OurAirports. For Switzerland, places, elevations and main frequencies are official, from the Federal Office of Civil Aviation and the ICAO chart, like CTR, TMA and FIZ. Your own AIP charts replace more of it.',
             actions: [load(data, loadData)]
         }),
         createItem({

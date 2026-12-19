@@ -171,7 +171,7 @@ While flying, the app finds out the phase from position, height, take-off and la
 On short routes the distances shrink. A round trip only arrives on its last leg. After a Direct-to to another airfield,
 arrival and landing belong to that airfield.
 
-Each phase has its frequencies, charts, notes and checklist. Plan suggests them from the airfield data, from PDF charts
+Each phase has its frequencies, charts, notes and checklist. En route, the frequencies begin with Zurich, Geneva or Basel Information, in the order of the route. Plan suggests them from the airfield data, from PDF charts
 that carry the ICAO code in their name or cover the airfield, and from the checklists of the aircraft. The pilot changes
 what doesn't fit and confirms the phases. The distances can be changed there too.
 

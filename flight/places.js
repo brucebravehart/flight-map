@@ -210,7 +210,14 @@ export function createWebcamCard() {
 // --- Reporting points ---
 
 export async function loadPoints() {
-    const points = await app.storage.getAll('points');
+    let points = await app.storage.getAll('points');
+    // The area charts of the pilot have the official ones
+    for (const { ident, issue, points: official } of app.fields.facts.values()) {
+        if (!official?.length) continue;
+        const names = official.map(p => p.ident);
+        points = points.filter(p => p.field !== ident || !names.includes(p.ident))
+            .concat(official.map(p => ({ ...p, id: `aip-${ident}-${p.ident}`, name: p.ident, field: ident, source: `AIP ${issue}` })));
+    }
     loadPointNames(points, app.fields);
     app.points = points;
 }

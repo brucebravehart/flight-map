@@ -3,6 +3,9 @@
 // Dashed lines (routes of helicopters, circuits for special conditions) are left out.
 
 import { fromMercator, getChartCorners, toMercator } from './chartGeometry.js';
+import { findMapFrame } from './settings/overlays/edit/chartDetection.js';
+
+export const CIRCUIT_VERSION = 2; // Higher when the reader changes, then all charts are read again
 
 const WIDTH = [1.6, 2.2]; // Points on paper. Other arrows are thinner, the frames and roads are wider or have a color.
 const DARK = 90; // Brightest part of the color, of 255
@@ -25,7 +28,9 @@ export async function readCircuits(page) {
     if (!/VISUAL APPROACH CHART/i.test(text) || !/skyguide/i.test(text)) return null;
     const viewport = page.getViewport({ scale: 1 });
     const { strokes, fills } = await findPaths(page, viewport);
-    const lines = strokes.filter(({ points }) => getSize(points) >= MIN_PIECE).map(({ points }) => ({ points, altitude: null }));
+    const frame = await findMapFrame(page);
+    const lines = strokes.flatMap(({ points }) => (frame ? clipLine(points, frame) : [points]))
+        .filter(points => getSize(points) >= MIN_PIECE).map(points => ({ points, altitude: null }));
     if (!lines.some(({ points }) => getSize(points) >= MIN_CIRCUIT)) return null;
 
     for (const { str, transform, width, fontName } of items) {
@@ -54,6 +59,30 @@ export function placeCircuits({ lines, arrows }, config, aspect) {
     const [a, b, c, d] = getChartCorners(config, aspect).map(toMercator);
     const place = ([x, y]) => fromMercator([0, 1].map(k => (1 - y) * ((1 - x) * a[k] + x * b[k]) + y * ((1 - x) * d[k] + x * c[k])));
     return { lines: lines.map(({ points, altitude }) => ({ points: points.map(place), altitude })), arrows: arrows.map(points => points.map(place)) };
+}
+
+/**
+ * The parts of a line inside of the map. Arrows in the legend and lines that go on below the edge don't belong to it.
+ * @param {number[]} frame - [left, top, right, bottom]
+ * @returns {number[][][]}
+ */
+export function clipLine(points, [left, top, right, bottom]) {
+    const parts = [];
+    for (let i = 1; i < points.length; i++) {
+        const [[x, y], [u, v]] = [points[i - 1], points[i]];
+        let [from, to] = [0, 1];
+        for (const [step, room] of [[x - u, x - left], [u - x, right - x], [y - v, y - top], [v - y, bottom - y]]) {
+            if (step < 0) from = Math.max(from, room / step);
+            else if (step > 0) to = Math.min(to, room / step);
+            else if (room < 0) to = -1;
+        }
+        if (from > to) continue;
+        const at = (share) => [x + share * (u - x), y + share * (v - y)];
+        if (from > 0 || !parts.length || parts.at(-1).isCut) parts.push(Object.assign([at(from)], { isCut: false }));
+        parts.at(-1).push(at(to));
+        parts.at(-1).isCut = to < 1;
+    }
+    return parts.map(part => [...part]);
 }
 
 function getSize(points) {

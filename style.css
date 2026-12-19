@@ -329,6 +329,7 @@ body { display: flex; flex-direction: column; }
 .aircraft-choice .field { flex: 1; }
 .value-row { display: flex; justify-content: space-between; gap: 12px; }
 .value-row > span { color: var(--text-2); }
+.information { display: block; color: var(--text-2); }
 .leg-details { display: block; color: var(--text-2); font-weight: 400; white-space: normal; }
 .value-row b { font-variant-numeric: tabular-nums; text-align: right; }
 .side-panel .card > .value-row + .value-row { margin-top: 4px; }

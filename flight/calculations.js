@@ -6,6 +6,7 @@ import { estimateVariation, getAvailable } from './airfields.js';
 import {
     bearing, densityAltitude, distance, formatClock, formatIcaoPosition, isInside, isNight, isaTemperature, normalize, sunTimes, windComponents, windTriangle
 } from './nav.js';
+import { getInformationAlong } from './official.js';
 import { findUnknownLeg, hasNeighbours } from './neighbours.js';
 import { getClimb, getCruise, getLimits, getPlannedAltitude } from './performance.js';
 import { describeWeatherIssues } from './weather.js';
@@ -88,6 +89,7 @@ export function computePlan(flight = app.flight) {
     const legs = flight.route.slice(1).map((to, i) => {
         const from = flight.route[i];
         const leg = { from, to, distance: distance(from, to), course: bearing(from, to) };
+        leg.information = getInformationAlong(from, to, leg.distance);
         leg.wind = flight.manualWind || (hasForecast && flight.legWinds.winds[i]) || null;
         // A flight around the airfield has no distance, only a time
         const isLocal = leg.distance < 0.1;

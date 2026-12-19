@@ -5,6 +5,7 @@
 import { fromSwissGrid, gridPosition, toSwissGrid } from './../../../chartGeometry.js';
 
 const MAX_TICK_ERROR = 2; // Points on paper. A chart drawn to true north or another scale exceeds this.
+const MAX_LABEL_ERROR = 4; // For one label in ten, some are not printed exactly at their tick
 const METERS_PER_DEGREE = 111200;
 // Some charts print latitude and longitude in the old Swiss datum CH1903, about 165 m away from GPS coordinates
 const MAX_DATUM_SHIFT = 250;
@@ -18,8 +19,24 @@ const MAX_DATUM_SHIFT = 250;
  */
 export async function readChart(page) {
     const viewport = page.getViewport({ scale: 1 });
+    const texts = await readTexts(page, viewport);
+    const counts = new Map();
+    for (const { str } of texts) for (const ident of str.match(/\b[A-Z]{4}\b/g) || []) counts.set(ident, (counts.get(ident) || 0) + 1);
+    const result = { idents: [...counts.keys()].sort((a, b) => counts.get(b) - counts.get(a)), position: findPosition(texts), swiss: null, runway: null };
+
+    const scales = new Set(texts.map(({ str }) => str.match(/^1\s?:\s?(\d{1,3})[\s'’]?(\d{3})$/)).filter(Boolean).map(m => Number(m[1] + m[2])));
+    if (!texts.some(({ str }) => /swisstopo|skyguide/i.test(str)) || !scales.size) return result;
+    const shapes = await findShapes(page, viewport);
+    // A detail of the airfield can have a scale of its own. Only the one of the map fits the printed coordinates.
+    const charts = page.rotate % 360 ? [] : [...scales].map(scale => detectSwissChart(texts, shapes, scale, viewport)).filter(Boolean);
+    result.swiss = charts.find(c => c.verified) || (scales.size === 1 && charts[0]) || null;
+    if (!result.swiss && scales.size === 1) result.runway = findRunway(texts, shapes, [...scales][0], viewport);
+    return result;
+}
+
+async function readTexts(page, viewport) {
     const seen = new Set();
-    const texts = (await page.getTextContent()).items.map(({ str, width, transform }) => {
+    return (await page.getTextContent()).items.map(({ str, width, transform }) => {
         const [x, y] = viewport.convertToViewportPoint(transform[4], transform[5]);
         return { str: str.trim(), x, y, width };
     }).filter(({ str, x, y }) => {
@@ -27,17 +44,15 @@ export async function readChart(page) {
         const key = `${str} ${Math.round(x)} ${Math.round(y)}`;
         return str && !seen.has(key) && seen.add(key);
     });
-    const counts = new Map();
-    for (const { str } of texts) for (const ident of str.match(/\b[A-Z]{4}\b/g) || []) counts.set(ident, (counts.get(ident) || 0) + 1);
-    const result = { idents: [...counts.keys()].sort((a, b) => counts.get(b) - counts.get(a)), position: findPosition(texts), swiss: null, runway: null };
+}
 
-    const scales = new Set(texts.map(({ str }) => str.match(/^1\s?:\s?(\d{1,3})[\s'’]?(\d{3})$/)).filter(Boolean).map(m => Number(m[1] + m[2])));
-    if (!texts.some(({ str }) => /swisstopo|skyguide/i.test(str)) || scales.size !== 1) return result;
-    const [scale] = scales;
-    const shapes = await findShapes(page, viewport);
-    if (page.rotate % 360 === 0) result.swiss = detectSwissChart(texts, shapes, scale, viewport);
-    if (!result.swiss) result.runway = findRunway(texts, shapes, scale, viewport);
-    return result;
+/**
+ * The map on a Swiss chart, without the legend beside it
+ * @returns {Promise<number[]|null>} [left, top, right, bottom] in points from the upper left corner of the page
+ */
+export async function findMapFrame(page) {
+    const viewport = page.getViewport({ scale: 1 });
+    return findGridCorner(await readTexts(page, viewport), await findShapes(page, viewport))?.frame ?? null;
 }
 
 /**
@@ -56,7 +71,8 @@ function detectSwissChart(texts, shapes, scale, viewport) {
     if (Math.min(...counts) === 0) return null;
     const tickGrid = solveGrid(ticks, size);
     // The printed coordinates contradict the assumed grid or scale, so don't calculate anything with them
-    if (tickErrors(ticks, tickGrid).some(([, meters]) => Math.abs(meters) > MAX_TICK_ERROR * metersPerPoint)) return null;
+    const errors = tickErrors(ticks, tickGrid).map(([, meters]) => Math.abs(meters) / metersPerPoint);
+    if (errors.some(e => e > MAX_LABEL_ERROR) || errors.filter(e => e > MAX_TICK_ERROR).length > errors.length / 10) return null;
 
     // The ticks don't tell which datum they use, so only the Swiss grid reference gives the exact position
     const corner = findGridCorner(texts, shapes);
@@ -184,6 +200,7 @@ function findGridCorner(texts, shapes) {
     if (eastings.length !== 1 || northings.length !== 1) return null;
 
     const toNumber = ({ str }) => Number(str.replaceAll(' ', ''));
+    const found = [];
     for (const { points } of shapes) {
         const [xs, ys] = [points.map(p => p[0]), points.map(p => p[1])];
         const [x, y] = [Math.min(...xs), Math.max(...ys)];
@@ -191,10 +208,12 @@ function findGridCorner(texts, shapes) {
         if (!isUpright || Math.max(...xs) - x < 150 || y - Math.min(...ys) < 150) continue;
         const isNear = (distance) => distance > 0 && distance < 10;
         if (isNear(eastings[0].x - x) && isNear(y - northings[0].y)) {
-            return { x, y, easting: toNumber(eastings[0]), northing: toNumber(northings[0]) };
+            found.push({ x, y, easting: toNumber(eastings[0]), northing: toNumber(northings[0]), frame: [x, Math.min(...ys), Math.max(...xs), y] });
         }
     }
-    return null;
+    // The frame around map and legend can have the same corner
+    const size = ({ frame: [left, top, right, bottom] }) => (right - left) * (bottom - top);
+    return found.sort((a, b) => size(a) - size(b))[0] ?? null;
 }
 
 // Labels are split around the tick: "008° | 52’" along the top and bottom, "47°" above "14’" on the sides

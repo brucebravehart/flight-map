@@ -291,7 +291,11 @@ export const TEXTS = [
     ['Language', 'Sprache', 'Langue', 'Lingua'], ['Display and voice', 'Anzeige und Stimme', 'Affichage et voix', 'Schermo e voce'], ['Personal minimums', 'Persönliche Minima', 'Minimums personnels', 'Minimi personali'], ['Try the voice', 'Stimme testen', 'Tester la voix', 'Prova la voce'],
     ['Wind', 'Wind', 'Vent', 'Vento'], ['Gusts', 'Böen', 'Rafales', 'Raffiche'], ['Crosswind', 'Seitenwind', 'Vent de travers', 'Vento al traverso'], ['Ceiling', 'Wolkenuntergrenze', 'Plafond', 'Plafond'], ['Visibility', 'Sicht', 'Visibilité', 'Visibilità'],
     ['Class rating valid until', 'Klassenberechtigung gültig bis', 'Qualification valable jusqu’au', 'Abilitazione valida fino al'], ['Medical valid until', 'Medical gültig bis', 'Certificat médical valable jusqu’au', 'Certificato medico valido fino al'],
-    ['General', 'Allgemein', 'Général', 'Generale'], ['Registration', 'Immatrikulation', 'Immatriculation', 'Immatricolazione'], ['Maintenance and insurance', 'Wartung und Versicherung', 'Entretien et assurance', 'Manutenzione e assicurazione'], ['Add aircraft', 'Flugzeug hinzufügen', 'Ajouter un avion', 'Aggiungi velivolo'], ['Add chart', 'Karte hinzufügen', 'Ajouter une carte', 'Aggiungi carta'], ['Defects', 'Defekte', 'Défauts', 'Difetti']
+    ['General', 'Allgemein', 'Général', 'Generale'], ['Registration', 'Immatrikulation', 'Immatriculation', 'Immatricolazione'], ['Maintenance and insurance', 'Wartung und Versicherung', 'Entretien et assurance', 'Manutenzione e assicurazione'], ['Add aircraft', 'Flugzeug hinzufügen', 'Ajouter un avion', 'Aggiungi velivolo'], ['Add chart', 'Karte hinzufügen', 'Ajouter une carte', 'Aggiungi carta'], ['Defects', 'Defekte', 'Défauts', 'Difetti'],
+    ['Local rules', 'Lokale Regeln', 'Règles locales', 'Regole locali'],
+    ['Prior permission required (PPR).', 'Vorherige Bewilligung nötig (PPR).', 'Autorisation préalable requise (PPR).', 'Autorizzazione preventiva necessaria (PPR).'],
+    ['The rest is from volunteers (OurAirports, open flightmaps), check it with the AIP.', 'Der Rest stammt von Freiwilligen (OurAirports, open flightmaps), prüfe ihn mit dem AIP.', 'Le reste vient de bénévoles (OurAirports, open flightmaps), vérifiez-le avec l’AIP.', 'Il resto proviene da volontari (OurAirports, open flightmaps), controllalo con l’AIP.'],
+    ['From OurAirports, TORA and LDA from open flightmaps. Not official, check the AIP.', 'Von OurAirports, TORA und LDA von open flightmaps. Nicht offiziell, prüfe das AIP.', 'D’OurAirports, TORA et LDA d’open flightmaps. Non officiel, vérifiez l’AIP.', 'Da OurAirports, TORA e LDA da open flightmaps. Non ufficiale, controlla l’AIP.']
 ];
 
 // $1 is what the brackets have found
@@ -335,6 +339,7 @@ export const PATTERNS = [
     [/^(.+) \((\d+) open\)$/, '$1 ($2 offen)', '$1 ($2 ouverts)', '$1 ($2 aperti)'],
     [/^(\d+) open points?$/, '$1 offene Punkte', '$1 points ouverts', '$1 punti aperti'],
     [/^(\w+) is complete$/, '$1 ist vollständig', '$1 est complet', '$1 è completo'],
+    [/^(Zurich|Geneva|Bale) Information (\d{3}\.\d{3})$/, '$1 Information $2', '$1 Information $2', '$1 Information $2'],
     [/^(\d+) accepted by you$/, '$1 von dir akzeptiert', '$1 acceptés par vous', '$1 accettati da te'],
     [/^Check (.+)$/, '$1 prüfen', 'Vérifier $1', 'Controlla $1'],
     [/^Inside (.+)$/, 'In $1', 'Dans $1', 'Dentro $1'],

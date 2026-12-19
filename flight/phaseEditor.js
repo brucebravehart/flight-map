@@ -70,7 +70,7 @@ function createPhase({ id, name, end }, opened, render) {
     h('summary', {}, h('span', {}, name, end && setup.waypoint ? ` ${setup.waypoint.name}` : ''), h('small', { class: 'secondary-text' }, summary)),
     h('div', { class: 'stack phase-form' },
         h('h4', {}, 'Frequencies'),
-        id === 'cruise' && h('p', { class: 'small secondary-text' }, 'Add the flight information service from the ICAO chart.'),
+        id === 'cruise' && h('p', { class: 'small secondary-text' }, 'Flight information in the order of the route, from the ICAO chart, and the towers near it. In flight, the one of your position comes first.'),
         h('ul', { class: 'leg-list' }, setup.frequencies.map((f, i) => h('li', {},
             h('span', { class: 'grow' }, f.name), h('b', { class: 'frequency' }, f.mhz.toFixed(3)),
             button(`Remove ${f.name}`, { className: 'quiet', iconName: 'close', iconOnly: true, onClick: () => save({ frequencies: setup.frequencies.toSpliced(i, 1) }) })))),

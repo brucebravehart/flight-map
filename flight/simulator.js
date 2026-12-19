@@ -142,6 +142,7 @@ function followCircuit(flight, from) {
     return null;
 }
 
+const TOUCH = 0.15; // NM between two lines that belong together
 const MAX_GAP = 1; // NM between two lines of a circuit, where the chart has an arrow or the number of the runway
 
 /**
@@ -166,9 +167,12 @@ export function joinCircuit(lines, from, to) {
         way.push(next.way);
         rest.delete(next.line);
         position = next.way.points.at(-1);
-        if (distance(position, to) < MAX_GAP / 2) return way;
+        // Already close to the runway, but the next line may begin right here and lead closer
+        const goesOn = [...rest].flatMap(l => [l, reverse(l)]).some(l => distance(position, l.points[0]) < TOUCH && distance(l.points.at(-1), to) < distance(position, to));
+        if (distance(position, to) < MAX_GAP / 2 && !goesOn) return way;
     }
-    return null;
+    // The last piece of the final approach can be too short to be in the list
+    return way.length && distance(position, to) < MAX_GAP ? way : null;
 }
 
 /**

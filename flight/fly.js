@@ -15,7 +15,8 @@ import { findObstacle, loadObstacles, OBSTACLE_NAMES } from './obstacles.js';
 import { getCruise, getGlideRing } from './performance.js';
 import { detectPhase, FLIGHT_PHASES, getCurrentPhase, getEnd, getPhase, getPhaseSetup } from './phases.js';
 import { followCircuit } from './places.js';
-import { describeDetails } from './plan.js';
+import { getInformationAt } from './official.js';
+import { describeDetails, describeInformation } from './plan.js';
 import { createChecklists } from './preflight.js';
 import { FlightRecorder } from './recorder.js';
 import { loadTerrain } from './prepare.js';
@@ -48,6 +49,7 @@ let runwayAlert = null; // { key, text, isSerious, until }
 let lastGlide = 0;
 let lastTrack = 0;
 const announced = new Map(); // Airspace -> last time it was in the way
+let station = null; // Who gives flight information here
 const snoozed = new Map(); // Alert key -> time until it stays quiet
 let tab = 'now';
 let setup = { key: null }; // What belongs to the current phase
@@ -173,6 +175,7 @@ export async function onGps(state) {
         advance();
         await recorder.add(state.fix, state.track);
         updatePhase(state.fix);
+        if (app.active) followInformation(state.fix);
         const warning = app.active && checkRunway(state, { isAirborne: recorder.isAirborne, height: recorder.height });
         if (warning) {
             runwayAlert = { ...warning, until: Date.now() + RUNWAY_MESSAGE };
@@ -202,7 +205,7 @@ export function renderStrip() {
     const set = (id, text) => update($(id), { textContent: String(text ?? '--') });
     const { name, end } = getPhase(setup.id);
     set('phase-name', end && setup.waypoint ? `${name} ${setup.waypoint.name}` : name);
-    set('phase-frequencies', setup.frequencies.slice(0, 2).map(f => `${f.name.replace(`${setup.waypoint?.name} `, '')} ${f.mhz.toFixed(3)}`.replaceAll(' ', '\u00a0')).join(' \u2002'));
+    set('phase-frequencies', getFrequencies().slice(0, 2).map(f => `${f.name.replace(`${setup.waypoint?.name} `, '')} ${f.mhz.toFixed(3)}`.replaceAll(' ', '\u00a0')).join(' \u2002'));
     const guidance = getGuidance();
     const next = guidance?.target.to;
     const details = next && [next.frequency?.toFixed(3), next.remark].filter(Boolean).join(', ');
@@ -213,6 +216,30 @@ export function renderStrip() {
     set('nav-time', guidance?.minutes != null ? formatDuration(guidance.minutes) : null);
     const height = isCurrent() ? recorder?.height : null;
     set('nav-height', height != null ? formatNumber('altitude', Math.max(0, height), { step: 50 }) : null);
+}
+
+// En route, the flight information service of the own position comes first
+function getFrequencies() {
+    const here = setup.id === 'cruise' && isCurrent() ? getInformationAt(app.gps.fix) : null;
+    if (!here) return setup.frequencies;
+    const isHere = (f) => Math.abs(f.mhz - here.mhz) < 0.003;
+    const prepared = setup.frequencies.find(isHere);
+    // The choice of the pilot stays as it is
+    return prepared || !app.active.phases?.cruise?.frequencies ? [prepared || here, ...setup.frequencies.filter(f => !isHere(f))] : setup.frequencies;
+}
+
+// Says when another station begins
+function followInformation(fix) {
+    const here = getInformationAt(fix);
+    if (!here || here.name === station) return;
+    const isChange = station !== null;
+    station = here.name;
+    const text = `${here.name} ${here.mhz.toFixed(3)}`;
+    const isNew = !(Date.now() - announced.get(text) < AIRSPACE_PAUSE); // Along the border it would change all the time
+    announced.set(text, Date.now());
+    if (!isChange || !isNew || getCurrentPhase(app.active) !== 'cruise') return;
+    toast(text, { duration: 10000 });
+    speak(text);
 }
 
 // The way flown so far, unless the debriefing of another flight is open
@@ -374,7 +401,8 @@ export function renderFly(root, signal) {
 
 // Everything that was prepared for the current phase
 function createPhaseView() {
-    const { id, waypoint, field, frequencies, notes, checklist } = setup;
+    const { id, waypoint, field, notes, checklist } = setup;
+    const frequencies = getFrequencies();
     const { name, end } = getPhase(id);
     const index = FLIGHT_PHASES.findIndex(p => p.id === id);
     const step = (offset, label, iconName) => {
@@ -407,6 +435,7 @@ function createPhaseView() {
 export async function startFlight() {
     const { flight } = app;
     recorder = new FlightRecorder();
+    station = null;
     snoozed.clear();
     announced.clear();
     tab = 'now';
@@ -482,7 +511,8 @@ function createRouteView() {
                     h('small', { class: 'secondary-text' }, [
                         format('distance', leg.distance), leg.magneticHeading !== undefined && `MH ${formatDirection(leg.magneticHeading)}°`,
                         leg.minutes && formatDuration(leg.minutes), field?.frequencies.slice(0, 2).map(f => f.mhz.toFixed(3)).join(' / '), describeDetails(waypoint)
-                    ].filter(Boolean).join(', '))),
+                    ].filter(Boolean).join(', ')),
+                    leg.information.length > 0 && h('small', { class: 'information' }, describeInformation(leg.information))),
                 button('Direct', { onClick: () => flyDirect(waypoint) }));
         })));
     }

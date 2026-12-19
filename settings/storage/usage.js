@@ -8,7 +8,7 @@ export const SEEN_CACHES = ['flight-tracker-tiles', 'flight-tracker-charts'];
 
 // Data of the pilot
 export const OWN_DATA = [
-    { name: 'Charts', text: 'Your PDF charts with their positions on the map', stores: ['pdf_charts', 'chart_images', 'chart_configs'], count: 'pdf_charts', backup: 'Only the positions are in the backup', href: '../documents/' },
+    { name: 'Charts', text: 'Your PDF charts with their positions on the map', stores: ['pdf_charts', 'chart_images', 'chart_facts', 'chart_configs'], count: 'pdf_charts', backup: 'Only the positions are in the backup', href: '../documents/' },
     { name: 'Photos', text: 'Delete them in the debriefing of the flight.', stores: ['photos'], count: 'photos', backup: 'Not in the backup' },
     { name: 'Documents', text: 'Licence, medical and papers of the aircraft. Delete them in Preflight.', stores: ['papers'], count: 'papers', backup: 'Not in the backup' },
     { name: 'Flights and logbook', text: 'Plans, recorded tracks, handwriting and logbook entries', stores: ['flights', 'tracks', 'ink', 'logbook'], count: 'flights', backup: 'In the backup' },

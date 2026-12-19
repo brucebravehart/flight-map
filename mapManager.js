@@ -1,4 +1,4 @@
-import { placeCircuits, readCircuits } from './chartCircuits.js';
+import { CIRCUIT_VERSION, placeCircuits, readCircuits } from './chartCircuits.js';
 import { getChartCorners } from './chartGeometry.js';
 import { samplePath } from './flight/nav.js';
 import { fillTemplate, getOfficialUrl, getSwissMapUrl, OFFICIAL_CHARTS, SWISS_MAPS } from './flight/tiles.js';
@@ -19,7 +19,7 @@ const FONT = ['Noto Sans Bold'];
 export const AIRSPACE_COLORS = { CTR: '#c93a2e', TMA: '#1466c9', R: '#b3261e', P: '#b3261e', Q: '#b35c00', NOTAM: '#d0007f', other: '#8a3fa0' };
 // What can be switched under Layers, and the map layers that belong to it
 const EXTRA_LAYERS = {
-    airspaces: [AIRSPACE_ID, 'airspace-lines'], airfields: ['airfields', 'airfield-labels'], points: ['points', 'point-labels'],
+    airspaces: [AIRSPACE_ID, 'airspace-lines', 'information'], airfields: ['airfields', 'airfield-labels'], points: ['points', 'point-labels'],
     obstacles: ['obstacle-lines', 'obstacle-points', 'obstacle-labels'], webcams: ['webcams'], own: ['own', 'own-labels'], glide: ['glide', 'glide-line']
 };
 // Layers that the map library draws on the terrain. All others stand above it.
@@ -298,7 +298,7 @@ export class MapManager {
             });
             map.addLayer({ id: name, type: 'raster', source: name, minzoom: 7, layout: visibility(name), paint: { 'raster-fade-duration': 0 } });
         }
-        for (const name of [AIRSPACE_ID, 'airfields', 'route', 'track', 'selection', 'points', 'obstacles', 'webcams', 'glide', 'circuit', 'marks', 'traffic', 'photos', 'own', 'stations', 'forecast-wind', 'metars']) {
+        for (const name of [AIRSPACE_ID, 'information', 'airfields', 'route', 'track', 'selection', 'points', 'obstacles', 'webcams', 'glide', 'circuit', 'marks', 'traffic', 'photos', 'own', 'stations', 'forecast-wind', 'metars']) {
             map.addSource(name, { type: 'geojson', data: this.data[name] || EMPTY });
         }
 
@@ -314,6 +314,15 @@ export class MapManager {
                 'text-field': ['get', 'label'], 'text-font': FONT, 'text-size': 11
             },
             paint: { 'text-color': airspaceColor, 'text-halo-color': '#ffffff', 'text-halo-width': 1.5 }
+        });
+
+        // Who gives flight information, drawn like on the ICAO chart
+        const information = { source: 'information', minzoom: 6, layout: visibility('airspaces') };
+        map.addLayer({ ...information, id: 'information', type: 'line', filter: ['==', ['geometry-type'], 'LineString'], paint: { 'line-color': '#5b2d8e', 'line-width': 2.5, 'line-dasharray': [6, 2] } });
+        map.addLayer({
+            ...information, id: 'information-labels', type: 'symbol', minzoom: 8, filter: ['==', ['geometry-type'], 'Point'],
+            layout: { visibility: this._showsAirspaceLabels() ? 'visible' : 'none', 'text-field': ['get', 'name'], 'text-font': FONT, 'text-size': 11 },
+            paint: { 'text-color': '#5b2d8e', 'text-halo-color': '#ffffff', 'text-halo-width': 1.5 }
         });
 
         this._showAirspaceFocus();
@@ -426,7 +435,7 @@ export class MapManager {
         this._saveLayers({ extras: this.extras });
         const show = (id, isShown) => this.map.getLayer(id) && this.map.setLayoutProperty(id, 'visibility', isShown ? 'visible' : 'none');
         (EXTRA_LAYERS[name] || [name]).forEach(id => show(id, visible && !(this.is3d && id === AIRSPACE_ID)));
-        show('airspace-labels', this._showsAirspaceLabels());
+        for (const id of ['airspace-labels', 'information-labels']) show(id, this._showsAirspaceLabels());
         this._updateBase();
         this._updateNames();
     }
@@ -487,6 +496,10 @@ export class MapManager {
 
     setPoints(geoJson) {
         this._setData('points', geoJson);
+    }
+
+    setInformation(geoJson) {
+        this._setData('information', geoJson);
     }
 
     setObstacles(geoJson) {
@@ -885,7 +898,7 @@ export class MapManager {
             const name = chart.config.pdf_name;
             try {
                 let page = await this.storage.get('chart_images', name);
-                if (page?.circuits === undefined && !this.hasDisplays) page = page ? await this._addCircuits(page) : await this._getPage(name);
+                if (page?.circuitVersion !== CIRCUIT_VERSION && !this.hasDisplays) page = page ? await this._addCircuits(page) : await this._getPage(name);
                 chart.circuits = page?.circuits ? placeCircuits(page.circuits, chart.config, page.aspectRatio) : null;
             } catch (err) {
                 console.warn(`The circuits of ${chart.title} could not be read:`, err); // Again with the next start
@@ -894,10 +907,10 @@ export class MapManager {
         if (this.charts.some(chart => chart.circuits)) this.events.onChartsChange();
     }
 
-    // For charts that were converted before the app could read circuits
+    // For charts that were converted before the app could read circuits, or read them worse
     async _addCircuits(record) {
         const pdf = await this._openPdf(record.id);
-        const complete = { ...record, circuits: await readCircuits(await pdf.getPage(1)) };
+        const complete = { ...record, circuits: await readCircuits(await pdf.getPage(1)), circuitVersion: CIRCUIT_VERSION };
         pdf.destroy();
         await this.storage.put('chart_images', complete);
         return complete;
@@ -971,7 +984,7 @@ export class MapManager {
         const image = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
         const circuits = await readCircuits(page).catch(err => console.warn('The circuits could not be read:', err));
         pdf.destroy();
-        const record = { id: name, image, aspectRatio: viewport.width / viewport.height, circuits };
+        const record = { id: name, image, aspectRatio: viewport.width / viewport.height, circuits, circuitVersion: circuits === undefined ? 0 : CIRCUIT_VERSION };
         await this.storage.put('chart_images', record).catch(err => console.warn('The chart image was not stored:', err));
         return record;
     }

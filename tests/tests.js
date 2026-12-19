@@ -7,6 +7,8 @@ import { listTiles, toShapes } from './../settings/storage/coverage.js';
 import { readPhotoTime } from './../flight/papers.js';
 import { describeFoehn, findMinimumIssues, isUsualAltitude } from './../flight/advice.js';
 import { AirfieldDirectory, estimateVariation, getAvailable, getRunwayKey, parseCsv, toMorse } from './../flight/airfields.js';
+import { mergeFacts, readFacts } from './../flight/chartFacts.js';
+import { applyOfficial, describeSources, getInformationAlong, getInformationAt, informationToGeoJson, loadOfficial } from './../flight/official.js';
 import { checkRunway } from './../flight/assist.js';
 import { findCrossings, findSections, parseLimit, parseOpenAir } from './../flight/airspaces.js';
 import { computeBalance, computePlan, computeRunway, findMaintenance, findOpenPoints } from './../flight/calculations.js';
@@ -16,7 +18,7 @@ import { fitScaledChart, toSwissGrid } from './../chartGeometry.js';
 import { formatElapsed, getElapsed } from './../flight/clock.js';
 import { createGrid, interpolate } from './../flight/forecastMap.js';
 import { findCircuit, parsePlaces } from './../flight/places.js';
-import { placeCircuits } from './../chartCircuits.js';
+import { clipLine, placeCircuits } from './../chartCircuits.js';
 import { createInactiveTest, findAreas, findMarkable, getActiveSpaces, getDabs, isInDabs, saveDabs } from './../flight/activity.js';
 import { createPath, getPosition, joinCircuit, move } from './../flight/simulator.js';
 import { parseStations, parseTraffic, rateMetar } from './../flight/live.js';
@@ -342,6 +344,95 @@ test('choice of the runway', () => {
     equal(chooseRunway(FIELD, { dir: 80, speed: 10 }).ident, '09', 'into the wind');
 });
 
+// An AD INFO page as pdf.js returns it. The rows of the table are centered, some cells belong to both directions.
+const toItems = (list) => list.map(([text, x, y]) => ({ text, x, y }));
+const INFO_PAGE = [
+    ['SKYGUIDE, CH-8602', 158, 8], ['AD INFO 1', 50, 575], ['LSTT', 382, 561], ['03/26 MAR 19', 50, 9], ['AD ELEV ft 1400', 140, 541],
+    ['RWY BRG', 81, 315], ['TRUE/MAG', 81, 305], ['AVBL LEN', 176, 315], ['LDG', 187, 305], ['AVBL LEN', 230, 315], ['TKOF', 239, 305], ['SFC', 292, 305],
+    ['09', 59, 291], ['092/088', 86, 291], ['27', 59, 277], ['272/268', 86, 277], ['900 x 20', 131, 284], ['800', 189, 291], ['900', 189, 277],
+    ['Not AVBL', 239, 291], ['850', 243, 277], ['GRASS', 290, 284],
+    ['1', 61, 237], ['Betriebszeiten:', 78, 237], ['1', 231, 237], ['OPR hours:', 248, 237], ['HX', 248, 228],
+    ['2.1', 61, 200], ['Nur mit Bewilligung', 78, 200], ['2.1', 231, 200], ['Only with per-', 248, 200], ['mission.', 248, 191]
+];
+
+test('facts of the AIP charts', () => {
+    const facts = readFacts([toItems(INFO_PAGE)]);
+    equal([facts.ident, facts.issue, facts.elevation, facts.hours, facts.rules], ['LSTT', '2026-03-19', 1400, 'HX', ['Only with permission.']], 'texts');
+    equal(facts.runways, [{ ends: [{ ident: '09', heading: 92, lda: 800, tora: 0 }, { ident: '27', heading: 272, lda: 900, tora: 850 }], length: 900, width: 20, surface: 'GRASS' }], 'runway');
+    // Wrong lengths are dangerous, so a table with a gap is not used at all
+    equal(readFacts([toItems(INFO_PAGE.filter(([text]) => text !== '800'))]).runways, undefined, 'a missing length');
+    equal(readFacts([toItems(INFO_PAGE.filter(([text]) => text !== '272/268'))]).runways, undefined, 'a missing direction');
+    equal(readFacts([toItems([['Holiday photo', 10, 10]])]), null, 'another PDF');
+
+    const chart = readFacts([toItems([
+        ['SKYGUIDE, CH-8602', 158, 8], ['VISUAL APPROACH CHART', 61, 556], ['LSTT', 382, 555], ['04/26 APR 16', 60, 8], ['ELEV 1401 ft (427 m)', 172, 556],
+        ['W:', 114, 82], ['47° 18’ 00’’ N / 007° 30’ 00’’ E', 135, 82], ['ATIS (VFR)', 250, 572], ['121.105', 300, 573], ['TWR/VDF', 250, 564], ['120.105', 300, 564], ['119.700', 330, 564], ['INFO', 380, 572], ['124.700', 400, 572],
+        ['VAR 3° E 2026.5', 72, 447], ['MNM ALT for AD overflight:', 89, 155], ['4500', 187, 159], ['E1', 117, 99], ['47° 12’ 00” N / 007° 36’ 00” E', 130, 99]
+    ])]);
+    equal(chart.frequencies, [{ type: 'ATIS', mhz: 121.105 }, { type: 'TWR', mhz: 120.105 }, { type: 'TWR', mhz: 119.7 }], 'frequencies');
+    equal([chart.overflight, chart.variation, chart.points.map(p => p.ident).sort()], [4500, { value: 3, year: 2026 }, ['E1', 'W']], 'chart');
+    near(chart.points.find(p => p.ident === 'E1').lng, 7.6, 0.0001, 'reporting point');
+    const merged = mergeFacts([facts, null, chart]).get('LSTT');
+    equal([merged.elevation, merged.issue, merged.runways.length], [1401, '2026-04-16', 1], 'the newest chart counts');
+});
+
+test('grass runway with its surface below the number', () => {
+    const table = [
+        ['SKYGUIDE, CH-8602', 158, 8], ['AD INFO 1', 50, 575], ['LSTT', 381, 561], ['03/26 MAR 19', 50, 9],
+        ['RWY BRG', 81, 185], ['TRUE/MAG', 82, 176], ['LDG', 187, 175], ['TKOF', 239, 175],
+        ['05', 60, 160], ['052/049', 87, 160], ['700 x 20', 132, 152], ['670', 189, 160], ['700', 243, 160], ['ASPH', 290, 152],
+        ['23', 60, 144], ['232/229', 87, 144], ['700', 189, 144], ['670', 243, 144],
+        ['05', 60, 129], ['GRASS', 52, 119], ['052/049', 87, 124], ['550 x 30', 132, 111], ['540', 189, 124], ['550', 243, 124], ['GRASS', 287, 111],
+        ['23', 60, 104], ['GRASS', 52, 94], ['232/229', 87, 99], ['530', 189, 99], ['520', 243, 99]
+    ];
+    const { runways } = readFacts([toItems(table)]);
+    equal(runways.map(r => [r.length, r.surface, ...r.ends.map(e => [e.ident, e.lda, e.tora])]), [[700, 'ASPH', ['05', 670, 700], ['23', 700, 670]], [550, 'GRASS', ['05', 540, 550], ['23', 530, 520]]], 'both runways');
+    equal(readFacts([toItems(table.filter(([text]) => text !== '520'))]), null, 'a missing length');
+});
+
+test('circuits end at the edge of the map', () => {
+    const frame = [10, 10, 110, 110];
+    equal(clipLine([[20, 20], [50, 50]], frame), [[[20, 20], [50, 50]]], 'inside');
+    equal(clipLine([[120, 20], [150, 20]], frame), [], 'an arrow in the legend');
+    equal(clipLine([[60, 60], [160, 60]], frame), [[[60, 60], [110, 60]]], 'goes out');
+    equal(clipLine([[60, 60], [60, 130], [80, 130], [80, 60]], frame), [[[60, 60], [60, 110]], [[80, 110], [80, 60]]], 'out and in again');
+    equal(clipLine([[0, 50], [50, 50], [60, 60]], frame), [[[10, 50], [50, 50], [60, 60]]], 'comes in');
+});
+
+test('official data before collected data', () => {
+    const field = { ...structuredClone(FIELD), id: 'x', kind: 'airfield', country: 'CH', frequencies: [{ type: 'AFIS', name: '', mhz: 123.2 }, { type: 'ATIS', name: '', mhz: 121.1 }, { type: 'FIS', name: '', mhz: 124.7 }] };
+    const abroad = { ...field, ident: 'EDXX', country: 'DE' };
+    const official = { edition: 2026, airfields: [{ ident: 'LSTT', name: 'Official', lng: 8.001, lat: 47, mhz: 123.205, elevation: 1405 }, { ident: 'LSVX', name: 'Glacier', lng: 7, lat: 46, isMountain: true }], information: [], borders: [] };
+    const [found, other, glacier] = applyOfficial([field, abroad], new Map(), official);
+    equal([found.name, found.elevation, found.lng, found.frequencies.map(f => [f.type, f.mhz])], ['Official', 1405, 8.001, [['AD', 123.205], ['ATIS', 121.1]]], 'Swiss airfield');
+    equal(other, abroad, 'other countries stay');
+    equal(field.elevation, 1400, 'the original stays');
+    ok(/mountain landing/i.test(glacier.name), 'never an alternate');
+    ok(describeSources(found).isPartly, 'runways from volunteers');
+    const facts = new Map([['LSTT', { ident: 'LSTT', issue: '2026-03-19', elevation: 1406, frequencies: [{ type: 'TWR', mhz: 118.1 }], runways: [{ ends: [{ ident: '09', heading: 92, lda: 800, tora: 0 }, { ident: '27', heading: 272, lda: 900, tora: 850 }], length: 900, width: 20, surface: 'GRASS' }] }]]);
+    const [own] = applyOfficial([field], facts, official);
+    equal([own.elevation, own.frequencies.map(f => f.mhz), own.runways[0].length, own.runways[0].ends[0].tora, own.runways[0].ends[0].lng], [1406, [118.1], 900, 0, 8], 'own AIP chart');
+    ok(!describeSources(own).isPartly, 'all official');
+    facts.get('LSTT').issue = '2024-03-19';
+    equal(applyOfficial([field], facts, official)[0].elevation, 1405, 'an old chart does not replace the ICAO chart');
+});
+
+test('flight information service', async () => {
+    await loadOfficial();
+    const name = (lng, lat) => getInformationAt({ lng, lat })?.name ?? null;
+    equal([name(8.55, 47.45), name(6.1, 46.23), name(7.6, 47.5), name(7.4, 47.18), name(9.5, 48.3)], ['Zurich Information', 'Geneva Information', 'Bale Information', 'Zurich Information', null], 'places');
+    const [from, to] = [{ lng: 6.62, lat: 46.55 }, { lng: 8.86, lat: 47.2 }]; // Lausanne to Wangen-Lachen
+    const total = distance(from, to);
+    const parts = getInformationAlong(from, to, total);
+    equal(parts.map(p => p.mhz), [126.35, 124.7], 'in the order of the flight');
+    equal([parts[0].d, parts[1].d > 30 && parts[1].d < total - 30], [0, true], 'place of the change');
+    equal(getInformationAlong(to, from, total).map(p => p.mhz), [124.7, 126.35], 'way back');
+    equal(getInformationAlong(from, from, 0).map(p => p.mhz), [126.35], 'around an airfield');
+    // Each name has to be on its own side of the border
+    const labels = informationToGeoJson().features.filter(f => f.geometry.type === 'Point');
+    ok(labels.length > 10 && labels.every(f => name(...f.geometry.coordinates).replace('Information', 'Info').toUpperCase() === f.properties.name.split('\n')[0]), 'names');
+});
+
 test('circuits of a chart', () => {
     // A page of 0.2 x 0.1 degrees around the airfield
     const corners = [[7.9, 47.05], [8.1, 47.05], [8.1, 46.95], [7.9, 46.95]];
@@ -361,6 +452,11 @@ test('circuits of a chart', () => {
     const way = joinCircuit([last, turned, first], end, threshold);
     equal(way.map(l => l.points[0]), [first, downwind, last].map(l => l.points[0]), 'order and direction');
     equal(joinCircuit([last], end, threshold), null, 'a circuit with a gap');
+    // Two lines that meet close to the runway: the second one is the turn to the final
+    const place = (x, y) => ({ lng: 8 + x / 41, lat: 47 + y / 60 }); // NM
+    const around = { points: [place(0.8, 0), place(1.1, 0.4), place(0, 0.4)], altitude: 2300 };
+    const base = { points: [place(0, 0.4), place(-0.6, 0.3), place(-0.3, 0)], altitude: null };
+    equal(joinCircuit([base, around], place(0.3, 0), place(0, 0)).length, 2, 'no corner is cut');
 });
 
 test('areas that are not active', () => {

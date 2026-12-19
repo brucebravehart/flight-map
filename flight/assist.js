@@ -5,7 +5,8 @@ import { describeSurface, getAvailable, longestRunway } from './airfields.js';
 import { computeRunway } from './calculations.js';
 import { app, getAircraft, getField } from './context.js';
 import { bearing, distance, FEET, formatDirection, formatIcaoPosition, turn } from './nav.js';
-import { getContact, getCurrentPhase, getEnd, getPhaseSetup } from './phases.js';
+import { getInformationAt } from './official.js';
+import { getContact, getCurrentPhase, getEnd, getInformationStations, getPhaseSetup } from './phases.js';
 import { chooseRunway } from './performance.js';
 import { describeCircuit, describePosition, findWind, getCallsign, getNote } from './places.js';
 import { format, formatNumber, unitOf } from './../units.js';
@@ -65,7 +66,8 @@ export function getRadioCalls(flight, phase, now = {}) {
     const type = aircraft?.type ? `, ${aircraft.type}` : '';
     const { waypoint, frequencies } = getPhaseSetup(flight, phase);
     const field = getField(waypoint);
-    const station = field ? `${field.city || field.name} ${/TWR|Tower/i.test(frequencies[0]?.name || '') ? 'Tower' : ''}`.trim() : '[station]';
+    const station = field ? `${field.station || field.city || field.name} ${/TWR|Tower/i.test(frequencies[0]?.name || '') ? 'Tower' : ''}`.trim() : '[station]';
+    const information = (now.position ? getInformationAt(now.position) : getInformationStations(flight)[0])?.name || '[Station] Information';
     const altitude = now.altitude != null ? `${formatNumber('altitude', now.altitude, { step: 100 })} ${unitOf('altitude') === 'ft' ? 'feet' : 'meters'}` : '[altitude]';
     const where = now.position ? describePosition(now.position) || '[position]' : '[position]';
     const to = flight.route.at(-1);
@@ -76,7 +78,7 @@ export function getRadioCalls(flight, phase, now = {}) {
         taxi: [first, { title: 'Ready to taxi', text: `${callsign}${type}, parking [place], VFR to ${destination}, ${flight.persons} on board, information [letter], request taxi.` },
             { title: 'Ready', text: `${callsign}, holding point runway ${runway}, ready for departure.` }, { title: 'Without control', text: `${station}, ${callsign}, lining up runway ${runway}, departure direction ${destination}.` }],
         departure: [{ title: 'Leaving', text: `${callsign}, leaving the control zone via [point], ${altitude}.` }],
-        cruise: [{ title: 'Flight information', text: `[Station] Information, ${callsign}${type}, VFR from ${flight.route[0]?.name} to ${destination}, ${where}, ${altitude}, request traffic information.` },
+        cruise: [{ title: 'Flight information', text: `${information}, ${callsign}${type}, VFR from ${flight.route[0]?.name} to ${destination}, ${where}, ${altitude}, request traffic information.` },
             { title: 'Crossing', text: `${callsign}, ${where}, ${altitude}, request crossing of [airspace] from [point] to [point].` }],
         arrival: [first, { title: 'Arrival', text: `${callsign}${type}, VFR from ${flight.route[0]?.name}, ${where}, ${altitude}, information [letter], for landing.` },
             { title: 'Without control', text: `${station}, ${callsign}, ${where}, ${altitude}, joining the circuit for runway ${runway}.` }],

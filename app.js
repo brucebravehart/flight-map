@@ -12,10 +12,12 @@ import { endFlight, onGps, renderFly, renderStrip, setupFly, startFlight } from 
 import { isLive, setLive, setupLive } from './flight/live.js';
 import { renderDebrief } from './flight/log.js';
 import { closeMapCard, openMapCard } from './flight/mapCard.js';
+import { updateFacts } from './flight/chartFacts.js';
 import { loadInk, setupNotes } from './flight/notes.js';
 import { pointsToGeoJson } from './flight/neighbours.js';
 import { joinNotices } from './flight/notam.js';
 import { loadObstacles, obstaclesToGeoJson } from './flight/obstacles.js';
+import { informationToGeoJson } from './flight/official.js';
 import { FEET, formatIcaoPosition } from './flight/nav.js';
 import { pointAt } from './flight/performance.js';
 import { openChartPages } from './flight/papers.js';
@@ -148,11 +150,13 @@ try {
     await loadContext();
     await Promise.all([loadPoints(), loadNotes(), loadOwnPoints(), joinNotices()]);
     emit('data');
+    mapUI.setInformation(informationToGeoJson());
     await loadInk(storage);
     await setupFly();
     hasLoaded = true;
     setupPanel();
     if (isAfterSetup && !app.flight) showList();
+    if (!app.active) readCharts().catch(err => console.warn(err)); // Never in flight
     openRouteLink();
     if (!app.flight && !view) welcome();
     window.addEventListener('hashchange', openRouteLink);
@@ -212,6 +216,14 @@ async function explainLocation() {
         cancel: 'Close'
     });
     if (retry) gps.start();
+}
+
+// Charts that were added since the last time
+async function readCharts() {
+    if (!await updateFacts(storage) || app.active) return;
+    await app.fields.refresh(storage);
+    await loadPoints();
+    emit('data');
 }
 
 // Top of climb and top of descent, if the aircraft has the numbers

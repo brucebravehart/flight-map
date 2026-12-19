@@ -75,7 +75,7 @@ export async function openMapCard({ lng, lat }, fieldId, { pointId, webcamId, ow
             h('p', { class: 'secondary-text' }, !airfield && `${formatIcaoPosition(position)} `, ground,
                 from && `${formatDirection(bearing(from, position))}°T, ${format('distance', distance(from, position))} from you`),
             measured && h('p', {}, h('b', {}, describeMeasured(position))),
-            point && h('p', {}, point.isMandatory ? 'Compulsory reporting point' : 'Reporting point', h('small', { class: 'secondary-text' }, ' open flightmaps, not certified')),
+            point && h('p', {}, point.isMandatory ? 'Compulsory reporting point' : 'Reporting point', h('small', { class: 'secondary-text' }, point.source ? ` ${point.source}` : ' open flightmaps, not certified')),
             own?.remark && h('p', {}, own.remark),
             airfield && createFieldDetails(airfield), airfield && createNoteForm(airfield),
             charts.length > 0 && h('div', { class: 'button-row' }, charts.map(c => button(c.title, { iconName: 'chart', onClick: act(() => app.map.showChart(c.id)) }))),

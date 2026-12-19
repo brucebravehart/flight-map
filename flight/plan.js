@@ -17,6 +17,7 @@ import { findOnRoute, loadObstacles, OBSTACLE_NAMES } from './obstacles.js';
 import { searchPlaces, searchPoints } from './places.js';
 import { createRoutesCard } from './routes.js';
 import { distance, formatClock, formatDirection, formatDuration, parsePosition } from './nav.js';
+import { getInformationAlong } from './official.js';
 import { createPhaseEditor } from './phaseEditor.js';
 import { createSideViewCard, findLeastClearance } from './sideView.js';
 import { createReadyCard } from './prepare.js';
@@ -197,7 +198,8 @@ function renderRoute(root) {
     };
     const search = root.querySelector('.search') || createSearch();
     const rows = route.map((waypoint, i) => h('li', {},
-        h('span', { class: 'grow' }, h('b', {}, getLabel(waypoint)), h('small', { class: 'secondary-text' }, [waypoint.label && waypoint.name, getField(waypoint)?.name || describeWaypoint(waypoint), describeDetails(waypoint)].filter(Boolean).join(', '))),
+        h('span', { class: 'grow' }, h('b', {}, getLabel(waypoint)), h('small', { class: 'secondary-text' }, [waypoint.label && waypoint.name, getField(waypoint)?.name || describeWaypoint(waypoint), describeDetails(waypoint)].filter(Boolean).join(', ')),
+            i > 0 && createInformationLines(route[i - 1], waypoint)),
         button(`Details of ${getLabel(waypoint)}`, { className: 'quiet', iconName: 'notes', iconOnly: true, onClick: () => openWaypoint(i) }),
         i > 0 && button(`Move ${waypoint.name} up`, { className: 'quiet', iconName: 'up', iconOnly: true, onClick: () => move(i, i - 1) }),
         button(`Remove ${waypoint.name}`, { className: 'quiet', iconName: 'close', iconOnly: true, onClick: () => setRoute(route.toSpliced(i, 1)) })
@@ -223,6 +225,13 @@ function renderRoute(root) {
 function describeWaypoint({ name, lng, lat }) {
     const navaid = app.fields.all.find(f => f.kind === 'navaid' && f.ident === name && f.lng === lng && f.lat === lat);
     return navaid ? describeNavaid(navaid) : '';
+}
+
+// Who gives flight information on the way to a waypoint: "Geneva Information 126.350, after 12 NM Zurich Information 124.700"
+export const describeInformation = (list = []) => list.map(({ name, mhz, d }) => `${d ? `after ${format('distance', d)} ` : ''}${name} ${mhz.toFixed(3)}`).join(', ');
+
+function createInformationLines(from, to) {
+    return getInformationAlong(from, to, distance(from, to)).map(part => h('small', { class: 'information' }, describeInformation([part])));
 }
 
 export const describeDetails = (w) => [
@@ -414,10 +423,10 @@ export function toNavLogCsv(plan, flight = app.flight) {
     const { at } = getAltitudeProfile(flight);
     let flown = 0;
     const quote = (value) => `"${String(value).replaceAll('"', '""')}"`;
-    const rows = [['From', 'To', 'Course °T', 'Heading °M', `Distance ${unitOf('distance')}`, 'Wind', `GS ${unitOf('speed')}`, 'Time', 'ETA UTC', `Altitude ${unitOf('altitude')}`, 'Frequency', 'Remark'],
+    const rows = [['From', 'To', 'Course °T', 'Heading °M', `Distance ${unitOf('distance')}`, 'Wind', `GS ${unitOf('speed')}`, 'Time', 'ETA UTC', `Altitude ${unitOf('altitude')}`, 'Frequency', 'Flight information', 'Remark'],
         ...plan.legs.map(leg => [getLabel(leg.from), getLabel(leg.to), formatDirection(leg.course), formatDirection(leg.magneticHeading), toUnit('distance', leg.distance).toFixed(1),
             leg.wind ? formatWind(leg.wind) : '', Math.round(toUnit('speed', leg.groundSpeed)), formatDuration(leg.minutes), formatClock(leg.eta),
-            formatNumber('altitude', at(flown += leg.distance), { step: 100 }), leg.to.frequency?.toFixed(3) ?? '', leg.to.remark ?? ''])];
+            formatNumber('altitude', at(flown += leg.distance), { step: 100 }), leg.to.frequency?.toFixed(3) ?? '', describeInformation(leg.information), leg.to.remark ?? ''])];
     return `\ufeff${rows.map(row => row.map(quote).join(',')).join('\r\n')}`;
 }
 
@@ -428,7 +437,8 @@ function createNavLog(plan) {
         h('table', {},
             h('thead', {}, h('tr', {}, ['To', 'MH', unitOf('distance'), `GS ${unitOf('speed')}`, 'Time', 'ETA'].map(t => h('th', { scope: 'col' }, t)))),
             h('tbody', {}, plan.legs.map(leg => h('tr', {},
-                h('th', { scope: 'row' }, getLabel(leg.to), describeDetails(leg.to) && h('small', { class: 'leg-details' }, describeDetails(leg.to))),
+                h('th', { scope: 'row' }, getLabel(leg.to), describeDetails(leg.to) && h('small', { class: 'leg-details' }, describeDetails(leg.to)),
+                    leg.information?.length > 0 && h('small', { class: 'leg-details information' }, describeInformation(leg.information))),
                 cell(`${formatDirection(leg.magneticHeading)}°`), cell(formatNumber('distance', leg.distance)),
                 cell(formatNumber('speed', leg.groundSpeed)), cell(formatDuration(leg.minutes)), cell(formatClock(leg.eta)))))),
         button('Spreadsheet (CSV)', { iconName: 'download', onClick: () => downloadFile(`${getRouteName(app.flight)}.csv`, toNavLogCsv(plan), 'text/csv') }));

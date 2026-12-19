@@ -1,11 +1,15 @@
 // Airfields and navaids from OurAirports (public domain, updated daily). Downloaded once, then kept on the device.
+// In Switzerland official data replaces them where there is some, see official.js and chartFacts.js.
 
+import { loadFacts } from './chartFacts.js';
 import { distance, FEET } from './nav.js';
+import { applyOfficial, loadOfficial } from './official.js';
 
 const BASE_URL = 'https://davidmegginson.github.io/ourairports-data/';
 // Bytes, roughly. The server only tells the compressed size.
 const SIZES = { airports: 12.8e6, runways: 4.1e6, 'airport-frequencies': 1.3e6, navaids: 1.5e6 };
 const TOTAL_SIZE = Object.values(SIZES).reduce((a, b) => a + b);
+const MAX_VARIATION_AGE = 7; // Years
 const TYPES = { large_airport: 3, medium_airport: 2, small_airport: 1, heliport: 0, seaplane_base: 0 };
 
 export class AirfieldDirectory {
@@ -15,22 +19,46 @@ export class AirfieldDirectory {
         this.byIdent = new Map();
         this.distances = []; // See parseDistances() in neighbours.js
         this.variations = []; // See parseVariations()
+        this.facts = new Map(); // Of the pilot's AIP charts, see chartFacts.js
+        this.records = []; // As they were downloaded
     }
 
     async load(storage) {
         const [records, distances, variations] = await Promise.all(['airfields', 'distances', 'variations'].map(s => storage.getAll(s)));
-        Object.assign(this, { distances, variations });
+        Object.assign(this, { distances, variations, collected: variations });
+        await this.loadOfficial(storage);
         this._use(records);
     }
 
-    _use(records) {
+    async loadOfficial(storage) {
+        const [facts] = await Promise.all([loadFacts(storage), loadOfficial()]);
+        this.facts = facts;
+    }
+
+    // After new charts have been read
+    async refresh(storage) {
+        await this.loadOfficial(storage);
+        this._use(this.records);
+    }
+
+    _use(downloaded) {
+        this.records = downloaded;
+        const records = downloaded.length ? applyOfficial(downloaded, this.facts) : [];
         this.all = records;
         this.landable = records.filter(r => r.kind === 'airfield' && !r.isHeliport && !/mountain landing/i.test(r.name));
         this.byIdent = new Map(records.filter(r => r.kind === 'airfield').map(r => [r.ident, r]));
         // { tora, lda } in m. 0 means that a runway can't be used in this direction.
         for (const { id, ends } of this.distances) {
-            for (const end of this.byIdent.get(id)?.runways.flatMap(r => r.ends) || []) Object.assign(end, ends[getRunwayKey(end.ident)]);
+            const field = this.byIdent.get(id);
+            if (field?.sources?.runways) continue; // Those of the AIP count
+            for (const end of field?.runways.flatMap(r => r.ends) || []) Object.assign(end, ends[getRunwayKey(end.ident)]);
         }
+        // The variation is printed on the charts too
+        const printed = [...this.facts.values()].filter(f => f.variation?.year >= new Date().getFullYear() - MAX_VARIATION_AGE && this.byIdent.has(f.ident)).map(({ ident, variation }) => {
+            const { lng, lat } = this.byIdent.get(ident);
+            return { change: this.collected?.find(v => v.id === ident)?.change ?? null, id: ident, lng, lat, ...variation };
+        });
+        this.variations = [...(this.collected || this.variations).filter(v => !printed.some(p => p.id === v.id)), ...printed];
     }
 
     get isEmpty() {
@@ -115,6 +143,7 @@ export class AirfieldDirectory {
         const list = [...records.values()];
         await storage.replaceAll('airfields', list);
         localStorage.setItem('flighttrack_airfields_date', new Date().toISOString());
+        await this.loadOfficial(storage);
         this._use(list);
     }
 
@@ -186,7 +215,7 @@ export const getRunwayKey = (ident) => ident.trim().toUpperCase().replace(/^\d(?
  */
 export function getAvailable(end, runway, isTakeoff) {
     const declared = isTakeoff ? end?.tora : end?.lda;
-    // Both sources are made by volunteers. If they don't agree, the shorter one counts.
+    // Outside the AIP both sources are made by volunteers. If they don't agree, the shorter one counts.
     return declared != null && (!runway.length || declared <= runway.length * 1.03) ? { length: declared, isDeclared: true } : { length: runway.length, isDeclared: false };
 }
 

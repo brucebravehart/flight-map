@@ -8,10 +8,12 @@ import { buildFlightPlanText, computePlan, OFFICIAL_CHECKS } from './calculation
 import { app, emit, events, getField, updateFlight } from './context.js';
 import { coldAirError, formatClock, sunTimes, windComponents } from './nav.js';
 import { createNoticesCard } from './notam.js';
+import { describeSources } from './official.js';
 import { openForecast } from './placeForecast.js';
 import { createWebcamCard, getNote } from './places.js';
 import { format, formatNumber } from './../units.js';
 import { createTasksCard } from './tasks.js';
+import { t } from './../translate.js';
 import { describeWeatherIssues, fetchForecast, fetchMetars, fetchTafs, formatVisibility, formatWind, splitTaf } from './weather.js';
 
 // Only worth a line when it is more than the usual tolerance
@@ -195,9 +197,29 @@ export function createFieldDetails(airfield, wind) {
                     `${end.ident}: ${headwind < -0.5 ? 'tailwind' : 'headwind'} ${format('speed', Math.abs(headwind))}, crosswind ${format('speed', Math.abs(crosswind))}`);
             })))),
         airfield.frequencies.length > 0 && h('p', {}, airfield.frequencies.map(f => `${f.name || f.type} ${f.mhz.toFixed(3)}`).join(', ')),
+        ...createFacts(airfield.aip),
         airfield.link && h('a', { href: /^https?:/.test(airfield.link) ? airfield.link : `https://${airfield.link}`, target: '_blank', rel: 'noopener' }, 'Website'),
-        h('p', { class: 'small secondary-text' }, 'From OurAirports, TORA and LDA from open flightmaps. Not official, check the AIP.')
+        createSources(airfield)
     ];
+}
+
+// What else the AIP charts of the pilot say
+function createFacts(aip) {
+    if (!aip) return [];
+    const { isPpr, overflight, hours, phone, fuel, rules } = aip;
+    return [
+        (isPpr || overflight) && h('p', {}, [isPpr && t('Prior permission required (PPR).'), overflight && `To fly over it: at least ${format('altitude', overflight)}.`].filter(Boolean).join(' ')),
+        hours && h('p', {}, `Operating hours: ${hours}`),
+        fuel && h('p', {}, `Fuel: ${fuel}`),
+        phone && h('p', {}, h('a', { href: `tel:${phone.replace('(0)', '').replaceAll(' ', '')}` }, phone)),
+        rules?.length > 0 && h('details', {}, h('summary', {}, 'Local rules'), h('ul', { class: 'plain-list' }, rules.map(r => h('li', {}, r))))
+    ].filter(Boolean);
+}
+
+function createSources(airfield) {
+    const { official, isPartly } = describeSources(airfield);
+    return h('p', { class: 'small secondary-text' }, official.length > 0 && `${official.join('. ')}. `,
+        isPartly && t(official.length ? 'The rest is from volunteers (OurAirports, open flightmaps), check it with the AIP.' : 'From OurAirports, TORA and LDA from open flightmaps. Not official, check the AIP.'));
 }
 
 function renderFiling(root) {

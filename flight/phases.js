@@ -5,12 +5,13 @@
 import { getChartCorners } from './../chartGeometry.js';
 import { app, getAircraft, getField } from './context.js';
 import { distance, isInside, samplePath } from './nav.js';
+import { getInformationAlong, RADIO } from './official.js';
 
 // OurAirports has many spellings for the type of a frequency
 const KINDS = [
     ['ATIS', /^ATIS/i], ['DEL', /^(DEL|CLD|CLR)/i], ['GND', /^(GND|GRN|GROUND|RMP|APRON)/i], ['TWR', /^(TWR|TOWER)/i],
-    ['APP', /^(APP|APCH|ARR|A\/D|RAD\/APP)/i], ['DEP', /^DEP/i], ['FIS', /^FIS/i],
-    ['RADIO', /^(AFIS|INFO|RADIO|RDO|RAD$|CTAF|UNIC|A\/G|A\/A|AG$|AD$|AAS|AERODROME|SAFETY ?COM|AIR TO AIR)/i]
+    ['APP', /^(APP|APCH|ARR|A\/D|RAD\/APP|TERMINAL)/i], ['DEP', /^DEP/i], ['FIS', /^FIS/i],
+    ['RADIO', RADIO]
 ];
 const kindOf = ({ type }) => KINDS.find(([, pattern]) => pattern.test(type))?.[0] ?? null;
 const CONTACT = ['TWR', 'RADIO'];
@@ -95,6 +96,15 @@ function suggestFrequencies(airfield, kinds, hasFallback = true) {
 // Who to call at an airfield
 export const getContact = (airfield) => suggestFrequencies(airfield, CONTACT)[0] || null;
 
+/**
+ * The flight information service along the route: Zurich, Geneva or Basel, in the order of the flight
+ * @returns {Array} [{ name, mhz }]
+ */
+export function getInformationStations({ route }) {
+    const all = route.length > 1 ? route.slice(1).flatMap((to, i) => getInformationAlong(route[i], to, distance(route[i], to))) : [];
+    return [...new Map(all.map(({ name, mhz }) => [name, { name, mhz }])).values()];
+}
+
 // Flight information, and the towers close to the route. They own the control zones.
 let along = { key: null, frequencies: [] };
 function suggestAlongRoute(flight) {
@@ -107,7 +117,8 @@ function suggestAlongRoute(flight) {
             if (d < 8 && !ends.some(w => w?.name === airfield.ident)) found.set(airfield.ident, airfield);
         }
     }
-    const list = [...ends.map(getField).filter(Boolean).flatMap(f => suggestFrequencies(f, ['FIS'], false)), ...[...found.values()].slice(0, 4).flatMap(f => suggestFrequencies(f, ['TWR']))];
+    const information = getInformationStations(flight);
+    const list = [...information, ...ends.map(getField).filter(Boolean).flatMap(f => suggestFrequencies(f, ['FIS'], false)), ...[...found.values()].slice(0, 4).flatMap(f => suggestFrequencies(f, ['TWR']))];
     along = { key, frequencies: [...new Map(list.map(f => [f.mhz, f])).values()] };
     return along.frequencies;
 }
