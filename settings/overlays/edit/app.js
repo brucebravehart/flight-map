@@ -2,8 +2,8 @@ import { StorageManager } from './../../../storageManager.js';
 import {
     fitChart, fitSwissChart, fromMercator, getGridCorners, getManualCorners, toMercator
 } from './../../../chartGeometry.js';
-import { detectSwissChart } from './chartDetection.js';
-import { chartTitle, perFrame, toast } from './../../../ui.js';
+import { matchRunway, mergeRunways, readChart } from './chartDetection.js';
+import { button, chartTitle, h, perFrame, toast } from './../../../ui.js';
 
 const storage = new StorageManager();
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
@@ -18,16 +18,26 @@ const LAYER_ID = 'overlay-preview-layer';
 const CHART_ID = 'chart-page';
 const RENDER_SIZE = 2500; // Longer page side in pixels, sharp enough to hit landmarks exactly
 const CHART_PANE_SIZE = 0.01; // Longer page side in the chart pane, in Mercator units
+const RUNWAY_ZOOM = 14; // The runway fills the pane, and the map tiles contain all of it
+const SURROUNDINGS_ZOOM = 11.5; // About what an approach chart shows
+const MAP_SOURCE = 'openmaptiles';
+const AERIAL_ID = 'aerial';
+const AERIAL = {
+    type: 'raster', tiles: ['https://wmts.geo.admin.ch/1.0.0/ch.swisstopo.swissimage/default/current/3857/{z}/{x}/{y}.jpeg'],
+    tileSize: 256, maxzoom: 19, bounds: [5.8, 45.7, 10.6, 47.95]
+};
 
 // Placement state
-let mode = 'match'; // 'auto': from the printed coordinates, 'match': from landmarks, 'manual': from map center and sliders
+let mode = 'match'; // 'auto': from what is printed on the chart, 'match': from landmarks, 'manual': from map center and sliders
 let swissChart = null; // Printed scale and position, see chartDetection.js
+let runwayPoints = null; // Both ends of the runway on an airfield sheet, as landmarks
 let hasSavedPlacement = false; // Keep the mode of a saved overlay instead of choosing the best one
 let placement = null; // Manual values { center, scale, orientation }, null until the chart is placed
 let points = []; // Matched landmarks: { page: [x, y], map: [lng, lat] }, the last one may miss one side
 let pageAspectRatio = 1; // Page width / height
 let pageLoaded = false;
 let markers = [];
+let isAerial = false;
 let side = 'map'; // The side shown on phones: 'chart' or 'map'
 
 const $ = (id) => document.getElementById(id);
@@ -59,6 +69,12 @@ const chart = new maplibregl.Map({
     renderWorldCopies: false
 });
 for (const m of [map, chart]) m.touchZoomRotate.disableRotation();
+
+const hints = { chart: h('div', { class: 'pane-hint', hidden: true }), map: h('div', { class: 'pane-hint', hidden: true }) };
+const aerialButton = button('Aerial photo', { className: 'aerial-btn' });
+aerialButton.setAttribute('aria-pressed', 'false');
+$('chart').append(hints.chart);
+$('map').append(hints.map, aerialButton);
 
 // 'load' would wait for the tiles, which may never come without a connection
 const loaded = (m) => new Promise(resolve => m.once('style.load', resolve));
@@ -106,9 +122,9 @@ async function loadChart() {
     canvas.width = viewport.width;
     canvas.height = viewport.height;
     await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
-    const detected = await detectSwissChart(page).catch((err) => {
-        console.warn('Could not read the printed coordinates:', err);
-        return null;
+    const printed = await readChart(page).catch((err) => {
+        console.warn('Could not read the chart:', err);
+        return { idents: [], position: null, swiss: null, runway: null };
     });
 
     const url = canvas.toDataURL('image/png');
@@ -125,16 +141,48 @@ async function loadChart() {
         type: 'raster',
         source: SOURCE_ID,
         layout: { visibility: 'none' },
-        paint: { 'raster-opacity': 0.5 }
+        paint: { 'raster-opacity': 0.5, 'raster-fade-duration': 0 }
     });
-    swissChart = detected;
-    if (!swissChart?.grid && mode === 'auto') mode = 'match';
-    if (!hasSavedPlacement) mode = swissChart?.grid ? 'auto' : 'match';
-    side = mode === 'match' ? 'chart' : 'map';
+    map.addSource(AERIAL_ID, AERIAL);
+    map.addLayer({ id: AERIAL_ID, type: 'raster', source: AERIAL_ID, layout: { visibility: 'none' }, paint: { 'raster-fade-duration': 0 } }, LAYER_ID);
+    swissChart = printed.swiss;
     update(); // Gives the panes their final size, before a placement depends on the map center
+    await goToAirfield(printed);
+    if (!canPlaceAlone() && mode === 'auto') mode = 'match';
+    if (!hasSavedPlacement) mode = canPlaceAlone() ? 'auto' : 'match';
+    side = mode === 'match' ? 'chart' : 'map';
+    update();
     pageLoaded = true;
     showPlacement();
     update();
+}
+
+/**
+ * Starts where the chart belongs. An airfield sheet is placed with its runway, if that is found on the map.
+ */
+async function goToAirfield({ idents, position, swiss, runway }) {
+    if (swiss?.grid) return;
+    let field = null;
+    for (const ident of [...targetPdfName.toUpperCase().split(/[^A-Z]+/).filter(part => part.length === 4), ...idents]) {
+        field ||= await storage.get('airfields', ident).catch(() => null);
+    }
+    const center = position || (field && [field.lng, field.lat]);
+    if (!center) return;
+    map.jumpTo({ center, zoom: runway ? RUNWAY_ZOOM : SURROUNDINGS_ZOOM });
+    if (!runway) return;
+    // Without a connection the map stays empty, then the stored airfields have to be enough. They are less accurate.
+    await Promise.race([map.once('idle'), new Promise(resolve => setTimeout(resolve, 6000))]);
+    const lines = !map.getSource(MAP_SOURCE) ? [] : map.querySourceFeatures(MAP_SOURCE, { sourceLayer: 'aeroway', filter: ['==', ['get', 'class'], 'runway'] })
+        .flatMap(({ geometry: { type, coordinates } }) => (type === 'LineString' ? [coordinates] : type === 'MultiLineString' ? coordinates : []));
+    const known = (field?.runways || []).map(({ ends }) => ends.map(e => [e.lng, e.lat])).filter(ends => ends.length === 2 && ends.flat().every(Number.isFinite));
+    runwayPoints = matchRunway(runway, mergeRunways(lines), center) || matchRunway(runway, known, center);
+}
+
+const canPlaceAlone = () => Boolean(swissChart?.grid || runwayPoints);
+
+function getAutoCorners() {
+    if (swissChart?.grid) return getGridCorners(swissChart.grid);
+    return runwayPoints && fitChart(runwayPoints, pageAspectRatio).corners;
 }
 
 // Chart pane position <-> fraction of the page
@@ -165,8 +213,9 @@ function getFit() {
 }
 
 function getCorners() {
-    if (mode === 'auto') return swissChart?.grid && getGridCorners(swissChart.grid);
-    if (mode === 'match') return getFit()?.corners;
+    if (mode === 'auto') return getAutoCorners();
+    // Until the landmarks are enough, the automatic placement shows about where the chart belongs
+    if (mode === 'match') return getFit()?.corners ?? getAutoCorners();
     return placement && getManualCorners(placement, pageAspectRatio);
 }
 
@@ -185,10 +234,37 @@ function addLandmark(target, position) {
     if (mode !== 'match' || !pageLoaded) return;
     if (target === 'page' && position.some(v => v < 0 || v > 1)) return; // Next to the page
     if (!points.length || isComplete(points.at(-1))) points.push({});
-    points.at(-1)[target] = position;
-    // Phones show one side at a time, so switch to the one that is missing
-    if (!isComplete(points.at(-1))) side = target === 'page' ? 'map' : 'chart';
+    const point = points.at(-1);
+    point[target] = position;
+    if (!isComplete(point)) {
+        showCounterpart(point);
+        side = target === 'page' ? 'map' : 'chart'; // Phones show one side at a time
+    }
     update();
+}
+
+// Once the chart is about in place, the other side moves to where the same spot should be, equally large
+function showCounterpart({ page, map: place }) {
+    const corners = getCorners()?.map(toMercator);
+    if (!corners) return;
+    const [[x0, y0], [x1, y1], , [x3, y3]] = corners;
+    const [ux, uy, vx, vy] = [x1 - x0, y1 - y0, x3 - x0, y3 - y0];
+    const larger = Math.log2(pageUnit()[1] / Math.hypot(vx, vy)); // Zoom steps between chart and map
+    if (page) {
+        const center = fromMercator([x0 + page[0] * ux + page[1] * vx, y0 + page[0] * uy + page[1] * vy]);
+        map.easeTo({ center, zoom: Math.min(18, Math.max(map.getZoom(), chart.getZoom() + larger)), duration: 500 });
+    } else {
+        const [x, y] = toMercator(place);
+        const area = ux * vy - uy * vx;
+        const spot = [((x - x0) * vy - (y - y0) * vx) / area, ((y - y0) * ux - (x - x0) * uy) / area];
+        chart.easeTo({ center: fromPage(spot.map(v => Math.min(1, Math.max(0, v)))), zoom: Math.max(chart.getZoom(), map.getZoom() - larger), duration: 500 });
+    }
+}
+
+// Both sides show the landmark in the middle
+function showLandmark({ page, map: place }) {
+    if (page) chart.easeTo({ center: fromPage(page), duration: 400 });
+    if (place) map.easeTo({ center: place, zoom: Math.max(map.getZoom(), 14), duration: 400 });
 }
 
 /**
@@ -205,7 +281,7 @@ function update() {
         $(`mode-${name}`).setAttribute('aria-pressed', mode === name);
         $(`${name}-controls`).classList.toggle('hidden', mode !== name);
     }
-    $('mode-auto').classList.toggle('hidden', !swissChart?.grid);
+    $('mode-auto').classList.toggle('hidden', !canPlaceAlone());
     if ($('chart').classList.toggle('hidden', !needsChart) !== update.wasHidden) {
         update.wasHidden = !needsChart;
         map.resize();
@@ -224,11 +300,10 @@ function drawMarkers() {
     points.forEach((point, i) => {
         for (const [side, target] of [['page', chart], ['map', map]]) {
             if (!point[side]) continue;
-            const element = document.createElement('div');
-            element.className = isComplete(point) ? 'landmark' : 'landmark pending';
-            element.innerHTML = `<span>${i + 1}</span>`;
+            // The ring is on the spot, the number below is the handle. So the finger doesn't cover what it aims at.
+            const element = h('div', { class: isComplete(point) ? 'landmark' : 'landmark pending' }, h('span', {}, String(i + 1)));
             element.addEventListener('click', (e) => e.stopPropagation()); // Not a new landmark
-            const marker = new maplibregl.Marker({ element, draggable: true })
+            const marker = new maplibregl.Marker({ element, draggable: true, anchor: 'top', offset: [0, -16] })
                 .setLngLat(side === 'page' ? fromPage(point.page) : point.map)
                 .addTo(target);
             marker.on('drag', () => {
@@ -240,6 +315,41 @@ function drawMarkers() {
             markers.push(marker);
         }
     });
+}
+
+// What to do next, right where it has to be done
+function showHints() {
+    const isMatching = mode === 'match' && pageLoaded;
+    const last = points.at(-1);
+    const pending = last && !isComplete(last) ? last : null;
+    const texts = {
+        chart: !pending ? 'Tap a spot you also find on the map' : pending.page ? null : 'Now tap the same spot here',
+        map: pending?.page ? 'Now tap the same spot here' : null
+    };
+    for (const [name, text] of Object.entries(texts)) {
+        $(name).classList.toggle('is-next', isMatching && Boolean(text));
+        hints[name].hidden = !isMatching || !text;
+        hints[name].replaceChildren(h('b', {}, String(pending ? points.length : points.length + 1)), h('span', {}, text || ''));
+    }
+}
+
+function showLandmarks(fit) {
+    const complete = points.filter(isComplete);
+    // Two landmarks always fit exactly, so the distances only say something from the third one on
+    const errors = complete.length > 2 || fit?.grid && complete.length > 1 ? fit?.errors : null;
+    const limit = errors && getPageHeight(fit.corners) / 150; // About 1.5 mm on paper
+    $('landmark-list').replaceChildren(...points.map((point, i) => {
+        const error = errors?.[complete.indexOf(point)];
+        const text = !isComplete(point) ? (point.page ? 'Tap it on the map' : 'Tap it on the chart') : error === undefined ? 'Set' : `${Math.round(error)} m off`;
+        return h('li', { class: error > limit ? 'is-off' : '' },
+            h('button', { type: 'button', class: 'landmark-row', onclick: () => showLandmark(point) }, h('b', {}, String(i + 1)), h('span', {}, text)),
+            button(`Delete landmark ${i + 1}`, { className: 'quiet', iconName: 'trash', iconOnly: true, onClick: () => { points.splice(i, 1); update(); } }));
+    }));
+}
+
+function getPageHeight(corners) {
+    const [a, b] = [corners[0], corners[3]];
+    return Math.hypot((a[0] - b[0]) * Math.cos((a[1] * Math.PI) / 180), a[1] - b[1]) * 111200;
 }
 
 function drawOverlay() {
@@ -258,35 +368,28 @@ function drawOverlay() {
         $('val-rotate').textContent = `${placement.orientation.toFixed(1)}°`;
     }
     $('match-status').textContent = describeMatch(fit);
-    if (swissChart) {
-        $('auto-status').textContent = "Placed automatically from the chart's Swiss grid " +
-            `(1:${swissChart.scale.toLocaleString('de-CH')}). Check that the runways line up, then save.`;
-    }
-    $('undo-point-btn').disabled = $('clear-points-btn').disabled = !points.length;
+    showLandmarks(fit);
+    showHints();
+    $('auto-status').textContent = swissChart?.grid
+        ? `Placed with the Swiss grid printed on the chart (1:${swissChart.scale.toLocaleString('de-CH')}). Check that the runways line up, then save.`
+        : 'Placed with the runway: both ends are on the real runway. Check it, then save.';
+    $('compare').hidden = !getCorners();
+    $('clear-points-btn').hidden = points.length < 2;
     $('save-config-btn').disabled = !pageLoaded || (mode === 'match' && !fit);
 }
 
 function describeMatch(fit) {
-    const pending = points.length && !isComplete(points.at(-1)) ? points.at(-1) : null;
-    if (pending) return `Now tap landmark ${points.length} on the ${pending.page ? 'map' : 'chart'}.`;
-    if (!points.length && swissChart) {
-        return 'Tap the end of the runway on the chart, then the same end on the map. The rest is calculated from the scale.';
+    const complete = points.filter(isComplete).length;
+    if (!complete) {
+        return swissChart
+            ? 'One landmark is enough for this chart, its scale is known. The best one is the end of a runway.'
+            : 'Tap the same spot on the chart and on the map. Runway ends and road crossings are good. Two spots place the chart, choose them far apart.';
     }
-    if (!points.length) {
-        return 'Tap a landmark on the chart, then the same spot on the map. Good landmarks are runway ends, ' +
-            'river bends and road crossings. Choose them far apart and zoom in first.';
-    }
-    if (points.length === 1 && fit) {
-        return `Chart placed with one landmark and the printed scale (Swiss grid, 1:${swissChart.scale}). Add more to check it.`;
-    }
-    if (points.length === 1) return 'Landmark 1 set. Add a second one, far away from the first.';
-    if (!fit) return 'These landmarks are too close together. Add one further away.';
-    if (points.length === 2 && !fit.grid) return 'Chart placed. Add a third landmark to check the accuracy.';
-
+    if (!fit) return complete === 1 ? 'One more landmark places the chart. Choose it far away from the first.' : 'These landmarks are too close together. Add one further away.';
+    if (complete < 3 && !fit.grid || complete === 1) return 'Chart placed. Save it, or add another landmark to check how well it fits.';
     const worst = Math.max(...fit.errors);
-    const average = fit.errors.reduce((sum, e) => sum + e, 0) / fit.errors.length;
-    return `${points.length} landmarks, off by ${Math.round(average)} m on average. ` +
-        `Landmark ${fit.errors.indexOf(worst) + 1} is the worst with ${Math.round(worst)} m. Drag a landmark to correct it.`;
+    const isGood = worst <= getPageHeight(fit.corners) / 150;
+    return isGood ? 'The landmarks fit well.' : `Landmark ${fit.errors.indexOf(worst) + 1} doesn't fit the others. Move its pins to the same spot, or delete it.`;
 }
 
 function showPlacement() {
@@ -306,6 +409,8 @@ function showPlacement() {
 
 function setMode(newMode) {
     mode = newMode;
+    // Continues with the runway instead of starting again
+    if (mode === 'match' && !points.length && runwayPoints) points = structuredClone(runwayPoints);
     side = mode === 'match' ? 'chart' : 'map';
     if (mode === 'manual' && pageLoaded) {
         // The chart follows the map center, so center the map on it first
@@ -313,6 +418,7 @@ function setMode(newMode) {
         map.jumpTo({ center: placement.center });
     }
     update();
+    if (mode !== 'manual' && pageLoaded) showPlacement(); // The map has another size now
 }
 
 $('mode-auto').addEventListener('click', () => setMode('auto'));
@@ -321,7 +427,16 @@ $('mode-manual').addEventListener('click', () => setMode('manual'));
 for (const name of ['chart', 'map']) {
     $(`side-${name}`).addEventListener('click', () => { side = name; update(); });
 }
-$('undo-point-btn').addEventListener('click', () => { points.pop(); update(); });
+$('correct-btn').addEventListener('click', () => setMode('match'));
+$('slider-opacity').addEventListener('input', (e) => {
+    if (pageLoaded) map.setPaintProperty(LAYER_ID, 'raster-opacity', Number(e.target.value));
+});
+aerialButton.addEventListener('click', () => {
+    if (!map.getLayer(AERIAL_ID)) return;
+    isAerial = !isAerial;
+    aerialButton.setAttribute('aria-pressed', String(isAerial));
+    map.setLayoutProperty(AERIAL_ID, 'visibility', isAerial ? 'visible' : 'none');
+});
 $('clear-points-btn').addEventListener('click', () => { points = []; update(); });
 sliderScale.addEventListener('input', () => {
     if (!placement) return;
@@ -337,7 +452,8 @@ sliderRotate.addEventListener('input', () => {
 $('save-config-btn').addEventListener('click', async () => {
     const record = { configId: targetConfigId, pdf_name: targetPdfName, ...placement };
     if (mode === 'match') record.points = points.filter(isComplete);
-    const grid = mode === 'auto' ? swissChart.grid : mode === 'match' && getFit().grid;
+    else if (mode === 'auto' && runwayPoints) record.points = runwayPoints;
+    const grid = mode === 'auto' ? swissChart?.grid : mode === 'match' && getFit().grid;
     if (grid) record.grid = grid;
     try {
         await storage.saveChartConfig(record);

@@ -68,37 +68,94 @@ body { display: flex; }
 #chart { background: #64748b; }
 .side-switch { display: none; }
 
-/* Larger than the visible ring, so a finger can grab it */
+/* The side where the next tap belongs */
+.pane.is-next::after { content: ""; position: absolute; inset: 0; z-index: 3; border: 3px solid var(--accent); pointer-events: none; }
+
+.pane-hint {
+  position: absolute;
+  top: calc(12px + var(--safe-top));
+  left: 50%;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  max-width: calc(100% - 24px);
+  padding: 8px 14px 8px 8px;
+  border-radius: 24px;
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: var(--shadow);
+  font: 600 15px/1.3 var(--font);
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
+.pane-hint[hidden] { display: none; }
+
+.pane-hint b,
+.landmark-row b {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 14px;
+}
+
+.aerial-btn { position: absolute; right: 12px; bottom: calc(12px + var(--safe-bottom)); z-index: 4; box-shadow: var(--shadow); }
+.aerial-btn[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
+
+/* Ring on the exact spot, and the number as a handle below it */
 .landmark {
   width: 48px;
-  height: 48px;
+  height: 92px;
   cursor: grab;
   touch-action: none;
 }
 
-/* Small center dot, so the number doesn't hide the exact spot */
 .landmark::before {
   content: "";
   position: absolute;
-  inset: 8px;
+  top: 0;
+  left: 8px;
+  width: 32px;
+  height: 32px;
   border: 2px solid var(--danger-fill);
   border-radius: 50%;
   background: radial-gradient(circle, var(--danger-fill) 0 2px, transparent 2.5px);
+  box-shadow: 0 0 0 1px #fff, inset 0 0 0 1px #fff;
 }
 
+.landmark::after { content: ""; position: absolute; top: 32px; left: 23px; width: 2px; height: 24px; background: var(--danger-fill); box-shadow: 0 0 0 1px #fff; }
 .landmark.pending::before { border-style: dashed; }
 
 .landmark span {
   position: absolute;
-  top: -4px;
-  left: 32px;
-  padding: 0 6px;
-  border-radius: 10px;
+  top: 54px;
+  left: 5px;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border: 2px solid #fff;
+  border-radius: 50%;
   background: var(--danger-fill);
   color: #fff;
-  font-size: 13px;
-  font-weight: 600;
+  font-size: 16px;
+  font-weight: 700;
 }
+
+.landmark-list { margin: 12px 0 0; padding: 0; list-style: none; }
+.landmark-list li { display: flex; align-items: center; gap: 8px; border-top: 1px solid var(--border); }
+.landmark-list .btn { flex: 0 0 auto; }
+.landmark-row { display: flex; flex: 1; align-items: center; gap: 12px; min-height: var(--tap); padding: 0; border: 0; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.landmark-row b { background: var(--danger-fill); color: #fff; }
+.landmark-list .is-off span { color: var(--warn); font-weight: 600; }
+#compare input { width: 100%; }
 
 /* Upright: controls below the map, within reach of the thumb */
 @media (orientation: portrait), (max-width: 700px) {
@@ -113,6 +170,10 @@ body { display: flex; }
   .workspace[data-side="map"] > #chart,
   .workspace[data-side="chart"] > #map { visibility: hidden; }
   .workspace[data-side="chart"] > #map .maplibregl-control-container { display: none; }
+
+  .pane-hint { top: calc(72px + var(--safe-top)); }
+  .workspace[data-side="map"] > #chart *,
+  .workspace[data-side="chart"] > #map * { visibility: hidden; }
 
   .side-switch {
     position: absolute;

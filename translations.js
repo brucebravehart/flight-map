@@ -2,6 +2,13 @@
 
 export const TEXTS = [
     ['Closer', 'Näher', 'Plus près', 'Più vicino'], ['Further away', 'Weiter weg', 'Plus loin', 'Più lontano'],
+    // Placing a chart
+    ['Landmarks', 'Punkte', 'Repères', 'Punti'], ['Manual', 'Von Hand', 'Manuel', 'Manuale'],
+    ['Tap a spot you also find on the map', 'Tippe auf eine Stelle, die du auch auf der Karte findest', 'Touchez un endroit visible aussi sur la carte', 'Tocca un punto che trovi anche sulla mappa'],
+    ['Now tap the same spot here', 'Tippe jetzt hier auf dieselbe Stelle', 'Touchez le même endroit ici', 'Ora tocca qui lo stesso punto'],
+    ['Aerial photo', 'Luftbild', 'Photo aérienne', 'Foto aerea'], ['Correct with landmarks', 'Mit Punkten korrigieren', 'Corriger avec des repères', 'Correggi con i punti'],
+    ['Chart on the map', 'Blatt auf der Karte', 'Fiche sur la carte', 'Scheda sulla mappa'], ['Delete all landmarks', 'Alle Punkte löschen', 'Supprimer tous les repères', 'Elimina tutti i punti'],
+    ['Tap it on the map', 'Auf der Karte antippen', 'À toucher sur la carte', 'Toccalo sulla mappa'], ['Tap it on the chart', 'Auf dem Blatt antippen', 'À toucher sur la fiche', 'Toccalo sulla scheda'],
     // Map and menu
     ['Credits', 'Quellen', 'Sources', 'Fonti'], ['Base map', 'Grundkarte', 'Carte de base', 'Mappa di base'],
     ['Plan', 'Planen', 'Planifier', 'Pianifica'], ['Brief', 'Briefing', 'Briefing', 'Briefing'], ['Preflight', 'Vorflug', 'Prévol', 'Prevolo'],

@@ -30,7 +30,7 @@ This is both a website and Progressive Web-App (PWA) to plan and execute flights
 - Reset that deletes all data on the device
 - Open Source Vector Map
 - GPS Tracking
-- Adding Charts to the app in PDF Format
+- Adding Charts to the app in PDF Format. Swiss approach, area and airfield charts are placed on the map automatically, others with two landmarks
 - Offline Capability
 - Automatic Update System
 - No Force-Updates

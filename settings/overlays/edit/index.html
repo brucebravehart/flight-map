@@ -27,14 +27,13 @@
 
             <div id="auto-controls">
                 <p id="auto-status"></p>
+                <div class="button-row"><button id="correct-btn" class="btn" type="button">Correct with landmarks</button></div>
             </div>
 
             <div id="match-controls">
                 <p id="match-status" role="status"></p>
-                <div class="button-row">
-                    <button id="undo-point-btn" class="btn" type="button">Undo last</button>
-                    <button id="clear-points-btn" class="btn" type="button">Clear all</button>
-                </div>
+                <ul id="landmark-list" class="landmark-list"></ul>
+                <button id="clear-points-btn" class="btn quiet" type="button" hidden>Delete all landmarks</button>
             </div>
 
             <div id="manual-controls">
@@ -43,6 +42,11 @@
                 <input type="range" id="slider-scale" min="0.001" max="0.5" step="0.0001" value="0.015">
                 <label for="slider-rotate">Rotation <span id="val-rotate" class="secondary-text">0.0°</span></label>
                 <input type="range" id="slider-rotate" min="-180" max="180" step="0.1" value="0">
+            </div>
+
+            <div id="compare">
+                <label for="slider-opacity">Chart on the map</label>
+                <input type="range" id="slider-opacity" min="0" max="1" step="0.05" value="0.5">
             </div>
         </div>
 

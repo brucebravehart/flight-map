@@ -1,6 +1,7 @@
 // Tests of everything that calculates or reads data. Open tests/index.html on a local server, or let GitHub run them
 // before every deployment. They need no connection and don't touch the stored flights.
 
+import { matchRunway, mergeRunways } from './../settings/overlays/edit/chartDetection.js';
 import { readPhotoTime } from './../flight/papers.js';
 import { describeFoehn, findMinimumIssues } from './../flight/advice.js';
 import { AirfieldDirectory, parseCsv } from './../flight/airfields.js';
@@ -125,6 +126,20 @@ test('shapes for the 3D view', () => {
     const heights = solids.data.filter((_, i) => i % 7 === 2);
     equal([Math.min(...heights), Math.max(...heights)], [500, 1500], 'from the lower to the upper limit');
     equal([solids.data.length % 21, lines.data.length % 84], [0, 0], 'complete triangles');
+});
+
+test('runway of an airfield sheet', () => {
+    const [w, e] = [[7.41143, 47.17985], [7.42345, 47.18355]]; // Grenchen 06/24, 1000 m
+    const cut = (k) => [w[0] + (e[0] - w[0]) * k, w[1] + (e[1] - w[1]) * k];
+    const grass = [[7.41212, 47.17927], [7.42053, 47.18187]]; // Parallel, 700 m
+    // Cut at the border of a map tile, with an overlap, and in both directions
+    const runways = mergeRunways([[w, cut(0.6)], grass, [e, cut(0.5)]]);
+    equal(runways.length, 2, 'put together, the parallel one stays separate');
+    const runway = { length: 1002, ends: [{ number: 24, page: [0.35, 0.2] }, { number: 6, page: [0.72, 0.8] }] };
+    const points = matchRunway(runway, runways, [7.4164, 47.1814]);
+    equal(points, [{ page: [0.35, 0.2], map: e }, { page: [0.72, 0.8], map: w }], 'each number at its end');
+    equal(matchRunway({ ...runway, length: 850 }, runways, [7.4164, 47.1814]), null, 'other length');
+    equal(matchRunway({ ...runway, ends: [{ number: 15, page: [0, 0] }, { number: 33, page: [1, 1] }] }, runways, [7.4164, 47.1814]), null, 'other direction');
 });
 
 test('turn-back point', () => {
