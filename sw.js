@@ -1,4 +1,4 @@
-const VERSION = '0.0.32'
+const VERSION = '0.0.33'
 // One app cache per version, so an update can't overwrite the files of the running version
 const CACHE_PREFIX = 'flight-tracker-';
 const CACHE_NAME = `${CACHE_PREFIX}${VERSION}`;
@@ -46,6 +46,8 @@ const ASSETS_TO_CACHE = [
     `${REPO_NAME}flight/speech.js`,
     `${REPO_NAME}flight/statistics.js`,
     `${REPO_NAME}flight/view3d.js`,
+    `${REPO_NAME}flight/scene3d.js`,
+    `${REPO_NAME}flight/mesh.js`,
     `${REPO_NAME}settings/aircraft/scan.js`,
     `${REPO_NAME}tutorial/index.html`,
     `${REPO_NAME}gps.js`,

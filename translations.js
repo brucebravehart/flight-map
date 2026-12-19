@@ -1,7 +1,9 @@
 // English, German, French, Italian. Add a row to translate a text, it has to be exactly the one in the program.
 
 export const TEXTS = [
+    ['Closer', 'Näher', 'Plus près', 'Più vicino'], ['Further away', 'Weiter weg', 'Plus loin', 'Più lontano'],
     // Map and menu
+    ['Credits', 'Quellen', 'Sources', 'Fonti'], ['Base map', 'Grundkarte', 'Carte de base', 'Mappa di base'],
     ['Plan', 'Planen', 'Planifier', 'Pianifica'], ['Brief', 'Briefing', 'Briefing', 'Briefing'], ['Preflight', 'Vorflug', 'Prévol', 'Prevolo'],
     ['Fly', 'Fliegen', 'Voler', 'Volo'], ['Debrief', 'Nachbereitung', 'Débriefing', 'Debriefing'], ['Flights', 'Flüge', 'Vols', 'Voli'],
     ['Flight', 'Flug', 'Vol', 'Volo'], ['Notes', 'Notizen', 'Notes', 'Note'], ['Layers', 'Ebenen', 'Couches', 'Livelli'], ['Menu', 'Menü', 'Menu', 'Menu'],

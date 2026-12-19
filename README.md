@@ -17,7 +17,7 @@ This is both a website and Progressive Web-App (PWA) to plan and execute flights
 - Mass and balance, take-off and landing distances, checklists, list of open points
 - Documents, passengers with a briefing card, reminders for maintenance and insurance
 - Next waypoint, direct-to, nearest airfields, warnings for airspace, terrain, obstacles and runways, also spoken
-- Emergency page, prepared radio calls, traffic circuit, glide range, 3D view with the route as boxes in the sky
+- Emergency page, prepared radio calls, traffic circuit, glide range, 3D view from behind the aircraft with the route as gates at the planned altitude, and airspaces and obstacles at their real height
 - Night colors, and a simple mode with fewer and larger buttons
 - Simulator that flies the planned route, and a tutorial
 - Typed and handwritten notes, with finger, Apple Pencil or any other pen
@@ -92,7 +92,7 @@ partly, and some can't work in a web app:
 | Charts of the neighbouring countries | Their airspaces and reporting points are there. The official charts are not free, they can be added as PDF. |
 | Several legs in one flight | Each leg is a flight of its own with its own load and fuel. "Plan the next leg" continues at the destination. |
 | Obstacles and cables | Switzerland only, from 60 m above ground. Lower cables are missing. |
-| 3D airport maps | Close up, the base map shows runways and taxiways, without a 3D model. |
+| 3D airport maps | Close up, the base map shows runways and taxiways, without a 3D model. A chart that is switched on covers them. |
 | Precision approaches (LPV, ILS), CPDLC, ACARS | Need certified receivers and data links. |
 | Radios, intercom, engine and system sensors | Need a connection to the avionics, which a tablet doesn't have. |
 | Onboard weather radar, TCAS | Need equipment in the aircraft. |

@@ -123,7 +123,7 @@ export function parseLimit(text) {
  * Limit as altitude in feet. Unknown ground counts as sea level for lower limits and as very high for
  * upper limits, so a warning is rather given too often than not at all.
  */
-function toAltitude(limit, { ground, qnh = 1013 }, isUpper) {
+export function toAltitude(limit, { ground, qnh = 1013 }, isUpper) {
     if (limit.unit === 'FL') return limit.value * 100 + (qnh - 1013) * 27;
     if (limit.unit === 'AGL') return limit.value + (ground ?? (isUpper ? 15000 : 0));
     return limit.value;
@@ -183,13 +183,15 @@ export function samplesAhead(position, track, groundSpeed, minutes) {
     return samplePath([position, destination(position, track, (groundSpeed * minutes) / 60)], 0.25);
 }
 
+export const describeAirspace = (space) => `${space.name}\n${formatLimits(space)}`;
+
 export function airspacesToGeoJson(spaces) {
     return {
         type: 'FeatureCollection',
         features: spaces.flatMap(space => space.polygons.map(polygon => ({
             type: 'Feature',
             geometry: { type: 'Polygon', coordinates: [polygon] },
-            properties: { type: space.type, label: `${space.name}\n${formatLimits(space)}` }
+            properties: { type: space.type, label: describeAirspace(space), isOnGround: space.lower.unit === 'AGL' && !space.lower.value }
         })))
     };
 }

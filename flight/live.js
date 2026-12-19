@@ -22,7 +22,7 @@ let box = null;
 async function loadRadar() {
     const { host, radar } = await (await get(RADAR)).json();
     const latest = radar.past.at(-1);
-    app.map.setRaster('radar', `${host}${latest.path}/256/{z}/{x}/{y}/2/1_1.png`, { maxzoom: 7, opacity: 0.6, attribution: 'Radar © RainViewer' });
+    app.map.setRaster('radar', `${host}${latest.path}/256/{z}/{x}/{y}/2/1_1.png`, { maxzoom: 7, opacity: 0.6 });
     return latest.time * 1000;
 }
 
@@ -36,7 +36,7 @@ async function loadSatellite() {
         })}&bbox=${box}`;
         const response = await get(url('500000,5700000,1200000,6400000'));
         if (!response.headers.get('Content-Type')?.startsWith('image/')) continue;
-        app.map.setRaster('satellite', url('{bbox-epsg-3857}'), { maxzoom: 9, opacity: 0.75, attribution: 'Satellite © DWD, EUMETSAT' });
+        app.map.setRaster('satellite', url('{bbox-epsg-3857}'), { maxzoom: 9, opacity: 0.75 });
         return time;
     }
     throw new Error('No satellite picture');

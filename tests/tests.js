@@ -13,7 +13,8 @@ import { bearing, destination, distance, isNight, parsePosition, sunTimes, turn,
 import { getCycle, parsePoints, unzip } from './../flight/neighbours.js';
 import { parseDabs, parseNotams, toAirspace } from './../flight/notam.js';
 import { distanceToLine, findObstacle, loadObstacles } from './../flight/obstacles.js';
-import { chooseRunway, getCircuit, getClimb, getCruise, getGlideRing, getPointOfReturn, rateApproach } from './../flight/performance.js';
+import { addAirspace, Lines, Solids, triangulate } from './../flight/mesh.js';
+import { chooseRunway, getCircuit, getClimb, getCruise, getGlideRing, getPlannedAltitude, getPointOfReturn, rateApproach } from './../flight/performance.js';
 import { detectPhase } from './../flight/phases.js';
 import { parseRouteFile, parseRouteLink, simplify, toFpl, toGpx, toRouteLink } from './../flight/routes.js';
 import { checkRevalidation, computeCost, parseDate, parseLogbook, parseMinutes } from './../flight/statistics.js';
@@ -92,6 +93,39 @@ test('climb and descent', () => {
 });
 
 const leg = (from, to, minutes) => ({ from, to, course: bearing(from, to), distance: distance(from, to), minutes, wind: null });
+
+test('planned altitude at the gates', () => {
+    const aircraft = { tas: 100, climbRate: 500, climbSpeed: 75, descentRate: 500 };
+    const at = (flown, left) => getPlannedAltitude(aircraft, 5500, { from: 1500, to: 1400, flown, left });
+    near(at(2, 50), 2300, 1, 'in the climb');
+    equal(at(25, 25), 5500, 'cruise');
+    near(at(45, 5), 3000, 1, 'in the descent');
+    near(at(49.9, 0), 1500, 1, 'at the end');
+    ok(at(5, 5) < 3600, 'short route');
+    equal(getPlannedAltitude(null, 4500, { from: null, to: null, flown: 1, left: 1 }), 4500, 'without airfields');
+});
+
+test('shapes for the 3D view', () => {
+    const area = (points, list) => {
+        let sum = 0;
+        for (let i = 0; i < list.length; i += 3) {
+            const [a, b, c] = list.slice(i, i + 3).map(k => points[k]);
+            sum += Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) / 2;
+        }
+        return sum;
+    };
+    const notched = [[0, 0], [4, 0], [4, 4], [2, 1], [0, 4]];
+    for (const points of [notched, notched.toReversed()]) {
+        const list = triangulate(points);
+        equal(list.length, 9, 'three triangles');
+        near(area(points, list), 10, 1e-9, 'area with a notch');
+    }
+    const [solids, lines] = [new Solids(), new Lines()];
+    addAirspace(solids, lines, notched, () => 500, () => 1500, [1, 0, 0]);
+    const heights = solids.data.filter((_, i) => i % 7 === 2);
+    equal([Math.min(...heights), Math.max(...heights)], [500, 1500], 'from the lower to the upper limit');
+    equal([solids.data.length % 21, lines.data.length % 84], [0, 0], 'complete triangles');
+});
 
 test('turn-back point', () => {
     const start = { lng: 8, lat: 47 };

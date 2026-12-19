@@ -21,7 +21,7 @@ import { matchFields, parseRouteLink } from './flight/routes.js';
 import { canSimulate, createCopy, createSimulationBar, isSimulating, startSimulation, stopSimulation } from './flight/simulator.js';
 import { speak } from './flight/speech.js';
 import { getPoints } from './flight/tasks.js';
-import { is3d, set3d } from './flight/view3d.js';
+import { is3d, set3d, update3d } from './flight/view3d.js';
 import { GpsTracker, LONG_TROUBLE } from './gps.js';
 import { MapManager } from './mapManager.js';
 import { options, setOptions } from './options.js';
@@ -149,7 +149,10 @@ $('btn-center').addEventListener('click', () => {
     if (app.gps?.status === 'denied') return explainLocation();
     if (gps.parked) gps.start();
     mapUI.centerOnAircraft();
+    if (is3d()) update3d().catch(err => console.error(err));
 });
+$('btn-closer').addEventListener('click', () => mapUI.zoomBy(1));
+$('btn-further').addEventListener('click', () => mapUI.zoomBy(-1));
 $('chart-opacity').value = mapUI.layers.opacity;
 $('chart-opacity').addEventListener('input', (e) => mapUI.setChartOpacity(Number(e.target.value)));
 $('btn-gps-help').addEventListener('click', explainLocation);
@@ -234,6 +237,7 @@ function showPosition({ status, age, fix, track, trouble }) {
     show('value-speed', fix?.speed ?? null, v => formatNumber('speed', v * 1.94384));
     show('value-track', track, v => String(Math.round(v) % 360 || 360).padStart(3, '0'));
     show('value-altitude', fix?.altitude ?? null, v => formatNumber('altitude', v * 3.28084));
+    update($('zoom-buttons'), { hidden: !fix || !mapUI.following });
     update($('btn-center'), { disabled: !fix && status !== 'denied' }); // Then it explains what to do
 
     // In flight the position is critical, so every problem is shown large at once. On the ground it usually
@@ -280,6 +284,7 @@ function formatAge(age) {
 }
 
 function showFollowing(following) {
+    $('zoom-buttons').hidden = !following || !app.gps?.fix;
     $('btn-center').classList.toggle('following', following);
     $('btn-center').setAttribute('aria-pressed', following);
     $('btn-center').querySelector('span').textContent = t(following ? 'Following' : 'Center');
@@ -499,6 +504,7 @@ function renderExtraLayers() {
     $('extra-layers').replaceChildren(...Object.entries(names).map(([id, name]) => row(name, mapUI.extras[id], (isOn) => {
         mapUI.setExtra(id, isOn);
         if (isOn) loadExtra(id);
+        if (is3d()) update3d().catch(err => console.error(err));
     })));
     $('live-layers').replaceChildren(...Object.entries({ radar: 'Rain radar', satellite: 'Satellite picture', traffic: 'Gliders and light aircraft' })
         .map(([id, name]) => row(name, isLive(id), isOn => setLive(id, isOn))));

@@ -149,14 +149,14 @@ body { display: flex; flex-direction: column; }
 .map-actions { bottom: calc(var(--edge) + var(--safe-bottom)); left: calc(var(--edge) + var(--safe-left)); display: flex; gap: 12px; }
 .map-actions .primary { background: var(--accent); }
 #btn-plan span { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Above the map attribution */
-.center-btn { right: calc(var(--edge) + var(--safe-right)); bottom: calc(48px + var(--safe-bottom)); }
+.center-btn { right: calc(var(--edge) + var(--safe-right)); bottom: calc(var(--edge) + var(--safe-bottom)); }
+/* How much of the surroundings is visible while the map follows the aircraft */
+.zoom-buttons { position: absolute; right: calc(var(--edge) + var(--safe-right)); bottom: calc(var(--edge) + 56px + 12px + var(--safe-bottom)); display: flex; flex-direction: column; gap: 8px; }
+.zoom-buttons[hidden] { display: none; }
+.zoom-buttons .map-btn { padding: 0; }
+.zoom-buttons span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .center-btn.following { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
 .center-btn:disabled { border-color: var(--border); background: var(--surface); color: var(--text-2); opacity: 1; }
-
-.maplibregl-ctrl-bottom-right { right: var(--safe-right); bottom: var(--safe-bottom); }
-.maplibregl-ctrl-attrib,
-.maplibregl-ctrl-attrib a { color: #1a2129; }
 
 /* Panels share the space with the map, so the position stays visible */
 .side-panel {
@@ -217,7 +217,7 @@ body { display: flex; flex-direction: column; }
 
 /* On the ground the map only needs what belongs to exploring it */
 .app:not(.flying) :is(#data-strip, #gps-note, #gps-banner, #btn-notes),
-.app.open:not(.flying) :is(#btn-plan, #btn-menu, .center-btn),
+.app.open:not(.flying) :is(#btn-plan, #btn-menu, .center-btn, .zoom-buttons),
 .app:has(#phase-panel.wide:not([hidden])) .map-buttons { display: none; }
 
 /* The way to the next stage */
@@ -529,6 +529,11 @@ body { display: flex; flex-direction: column; }
 #simulation .btn { border-color: #fff; background: transparent; color: #fff; }
 #simulation .btn[aria-pressed="true"] { background: #fff; color: #4a1f80; }
 .view-3d .aircraft-marker { display: none; }
+/* Sky, the map is transparent above the horizon */
+.view-3d .maplibregl-canvas { background: linear-gradient(#5f93c4, #cfe0ec 45%); }
+.space-labels { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.space-label { position: absolute; top: 0; left: 0; padding: 2px 6px; border-radius: 4px; background: rgb(255 255 255 / 0.82); font-size: 12px; font-weight: 700; line-height: 15px; text-align: center; white-space: pre; }
+.space-label[hidden] { display: none; }
 
 .notice-text { margin-top: 4px; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .field-note textarea { width: 100%; }
@@ -605,7 +610,7 @@ body { display: flex; flex-direction: column; }
   .map-buttons { align-self: flex-end; }
   .side-panel { height: 55%; }
   /* No space for these next to an open panel, they would cover the warnings. The panel has the same functions as tabs. */
-  .app.flying:has(.side-panel:not([hidden])) :is(.map-buttons, .map-actions, .center-btn) { display: none; }
+  .app.flying:has(.side-panel:not([hidden])) :is(.map-buttons, .map-actions, .center-btn, .zoom-buttons) { display: none; }
   #simulation { flex-wrap: nowrap; gap: 4px; padding-left: 10px; }
   #simulation b { font-size: 14px; }
   #simulation .btn { min-width: 48px; padding: 0 8px; }
@@ -614,7 +619,14 @@ body { display: flex; flex-direction: column; }
   .nav-strip b { max-width: 84px; font-size: 17px; }
 }
 
+/* Above the buttons at the bottom, which need the whole width */
+@media (max-width: 480px) {
+  .center-btn { bottom: calc(var(--edge) + 56px + 12px + var(--safe-bottom)); }
+  .zoom-buttons { bottom: calc(var(--edge) + 56px + 12px + 56px + 12px + var(--safe-bottom)); }
+}
+
 @media (max-height: 500px) and (orientation: landscape) {
+  .zoom-buttons { flex-direction: row; right: calc(var(--edge) + var(--safe-right) + 72px); bottom: calc(var(--edge) + var(--safe-bottom)); }
   .side-panel { width: calc(320px + var(--safe-right)); }
   .app.flying:has(.side-panel:not([hidden])) .map-buttons { display: none; }
 }

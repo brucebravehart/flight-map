@@ -11,6 +11,7 @@ const ICONS = {
     next: '<path d="m9 5 7 7-7 7"/>',
     close: '<path d="m6 6 12 12M18 6 6 18"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
+    minus: '<path d="M5 12h14"/>',
     trash: '<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>',
     chart: '<path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2zM9 4v14M15 6v14"/>',
     settings: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
@@ -218,14 +219,6 @@ export function confirmDialog({ title, text, confirm, cancel = 'Cancel', danger 
         document.body.append(dialog);
         dialog.showModal();
     });
-}
-
-// The map credits start open and would cover buttons on phones. They stay available behind the (i).
-export function collapseMapCredits(map) {
-    if (window.innerWidth > 600 && window.innerHeight > 500) return;
-    const credits = map.getContainer().querySelector('.maplibregl-ctrl-attrib');
-    credits?.classList.remove('maplibregl-compact-show');
-    credits?.removeAttribute('open');
 }
 
 /**

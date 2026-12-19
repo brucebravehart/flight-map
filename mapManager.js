@@ -1,11 +1,11 @@
 import { getChartCorners } from './chartGeometry.js';
 import { fillTemplate, getOfficialUrl, OFFICIAL_CHARTS } from './flight/tiles.js';
 import { loadPdfJs } from './pdf.js';
-import { chartTitle, collapseMapCredits } from './ui.js';
+import { chartTitle } from './ui.js';
 
 const CAMERA_KEY = 'flighttrack_camera';
 const LAYERS_KEY = 'flighttrack_layers';
-const FOLLOW_ZOOM = 11;
+const FOLLOW_ZOOM = { usual: 11, min: 6, max: 17, step: 0.5 };
 const FOLLOW_DRIFT = 30; // px the aircraft may be away from the center before the map moves along
 const CHART_AREA = { west: 6.55, south: 45.7, east: 10.55, north: 47.85 }; // Here the ICAO chart has no gaps
 const ICON_SIZE = 48;
@@ -13,7 +13,7 @@ const ACCURACY_ID = 'aircraft-accuracy';
 const AIRSPACE_ID = 'airspaces'; // The lowest layer of the flight data, PDF charts go below it
 const EMPTY = { type: 'FeatureCollection', features: [] };
 const FONT = ['Noto Sans Bold'];
-const AIRPORT_ZOOM = 13; // From here on the base map with its runways and taxiways is better than the enlarged chart
+export const AIRSPACE_COLORS = { CTR: '#c93a2e', TMA: '#1466c9', R: '#b3261e', P: '#b3261e', Q: '#b35c00', NOTAM: '#d0007f', other: '#8a3fa0' };
 // What can be switched under Layers, and the map layers that belong to it
 const EXTRA_LAYERS = {
     airspaces: [AIRSPACE_ID, 'airspace-lines'], airfields: ['airfields', 'airfield-labels'], points: ['points', 'point-labels'],
@@ -56,6 +56,7 @@ export class MapManager {
         this.charts = [];
         this.aircraft = null;
         this.following = !chartToShow;
+        this.followZoom = this.layers.followZoom ?? FOLLOW_ZOOM.usual; // Chosen by the pilot, for every return to the aircraft
         this.hasCentered = false;
         this.chartToShow = chartToShow;
 
@@ -69,7 +70,7 @@ export class MapManager {
             fadeDuration: 0,
             pixelRatio: Math.min(window.devicePixelRatio, 2),
             clickTolerance: 10, // A finger in turbulence moves a little while it taps
-            attributionControl: { compact: true },
+            attributionControl: false, // The credits are in the settings
             // Always north up. There is no compass to notice or undo an accidental turn.
             dragRotate: false,
             touchPitch: false,
@@ -77,6 +78,7 @@ export class MapManager {
         });
         this.map.touchZoomRotate.disableRotation();
         this.map.keyboard.disableRotation();
+        this._zoomAroundAircraft();
 
         // 'load' would wait for the tiles, which may never come without a connection
         this.map.once('style.load', () => {
@@ -88,8 +90,6 @@ export class MapManager {
             this._drawAccuracy();
             this._loadCharts();
         });
-        this.map.once('load', () => collapseMapCredits(this.map));
-        this.map.on('resize', () => collapseMapCredits(this.map));
         this.map.on('error', ({ error, sourceId, tile }) => {
             console.error(error);
             if (!this.isReady) events.onMapStatus('failed');
@@ -117,10 +117,18 @@ export class MapManager {
             // Zooming with two fingers keeps following
             if (originalEvent && !(originalEvent.touches?.length > 1)) this._setFollowing(false);
         });
+        // The end of a zoom with the wheel doesn't tell that it came from the pilot
+        let isWheel = false;
+        this.map.on('wheel', () => { isWheel = true; });
+        this.map.on('zoomend', ({ originalEvent }) => {
+            if ((originalEvent || isWheel) && this.following && this.hasCentered && !this.is3d) this._keepZoom(this.map.getZoom());
+            isWheel = false;
+        });
         let timer = null;
         const saveCamera = () => {
             clearTimeout(timer);
             timer = null;
+            if (this.is3d) return; // Its place is far behind the aircraft
             save(CAMERA_KEY, { center: this.map.getCenter().toArray(), zoom: this.map.getZoom() });
         };
         this.map.on('moveend', () => { timer ??= setTimeout(saveCamera, 5000); });
@@ -131,7 +139,7 @@ export class MapManager {
 
     _isBaseCovered() {
         const zoom = this.map.getZoom();
-        if (!this.extras.icao || this.hasChartGaps || this.is3d || zoom < 7 || zoom > AIRPORT_ZOOM - 0.3) return false;
+        if (!this.extras.icao || this.hasChartGaps || this.is3d || zoom < 7) return false;
         const view = this.map.getBounds();
         return view.getWest() > CHART_AREA.west && view.getEast() < CHART_AREA.east &&
             view.getSouth() > CHART_AREA.south && view.getNorth() < CHART_AREA.north;
@@ -170,15 +178,40 @@ export class MapManager {
     _setFollowing(following) {
         if (this.following === following) return;
         this.following = following;
+        this._zoomAroundAircraft();
         this.events.onFollowChange(following);
+    }
+
+    // While following, the aircraft stays in its place when two fingers or the wheel zoom
+    _zoomAroundAircraft() {
+        if (this.is3d) return;
+        for (const handler of [this.map.scrollZoom, this.map.touchZoomRotate]) {
+            handler.disable();
+            handler.enable(this.following ? { around: 'center' } : undefined);
+        }
+    }
+
+    _keepZoom(zoom) {
+        this.followZoom = Math.min(FOLLOW_ZOOM.max, Math.max(FOLLOW_ZOOM.min, zoom));
+        this._saveLayers({ followZoom: this.followZoom });
+    }
+
+    /**
+     * Zoom while following, for the buttons
+     * @param {number} direction - 1 closer, -1 further away
+     */
+    zoomBy(direction) {
+        if (this.is3d) return this.changeDistance(direction > 0 ? 1 / 1.4 : 1.4);
+        this._keepZoom(this.map.getZoom() + direction * FOLLOW_ZOOM.step);
+        this.hasCentered = false;
+        this._follow();
     }
 
     _follow() {
         if (!this.following || !this.aircraft || this.is3d) return;
         const center = [this.aircraft.lng, this.aircraft.lat];
         if (!this.hasCentered) {
-            const zoom = this.map.getZoom();
-            this.map.jumpTo({ center, zoom: zoom < 8.5 ? FOLLOW_ZOOM : zoom });
+            this.map.jumpTo({ center, zoom: this.followZoom });
             this.hasCentered = true;
         } else if (!this.map.isZooming()) {
             // The aircraft moves on a resting map, which only has to be drawn again when the aircraft gets away
@@ -233,15 +266,15 @@ export class MapManager {
         for (const [name, layer] of Object.entries(OFFICIAL_CHARTS)) {
             map.addSource(name, {
                 type: 'raster', tiles: [getOfficialUrl(layer)], tileSize: 256, minzoom: 7, maxzoom: 12,
-                bounds: [5.8, 45.7, 10.6, 47.95], attribution: 'Chart © FOCA, swisstopo'
+                bounds: [5.8, 45.7, 10.6, 47.95]
             });
-            map.addLayer({ id: name, type: 'raster', source: name, minzoom: 7, maxzoom: AIRPORT_ZOOM, layout: visibility(name), paint: { 'raster-fade-duration': 0 } });
+            map.addLayer({ id: name, type: 'raster', source: name, minzoom: 7, layout: visibility(name), paint: { 'raster-fade-duration': 0 } });
         }
         for (const name of [AIRSPACE_ID, 'airfields', 'route', 'track', 'selection', 'points', 'obstacles', 'webcams', 'glide', 'circuit', 'marks', 'traffic', 'photos']) {
             map.addSource(name, { type: 'geojson', data: this.data[name] || EMPTY });
         }
 
-        const airspaceColor = ['match', ['get', 'type'], 'CTR', '#c93a2e', 'TMA', '#1466c9', ['R', 'P'], '#b3261e', 'Q', '#b35c00', 'NOTAM', '#d0007f', '#8a3fa0'];
+        const airspaceColor = ['match', ['get', 'type'], ...Object.entries(AIRSPACE_COLORS).filter(([type]) => type !== 'other').flat(), AIRSPACE_COLORS.other];
         const airspace = { source: AIRSPACE_ID, minzoom: 6, layout: visibility('airspaces') };
         map.addLayer({ ...airspace, id: AIRSPACE_ID, type: 'fill', paint: { 'fill-color': airspaceColor, 'fill-opacity': 0.05 } });
         map.addLayer({ ...airspace, id: 'airspace-lines', type: 'line', paint: { 'line-color': airspaceColor, 'line-width': 1.5 } });
@@ -330,24 +363,24 @@ export class MapManager {
         this.extras[name] = visible;
         this._saveLayers({ extras: this.extras });
         const show = (id, isShown) => this.map.getLayer(id) && this.map.setLayoutProperty(id, 'visibility', isShown ? 'visible' : 'none');
-        (EXTRA_LAYERS[name] || [name]).forEach(id => show(id, visible));
+        (EXTRA_LAYERS[name] || [name]).forEach(id => show(id, visible && !(this.is3d && id === AIRSPACE_ID)));
         show('airspace-labels', this._showsAirspaceLabels());
         this._updateBase();
     }
 
     // The ICAO chart already names them
     _showsAirspaceLabels() {
-        return this.extras.airspaces && !this.extras.icao;
+        return this.extras.airspaces && !this.extras.icao && !this.is3d;
     }
 
     // Rain radar and satellite picture. A new picture has a new address.
-    setRaster(name, url, { maxzoom, opacity, attribution }) {
+    setRaster(name, url, { maxzoom, opacity }) {
         if (!this.isReady) {
-            this.map.once('style.load', () => setTimeout(() => this.setRaster(name, url, { maxzoom, opacity, attribution })));
+            this.map.once('style.load', () => setTimeout(() => this.setRaster(name, url, { maxzoom, opacity })));
             return;
         }
         this.removeRaster(name);
-        this.map.addSource(`live-${name}`, { type: 'raster', tiles: [url], tileSize: 256, maxzoom, attribution });
+        this.map.addSource(`live-${name}`, { type: 'raster', tiles: [url], tileSize: 256, maxzoom });
         this.map.addLayer({ id: `live-${name}`, type: 'raster', source: `live-${name}`, paint: { 'raster-opacity': opacity, 'raster-fade-duration': 0 } }, AIRSPACE_ID);
     }
 
@@ -396,14 +429,23 @@ export class MapManager {
         this._setData('marks', marks.map(p => toPoint(p, { name: p.name })));
     }
 
-    // In the 3D view the map turns with the aircraft, and the marker would lie on the ground
-    set3d(isOn) {
+    /**
+     * In the 3D view the map turns with the aircraft, the marker would lie on the ground, and airspaces stand in the air
+     * @param {Function} changeDistance - (factor) to the aircraft, replaces the zoom
+     */
+    set3d(isOn, changeDistance = null) {
         this.is3d = isOn;
+        this.changeDistance = changeDistance;
         this.map.getContainer().classList.toggle('view-3d', isOn);
+        // On the ground only the outline of those that begin there
+        this.map.setFilter('airspace-lines', isOn ? ['get', 'isOnGround'] : null);
+        this.setExtra('airspaces', this.extras.airspaces);
         this._updateBase();
-        if (isOn) return;
-        this.map.jumpTo({ pitch: 0, bearing: 0, zoom: Math.min(this.map.getZoom(), FOLLOW_ZOOM) });
-        this._follow();
+        for (const name of ['dragPan', 'doubleClickZoom', 'scrollZoom', 'touchZoomRotate']) this.map[name][isOn ? 'disable' : 'enable']();
+        if (isOn) return this._setFollowing(true);
+        this._zoomAroundAircraft();
+        this.map.jumpTo({ pitch: 0, bearing: 0 });
+        this.centerOnAircraft();
     }
 
     setAirfields(geoJson) {

@@ -4,6 +4,8 @@ import { destination, distance, normalize, windTriangle } from './nav.js';
 
 const FEET_PER_NM = 6076.12;
 const CIRCUIT_HEIGHT = 1000; // ft above the airfield, where the descent ends
+const USUAL_SLOPE = 300; // ft per NM, if the aircraft has no numbers
+const FINAL = 3; // NM, the descent from the height of the circuit
 
 /**
  * Cruise speed and fuel flow at an altitude. Between two power settings the values are mixed, outside of them the
@@ -40,6 +42,17 @@ export function getClimb(aircraft, altitude, elevation, groundSpeed, total) {
         descentDistance = descentDistance && (descentDistance * total) / needed;
     }
     return { minutes: up / aircraft.climbRate, distance: climbDistance(up), flow: aircraft.climbFlow || null, descentDistance, isShort };
+}
+
+/**
+ * Altitude of the plan at a place of the route: climb, cruise and descent. A short route doesn't reach the cruise.
+ * @param {object} way - { from, to: elevation of both airfields in ft|null, flown, left: NM since the departure and to the end }
+ */
+export function getPlannedAltitude(aircraft, altitude, { from, to, flown, left }) {
+    const up = aircraft?.climbRate && aircraft.climbSpeed ? (aircraft.climbRate * 60) / aircraft.climbSpeed : USUAL_SLOPE;
+    const speed = getCruise(aircraft, altitude).tas;
+    const down = aircraft?.descentRate && speed ? (aircraft.descentRate * 60) / speed : USUAL_SLOPE;
+    return Math.min(altitude, from === null ? Infinity : from + up * flown, to === null ? Infinity : Math.max(to, to + CIRCUIT_HEIGHT + down * (left - FINAL)));
 }
 
 // Position "d" NM after the start of the route

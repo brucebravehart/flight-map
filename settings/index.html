@@ -11,6 +11,11 @@
         .card > h2 { margin-bottom: 8px; }
         #data > * + *, #display > * + *, #minimums > * + * { margin-top: 8px; }
         h3 { margin-top: 16px; }
+        .credits { margin: 0; }
+        .credits > div { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 16px; min-height: 48px; }
+        .credits dt { color: var(--text-2); }
+        .credits dd { margin: 0; }
+        .credits a { display: inline-block; padding: 12px 0; }
         #backup .button-row,
         #units .stack > * + * { margin-top: 12px; }
     </style>
@@ -92,6 +97,26 @@
                 <div id="update-progress" class="progress-bar unknown" hidden><span></span></div>
             </div>
             <button id="update-btn" class="btn" type="button">Check for update</button>
+        </section>
+
+        <section class="card">
+            <h2>Credits</h2>
+            <dl class="credits">
+                <div><dt>Base map</dt><dd><a href="https://openfreemap.org" target="_blank" rel="noopener noreferrer">OpenFreeMap</a> © <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener noreferrer">OpenMapTiles</a>, data from <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a></dd></div>
+                <div><dt>ICAO and glider chart</dt><dd>© FOCA, swisstopo</dd></div>
+                <div><dt>Airspaces and obstacles in Switzerland</dt><dd>Federal Office of Civil Aviation (FOCA)</dd></div>
+                <div><dt>Restricted areas, neighbouring countries, reporting points</dt><dd><a href="https://www.openflightmaps.org/" target="_blank" rel="noopener noreferrer">open flightmaps</a></dd></div>
+                <div><dt>Airfields</dt><dd><a href="https://ourairports.com/" target="_blank" rel="noopener noreferrer">OurAirports</a></dd></div>
+                <div><dt>Terrain</dt><dd>Terrain Tiles by Mapzen, <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener noreferrer">sources</a></dd></div>
+                <div><dt>Forecast</dt><dd><a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo</a></dd></div>
+                <div><dt>METAR</dt><dd>VATSIM</dd></div>
+                <div><dt>TAF</dt><dd>MET Norway</dd></div>
+                <div><dt>Rain radar</dt><dd><a href="https://www.rainviewer.com/" target="_blank" rel="noopener noreferrer">RainViewer</a></dd></div>
+                <div><dt>Satellite picture</dt><dd>© DWD, EUMETSAT</dd></div>
+                <div><dt>Gliders and light aircraft</dt><dd><a href="https://www.glidernet.org/" target="_blank" rel="noopener noreferrer">Open Glider Network</a></dd></div>
+                <div><dt>Webcams</dt><dd>© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors</dd></div>
+                <div><dt>Map display</dt><dd><a href="https://maplibre.org/" target="_blank" rel="noopener noreferrer">MapLibre</a></dd></div>
+            </dl>
         </section>
     </main>
 

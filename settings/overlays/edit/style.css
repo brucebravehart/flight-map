@@ -67,8 +67,6 @@ body { display: flex; }
 
 #chart { background: #64748b; }
 .side-switch { display: none; }
-.maplibregl-ctrl-attrib,
-.maplibregl-ctrl-attrib a { color: #1a2129; }
 
 /* Larger than the visible ring, so a finger can grab it */
 .landmark {

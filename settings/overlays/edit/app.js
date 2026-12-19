@@ -3,7 +3,7 @@ import {
     fitChart, fitSwissChart, fromMercator, getGridCorners, getManualCorners, toMercator
 } from './../../../chartGeometry.js';
 import { detectSwissChart } from './chartDetection.js';
-import { chartTitle, collapseMapCredits, perFrame, toast } from './../../../ui.js';
+import { chartTitle, perFrame, toast } from './../../../ui.js';
 
 const storage = new StorageManager();
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
@@ -46,7 +46,7 @@ const map = new maplibregl.Map({
     center: [8.541, 47.374], // Zurich
     zoom: 8,
     maxTileCacheSize: 50,
-    attributionControl: { compact: true }
+    attributionControl: false // The credits are in the settings
 });
 // The chart pane is a second map showing only the page. That gives it the same pan and pinch zoom.
 const chart = new maplibregl.Map({
@@ -60,7 +60,6 @@ const chart = new maplibregl.Map({
 });
 for (const m of [map, chart]) m.touchZoomRotate.disableRotation();
 
-map.once('load', () => collapseMapCredits(map));
 // 'load' would wait for the tiles, which may never come without a connection
 const loaded = (m) => new Promise(resolve => m.once('style.load', resolve));
 
