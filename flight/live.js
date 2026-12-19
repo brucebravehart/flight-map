@@ -1,6 +1,7 @@
 // Layers that need a connection: rain radar, satellite picture, measured wind of MeteoSwiss, gliders and light aircraft from the Open Glider Network.
 // They are off until the pilot switches them on, always show how old they are, and stop while nobody sees them.
 
+import { formatVisibility, formatWind, parseMetar } from './weather.js';
 import { fromSwissGrid } from './../chartGeometry.js';
 import { h, update } from './../ui.js';
 import { app } from './context.js';
@@ -13,13 +14,16 @@ const SATELLITE_LAYER = 'dwd:Satellite_meteosat_1km_euat_rgb_day_hrv_and_night_i
 const TRAFFIC = 'https://live.glidernet.org/lxml.php';
 const STATIONS = (name) => `https://data.geo.admin.ch/ch.meteoschweiz.messwerte-${name}/ch.meteoschweiz.messwerte-${name}_en.json`;
 const MAX_STATION_AGE = 3600000; // ms, stations that stopped sending are left out
-const INTERVAL = { radar: 300000, stations: 600000, satellite: 1800000, traffic: 10000 };
-const OLD = { radar: 1800000, stations: 2400000, satellite: 6 * 3600000, traffic: 60000 };
+const INTERVAL = { radar: 300000, metars: 600000, stations: 600000, satellite: 1800000, traffic: 10000 };
+const OLD = { radar: 1800000, metars: 5400000, stations: 2400000, satellite: 6 * 3600000, traffic: 60000 };
 const MAX_TRAFFIC_AGE = 60; // s, older positions are left out
-const NAMES = { radar: 'Rain', stations: 'Measured wind', satellite: 'Satellite', traffic: 'Traffic' };
+const NAMES = { radar: 'Rain', metars: 'METAR', stations: 'Measured wind', satellite: 'Satellite', traffic: 'Traffic' };
 const HOUR = 3600000;
 
-const state = { radar: {}, stations: {}, satellite: {}, traffic: {} }; // { timer, time, hasFailed }
+const METAR_AREAS = ['LS', 'LF', 'LI', 'LO', 'ED']; // Switzerland and its neighbours
+const MAX_METAR_AGE = 2 * HOUR;
+
+const state = { radar: {}, metars: {}, stations: {}, satellite: {}, traffic: {} }; // { timer, time, hasFailed }
 let box = null;
 
 async function loadRadar() {
@@ -107,13 +111,38 @@ async function loadStations() {
     return latest;
 }
 
+/**
+ * A quick overview, not a decision: the limits are the usual ones for a look at the weather for VFR flights
+ * @returns {'good'|'fair'|'poor'|'unknown'}
+ */
+export function rateMetar({ visibility, ceiling, hasThunderstorm }) {
+    if (hasThunderstorm || (visibility !== null && visibility < 5000) || (ceiling !== null && ceiling < 1500)) return 'poor';
+    if (visibility === null) return 'unknown';
+    return visibility < 8000 || (ceiling !== null && ceiling < 3000) ? 'fair' : 'good';
+}
+
+async function loadMetars() {
+    const route = (app.flight?.route || []).map(w => w.name).filter(name => /^[A-Z]{4}$/.test(name)).map(name => name.slice(0, 2));
+    const text = await (await get(`https://metar.vatsim.net/${[...new Set([...METAR_AREAS, ...route])].join(',')}`)).text();
+    const places = new Map(app.fields.all.map(f => [f.ident, f]));
+    const reports = text.split('\n').map(line => parseMetar(line.trim())).filter(m => m && places.has(m.ident) && Date.now() - Date.parse(m.time) < MAX_METAR_AGE);
+    if (!reports.length) throw new Error('No METAR');
+    app.map.setMetars(reports.map((m) => {
+        const { lng, lat } = places.get(m.ident);
+        // Also in words, not only as a color
+        const sight = [m.visibility !== null && formatVisibility(m.visibility), m.ceiling !== null && `${format('altitude', m.ceiling)} AGL`, m.hasThunderstorm && 'TS/CB'].filter(Boolean).join(', ');
+        return { lng, lat, rating: rateMetar(m), label: [sight, m.wind && formatWind(m.wind)].filter(Boolean).join('\n') };
+    }));
+    return Math.max(...reports.map(m => Date.parse(m.time)));
+}
+
 async function get(url) {
     const response = await fetch(url, { signal: AbortSignal.timeout?.(15000) });
     if (!response.ok) throw new Error(`${new URL(url).hostname}: ${response.status}`);
     return response;
 }
 
-const LOAD = { radar: loadRadar, satellite: loadSatellite, stations: loadStations, traffic: loadTraffic };
+const LOAD = { radar: loadRadar, metars: loadMetars, satellite: loadSatellite, stations: loadStations, traffic: loadTraffic };
 
 async function refresh(name) {
     const s = state[name];
@@ -128,8 +157,10 @@ async function refresh(name) {
     }
     if (!s.isOn) {
         if (name === 'stations') app.map.setStations([]); // Switched off while it was loading
+        if (name === 'metars') app.map.setMetars([]);
         return;
     }
+    if (name === 'metars' && s.hasFailed && !(Date.now() - s.time < MAX_METAR_AGE)) app.map.setMetars([]);
     if (name === 'stations' && s.hasFailed && !(Date.now() - s.time < 2 * OLD.stations)) app.map.setStations([]);
     // Old traffic would look like aircraft that are still there
     if (name === 'traffic' && s.hasFailed && !(Date.now() - s.time < OLD.traffic)) app.map.setTraffic([]);
@@ -148,6 +179,7 @@ export function setLive(name, isOn) {
         clearTimeout(s.timer);
         if (name === 'traffic') app.map.setTraffic([]);
         else if (name === 'stations') app.map.setStations([]);
+        else if (name === 'metars') app.map.setMetars([]);
         else app.map.removeRaster(name);
     }
     render();

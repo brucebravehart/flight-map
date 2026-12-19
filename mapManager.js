@@ -20,6 +20,7 @@ const EXTRA_LAYERS = {
     airspaces: [AIRSPACE_ID, 'airspace-lines'], airfields: ['airfields', 'airfield-labels'], points: ['points', 'point-labels'],
     obstacles: ['obstacle-lines', 'obstacle-points', 'obstacle-labels'], webcams: ['webcams'], own: ['own', 'own-labels'], glide: ['glide', 'glide-line']
 };
+const AIRSPACE_MARGIN = 2000; // ft, also covers the difference between flight levels and altitudes
 const REMEMBERED = { airspaces: true, airfields: true, points: false, obstacles: false, webcams: false, own: true, glide: true };
 
 function load(key, fallback) {
@@ -113,6 +114,7 @@ export class MapManager {
                 ? this.map.queryRenderedFeatures([[x - r, y - r], [x + r, y + r]], { layers: [name] }).sort((a, b) => offset(a) - offset(b))[0]?.properties.id : undefined);
             events.onMapClick({ lng: lngLat.lng, lat: lngLat.lat }, field?.properties.id ?? null, field ? {} : { pointId: find('points'), webcamId: find('webcams'), ownId: find('own') });
         });
+        this._setupRouteDrag(events);
         this.map.on('dragstart', ({ originalEvent }) => {
             // Zooming with two fingers keeps following
             if (originalEvent && !(originalEvent.touches?.length > 1)) this._setFollowing(false);
@@ -291,7 +293,7 @@ export class MapManager {
             });
             map.addLayer({ id: name, type: 'raster', source: name, minzoom: 7, layout: visibility(name), paint: { 'raster-fade-duration': 0 } });
         }
-        for (const name of [AIRSPACE_ID, 'airfields', 'route', 'track', 'selection', 'points', 'obstacles', 'webcams', 'glide', 'circuit', 'marks', 'traffic', 'photos', 'own', 'stations', 'forecast-wind']) {
+        for (const name of [AIRSPACE_ID, 'airfields', 'route', 'track', 'selection', 'points', 'obstacles', 'webcams', 'glide', 'circuit', 'marks', 'traffic', 'photos', 'own', 'stations', 'forecast-wind', 'metars']) {
             map.addSource(name, { type: 'geojson', data: this.data[name] || EMPTY });
         }
 
@@ -307,6 +309,8 @@ export class MapManager {
             },
             paint: { 'text-color': airspaceColor, 'text-halo-color': '#ffffff', 'text-halo-width': 1.5 }
         });
+
+        this._showAirspaceFocus();
 
         const round = { 'line-cap': 'round', 'line-join': 'round' };
         const isActive = ['==', ['get', 'state'], 'active'];
@@ -366,6 +370,17 @@ export class MapManager {
         map.addLayer({ id: 'own-labels', type: 'symbol', source: 'own', minzoom: 8, paint: halo, layout: { ...visibility('own'), ...label, 'text-field': ['get', 'name'], 'text-anchor': 'left', 'text-offset': [0.8, 0] } });
         // Wind, the arrow points where it blows to
         if (!map.hasImage('wind-arrow')) map.addImage('wind-arrow', drawWindArrow(), { pixelRatio: 2 });
+        map.addLayer({
+            id: 'metars', type: 'circle', source: 'metars', minzoom: 5,
+            paint: {
+                'circle-radius': 9, 'circle-color': ['match', ['get', 'rating'], 'good', '#1f9d55', 'fair', '#e8a200', 'poor', '#d02818', '#8a949e'],
+                'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2
+            }
+        });
+        map.addLayer({
+            id: 'metar-labels', type: 'symbol', source: 'metars', minzoom: 7.5, paint: halo,
+            layout: { ...label, 'text-size': 11, 'text-field': ['get', 'label'], 'text-anchor': 'bottom', 'text-offset': [0, -1.1] }
+        });
         for (const name of ['forecast-wind', 'stations']) {
             map.addLayer({
                 id: name, type: 'symbol', source: name, paint: { ...halo, 'text-color': name === 'stations' ? '#5a2a8c' : '#0b1015' },
@@ -381,6 +396,10 @@ export class MapManager {
             layout: { 'text-font': FONT, 'text-size': 24, 'text-field': '\u25b2', 'text-rotate': ['get', 'track'], 'text-rotation-alignment': 'map', 'text-allow-overlap': true, 'text-ignore-placement': true }
         });
         map.addLayer({ id: 'traffic-labels', type: 'symbol', source: 'traffic', paint: trafficPaint, layout: { ...label, 'text-field': ['get', 'label'], 'text-anchor': 'top', 'text-offset': [0, 1.1] } });
+        map.addLayer({
+            id: 'measure', type: 'line', source: 'selection', filter: ['==', ['geometry-type'], 'LineString'],
+            paint: { 'line-color': '#c2187a', 'line-width': 3, 'line-dasharray': [2, 1.5] }
+        });
         map.addLayer({
             id: 'selection', type: 'circle', source: 'selection',
             paint: { 'circle-radius': 14, 'circle-color': 'transparent', 'circle-stroke-color': '#c2187a', 'circle-stroke-width': 3 }
@@ -559,6 +578,24 @@ export class MapManager {
         this._setData('airfields', geoJson);
     }
 
+    /**
+     * Draws airspaces weaker that begin far above this altitude. Those below stay, the climb and the descent go through them.
+     * @param {number|null} altitude - ft, null for none
+     */
+    setAirspaceFocus(altitude) {
+        if (altitude === this.airspaceFocus) return;
+        this.airspaceFocus = altitude;
+        this._showAirspaceFocus();
+    }
+
+    _showAirspaceFocus() {
+        if (!this.map.getLayer('airspace-labels')) return;
+        const fade = (normal, weak) => (this.airspaceFocus == null ? normal : ['case', ['>', ['get', 'floor'], this.airspaceFocus + AIRSPACE_MARGIN], weak, normal]);
+        this.map.setPaintProperty(AIRSPACE_ID, 'fill-opacity', fade(0.05, 0));
+        this.map.setPaintProperty('airspace-lines', 'line-opacity', fade(1, 0.3));
+        this.map.setPaintProperty('airspace-labels', 'text-opacity', fade(1, 0.4));
+    }
+
     setAirspaces(geoJson) {
         this._setData(AIRSPACE_ID, geoJson);
     }
@@ -567,17 +604,71 @@ export class MapManager {
      * @param {Array} route - Waypoints, activeLeg is the index of the one ahead
      * @param {object|null} direct - { from, to } instead of the active leg
      */
+    // Holding the route for a moment and then moving changes it. A normal swipe still moves the map.
+    _setupRouteDrag(events) {
+        const { map } = this;
+        let held = null; // { index, isNew, x, y, neighbours, isActive }
+        let timer = null;
+        const stop = () => {
+            clearTimeout(timer);
+            if (held?.isActive) {
+                map.dragPan.enable();
+                this._setData('selection', []);
+            }
+            held = null;
+        };
+        const find = ({ x, y }, r, layers) => map.queryRenderedFeatures([[x - r, y - r], [x + r, y + r]], { layers: layers.filter(id => map.getLayer(id)) });
+        const start = ({ point, originalEvent }) => {
+            stop();
+            if (this.is3d || !events.canDragRoute?.() || originalEvent.touches?.length > 1 || originalEvent.button > 0) return;
+            const feature = find(point, 22, ['waypoints'])[0] || find(point, 16, ['route'])[0];
+            if (feature?.properties.index === undefined) return;
+            const { index } = feature.properties;
+            const isNew = feature.layer.id === 'route';
+            const points = this.data.route.features.filter(f => f.geometry.type === 'Point').map(f => f.geometry.coordinates);
+            held = { index, isNew, x: point.x, y: point.y, neighbours: [points[index - 1], points[isNew ? index : index + 1]], isActive: false };
+            timer = setTimeout(() => {
+                held.isActive = true;
+                map.dragPan.disable();
+                this.setSelection(map.unproject(point));
+            }, 350);
+        };
+        const move = ({ point, lngLat }) => {
+            if (!held) return;
+            if (!held.isActive) {
+                if (Math.hypot(point.x - held.x, point.y - held.y) > 8) stop();
+                return;
+            }
+            held.hasMoved ||= Math.hypot(point.x - held.x, point.y - held.y) > 8;
+            const [before, after] = held.neighbours;
+            const at = [lngLat.lng, lngLat.lat];
+            this._setData('selection', [toPoint(lngLat), { type: 'Feature', geometry: { type: 'LineString', coordinates: [before, at, after].filter(Boolean) }, properties: {} }]);
+        };
+        const end = ({ point, lngLat }) => {
+            const done = held?.isActive && held.hasMoved ? held : null;
+            stop();
+            if (!done) return;
+            const nearest = (name) => (this.extras[name] ? find(point, 22, [name])[0]?.properties.id : undefined);
+            events.onRouteDrag({ index: done.index, isNew: done.isNew }, { lng: lngLat.lng, lat: lngLat.lat }, { fieldId: nearest('airfields'), pointId: nearest('points') });
+        };
+        for (const type of ['mousedown', 'touchstart']) map.on(type, start);
+        for (const type of ['mousemove', 'touchmove']) map.on(type, move);
+        for (const type of ['mouseup', 'touchend']) map.on(type, end);
+        map.on('touchcancel', stop);
+        window.addEventListener('blur', stop);
+    }
+
     setRoute(route, activeLeg, direct, isFlying) {
         // Many changes of a flight don't concern the map
         const key = JSON.stringify([route, activeLeg, direct, isFlying]);
         if (key === this.routeKey) return;
         this.routeKey = key;
-        const line = (a, b, state) => ({
-            type: 'Feature', geometry: { type: 'LineString', coordinates: [[a.lng, a.lat], [b.lng, b.lat]] }, properties: { state }
+        const line = (a, b, state, extra) => ({
+            type: 'Feature', geometry: { type: 'LineString', coordinates: [[a.lng, a.lat], [b.lng, b.lat]] }, properties: { state, ...extra }
         });
         const getState = (i) => (isFlying && !direct && i === activeLeg ? 'active' : '');
-        const points = route.map((w, i) => toPoint(w, { name: w.label || w.name, ident: w.name, state: getState(i) }));
-        const lines = route.slice(1).map((w, i) => line(route[i], w, getState(i + 1)));
+        const points = route.map((w, i) => toPoint(w, { name: w.label || w.name, ident: w.name, state: getState(i), index: i }));
+        const lines = route.slice(1).map((w, i) => line(route[i], w, getState(i + 1), { index: i + 1 }));
         if (direct) {
             lines.push(line(direct.from, direct.to, 'active'));
             points.push(toPoint(direct.to, { name: direct.to.label || direct.to.name, ident: direct.to.name, state: 'active' }));
@@ -593,8 +684,15 @@ export class MapManager {
         this.map.setFilter('airfield-labels', ['all', FIELD_FILTER, ['!', ['in', ['get', 'ident'], ['literal', names]]]]);
     }
 
-    setSelection(position) {
-        this._setData('selection', position ? [toPoint(position)] : []);
+    // from: where measuring has begun, with a line to the position
+    setSelection(position, from = null) {
+        const line = from && position && { type: 'Feature', geometry: { type: 'LineString', coordinates: [[from.lng, from.lat], [position.lng, position.lat]] }, properties: {} };
+        this._setData('selection', position ? [toPoint(position), ...(line ? [line] : [])] : []);
+    }
+
+    // { lng, lat, rating, label }
+    setMetars(list) {
+        this._setData('metars', list.map(m => toPoint(m, { rating: m.rating, label: m.label })));
     }
 
     setTrack(coordinates) {

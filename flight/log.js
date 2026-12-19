@@ -3,7 +3,7 @@
 import { button, confirmDialog, downloadFile, field, h, perFrame, selectField, toast } from './../ui.js';
 import { computePlan, countRecentLandings } from './calculations.js';
 import { createChart } from './charts.js';
-import { app, deleteFlight, getAircraft, getField, getFlights, getPilot, getRouteName, getStage, updateFlight } from './context.js';
+import { copyAsNew, app, deleteFlight, getAircraft, getField, getFlights, getPilot, getRouteName, getStage, updateFlight } from './context.js';
 import { createInkImage } from './ink.js';
 import { formatClock, formatDuration, isNight } from './nav.js';
 import { createPhotosCard } from './papers.js';
@@ -142,6 +142,14 @@ export async function renderDebrief(root, signal) {
             createDefectForm(flight)),
         h('div', { class: 'button-row' },
             button(isInLogbook ? 'Update logbook' : 'Save to logbook', { className: 'primary', iconName: 'log', onClick: edit }),
+            flight.route.length > 1 && button('Plan it again', {
+                iconName: 'plus', onClick: async () => {
+                    const next = copyAsNew(flight);
+                    await updateFlight({}, next);
+                    app.showFlight(next);
+                    toast('Route, aircraft, people and load are taken over. Check the date, the fuel and the load.', { duration: 7000 });
+                }
+            }),
             getStage(flight) === 'log' && button('Close without logbook', {
                 onClick: async () => {
                     if (!await confirmDialog({ title: 'Close without a logbook entry?', text: 'You can still open the flight in the logbook and add it later.', confirm: 'Close flight' })) return;

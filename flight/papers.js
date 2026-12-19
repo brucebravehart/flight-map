@@ -40,6 +40,13 @@ export async function openDocument({ name, blob }) {
     }
 }
 
+// All pages of a chart, on the whole screen without the map
+export async function openChartPages(chart) {
+    const blob = await app.storage.getPDF(chart.config.pdf_name).catch(() => null);
+    if (!blob) return toast('The PDF is not stored on this device', { type: 'error' });
+    return openDocument({ name: chart.title, blob: blob.type === 'application/pdf' ? blob : new Blob([blob], { type: 'application/pdf' }) });
+}
+
 // --- Documents: { id, owner: 'pilot'|aircraft id, name, blob, added } ---
 
 export function createPapersCard() {

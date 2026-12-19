@@ -2,9 +2,9 @@
 
 import { button, createProgressBar, field, h, toast } from './../ui.js';
 import { options } from './../options.js';
-import { computePlan, getRouteKey, getWindKey } from './calculations.js';
+import { computePlan, getRouteKey, getVariation, getWindKey } from './calculations.js';
 import { app, getAircraft, getField, updateFlight } from './context.js';
-import { formatClock, formatDuration, isNight, sunTimes, windComponents } from './nav.js';
+import { formatClock, formatDuration, isNight, normalize, sunTimes, windComponents } from './nav.js';
 import { getCruise, getPointOfReturn } from './performance.js';
 import { format } from './../units.js';
 import { fetchForecast, findWeatherIssues, loadForecast } from './weather.js';
@@ -31,6 +31,15 @@ async function compareAltitudes(flight) {
     }));
 }
 
+/**
+ * The usual VFR altitudes from 3000 ft above the ground: odd thousands + 500 ft to the east, even ones to the west (SERA.5005)
+ * @param {Array} legs - [{ course (magnetic), distance }], the direction of the longer part of the route counts
+ */
+export function isUsualAltitude(altitude, legs) {
+    const east = legs.reduce((sum, { course, distance: d }) => sum + (course < 180 ? d : -d), 0);
+    return altitude % 1000 === 500 && (Math.floor(altitude / 1000) % 2 === 1) === east >= 0;
+}
+
 export function createAltitudeCard() {
     const card = h('div', { class: 'card' });
     const result = h('div', { class: 'stack' });
@@ -43,18 +52,20 @@ export function createAltitudeCard() {
                 const rows = (await compareAltitudes(flight)).filter(r => r.plan?.minutes);
                 if (!rows.length) throw new Error('No forecast');
                 const best = rows.reduce((a, b) => (b.plan.minutes < a.plan.minutes ? b : a));
+                const variation = getVariation(flight, flight.route[0]).value;
+                const isUsual = (r) => isUsualAltitude(r.altitude, r.plan.legs.map(leg => ({ course: normalize(leg.course - variation), distance: leg.distance })));
                 result.replaceChildren(h('table', {},
                     h('thead', {}, h('tr', {}, ['Altitude', 'Wind', 'Time', 'Fuel', ''].map(t => h('th', { scope: 'col' }, t)))),
                     h('tbody', {}, rows.map((r) => {
                         // Average over the route, positive from behind
                         const help = r.plan.legs.reduce((sum, leg) => sum - windComponents(leg.course, leg.wind).headwind * leg.distance, 0) / (r.plan.distance || 1);
                         return h('tr', { class: r.clearance !== null && r.clearance < 1000 ? 'error-text' : '' },
-                            h('th', { scope: 'row' }, format('altitude', r.altitude), r === best && h('small', { class: 'ok-text' }, ' fastest')),
+                            h('th', { scope: 'row' }, format('altitude', r.altitude), r === best && h('small', { class: 'ok-text' }, ' fastest'), isUsual(r) && h('small', { class: 'secondary-text' }, ' usual')),
                             h('td', {}, `${help >= 0 ? '+' : '−'}${format('speed', Math.abs(help))}`), h('td', {}, formatDuration(r.plan.minutes)),
                             h('td', {}, r.plan.fuel ? format('fuel', r.plan.fuel.trip) : '--'),
                             h('td', {}, r.altitude === app.flight.altitude ? 'Chosen' : button('Use', { className: 'quiet', onClick: () => updateFlight({ altitude: r.altitude }) })));
                     }))),
-                h('p', { class: 'small secondary-text' }, '+ is tailwind. The power of the aircraft only changes with the altitude if its power settings are entered. Red: less than 1000 ft above the highest ground. Airspaces are not considered.'));
+                h('p', { class: 'small secondary-text' }, '+ is tailwind. The power of the aircraft only changes with the altitude if its power settings are entered. Red: less than 1000 ft above the highest ground. Airspaces are not considered. "usual": the cruising altitude for this direction, from 3000 ft above the ground.'));
             } catch (err) {
                 console.warn(err);
                 result.replaceChildren(h('p', { class: 'secondary-text' }, 'No wind forecast available. Check your connection and the date.'));

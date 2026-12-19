@@ -33,6 +33,8 @@ const MIN_SPEED = 35; // kt, slower is no flight
 const OBSTACLE_MINUTES = 1;
 const RUNWAY_MESSAGE = 8000; // ms
 const GLIDE_INTERVAL = 15000;
+const TRACK_INTERVAL = 10000;
+const TRACK_POINTS = 800; // Enough for the eye
 
 const $ = (id) => document.getElementById(id);
 let recorder = null;
@@ -42,6 +44,7 @@ let currentAlert = null;
 let spokenKey = null; // Every warning is said once while it is shown
 let runwayAlert = null; // { key, text, isSerious, until }
 let lastGlide = 0;
+let lastTrack = 0;
 const announced = new Map(); // Airspace -> last time it was in the way
 const snoozed = new Map(); // Alert key -> time until it stays quiet
 let tab = 'now';
@@ -181,6 +184,7 @@ export async function onGps(state) {
     }
     if (!document.hidden) {
         renderStrip();
+        drawTrack();
         updateGlide().catch(err => console.warn(err));
     }
     if (Date.now() - lastCheck > CHECK_INTERVAL) {
@@ -207,6 +211,15 @@ export function renderStrip() {
     set('nav-time', guidance?.minutes != null ? formatDuration(guidance.minutes) : null);
     const height = isCurrent() ? recorder?.height : null;
     set('nav-height', height != null ? formatNumber('altitude', Math.max(0, height), { step: 50 }) : null);
+}
+
+// The way flown so far, unless the debriefing of another flight is open
+function drawTrack() {
+    if (Date.now() - lastTrack < TRACK_INTERVAL || !recorder || app.flight !== app.active) return;
+    lastTrack = Date.now();
+    const { points } = recorder;
+    const step = Math.ceil(points.length / TRACK_POINTS);
+    app.map.setTrack(points.filter((p, i) => i % step === 0 || i === points.length - 1).map(p => [p[1], p[2]]));
 }
 
 // Where the aircraft can glide to with the wind of this leg. An estimate, it needs the glide ratio of the aircraft.
@@ -422,6 +435,8 @@ export async function endFlight() {
     stopSpeaking();
     recorder = null;
     app.active = null;
+    lastTrack = 0;
+    app.map.setTrack([]);
     showAlert(null);
     await updateFlight({ status: 'done', times, notes }, flight);
     return flight;

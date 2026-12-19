@@ -4,7 +4,7 @@ import { isForecastMap, setForecastMap, setupForecastMap } from './flight/foreca
 import { computePlan } from './flight/calculations.js';
 import { renderBrief } from './flight/brief.js';
 import {
-    app, createFlight, deleteFlight, emit, events, getAircraft, getFlights, getRouteName, getStage, loadContext, openFlight, STAGES, toWaypoint, updateFlight
+    app, createFlight, deleteFlight, emit, events, getAircraft, getFlights, getRouteName, getStage, loadContext, openFlight, setRoute, STAGES, toWaypoint, updateFlight
 } from './flight/context.js';
 import { renderFlights } from './flight/flights.js';
 import { endFlight, onGps, renderFly, renderStrip, setupFly, startFlight } from './flight/fly.js';
@@ -15,8 +15,10 @@ import { loadInk, setupNotes } from './flight/notes.js';
 import { pointsToGeoJson } from './flight/neighbours.js';
 import { joinNotices } from './flight/notam.js';
 import { loadObstacles, obstaclesToGeoJson } from './flight/obstacles.js';
+import { FEET, formatIcaoPosition } from './flight/nav.js';
 import { pointAt } from './flight/performance.js';
-import { loadNotes, loadOwnPoints, loadPoints, loadWebcams, webcamsToGeoJson } from './flight/places.js';
+import { openChartPages } from './flight/papers.js';
+import { loadNotes, loadOwnPoints, loadPoints, loadWebcams, pointToWaypoint, webcamsToGeoJson } from './flight/places.js';
 import { renderPlan, renderRouteEditor } from './flight/plan.js';
 import { renderPreflight } from './flight/preflight.js';
 import { matchFields, parseRouteLink } from './flight/routes.js';
@@ -71,6 +73,22 @@ mapUI = new MapManager('map', storage, {
         $('btn-3d').disabled = status !== 'ready';
         if (status === 'failed') $('map-status').textContent = 'The map could not be loaded. Check your connection.';
     },
+    canDragRoute: () => hasLoaded && app.stage === 'plan' && app.flight?.route.length > 1,
+    onRouteDrag: ({ index, isNew }, position, { fieldId, pointId }) => {
+        const { flight } = app;
+        const airfield = fieldId && app.fields.all.find(f => f.id === fieldId);
+        const point = pointId && app.points.find(p => p.id === pointId);
+        const waypoint = airfield ? toWaypoint(airfield) : point ? pointToWaypoint(point) : { name: formatIcaoPosition(position), ...position };
+        const before = flight.route;
+        const { minAltitude, maxAltitude } = (!isNew && before[index]) || {};
+        if (minAltitude != null) waypoint.minAltitude = minAltitude;
+        if (maxAltitude != null) waypoint.maxAltitude = maxAltitude;
+        setRoute(before.toSpliced(index, isNew ? 0 : 1, waypoint)).catch(err => console.error(err));
+        const after = flight.route;
+        toast('Route changed', {
+            duration: 10000, action: { label: 'Undo', onClick: () => { if (app.flight === flight && flight.route === after) setRoute(before).catch(err => console.error(err)); } }
+        });
+    },
     onMapClick: (position, fieldId, others) => {
         if (hasLoaded) openMapCard(position, fieldId, others).catch(err => console.error(err));
     }
@@ -84,6 +102,13 @@ setupForecastMap($('forecast-bar'), renderExtraLayers);
 for (const name of ['obstacles', 'webcams']) if (mapUI.extras[name]) loadExtra(name);
 
 Object.assign(app, { storage, map: mapUI, showList, showFlight, showStage, newFlight, closePanel, simulate });
+// The higher one of the planned and the real altitude counts, in steps so that the map isn't drawn all the time
+function focusAirspaces() {
+    const flight = app.flight;
+    const isInAir = isFlying() && flight === app.active;
+    const actual = isInAir && app.gps?.fix?.altitude != null ? Math.ceil((app.gps.fix.altitude * FEET) / 500) * 500 : 0;
+    mapUI.setAirspaceFocus(flight?.route.length > 1 && flight.altitude ? Math.max(flight.altitude, actual, ...flight.route.map(w => w.minAltitude || 0)) : null);
+}
 events.addEventListener('data', () => {
     mapUI.setAirfields(app.fields.toGeoJson());
     mapUI.setAirspaces(airspacesToGeoJson(app.airspaces));
@@ -100,6 +125,7 @@ events.addEventListener('flight', () => {
 events.addEventListener('flight', () => {
     const { route = [], activeLeg, direct = null } = app.flight || {};
     mapUI.setRoute(route, activeLeg, direct, isFlying() && app.flight === app.active);
+    focusAirspaces();
     showMarks();
     showPlanButton();
     // Speed, height and GPS messages only matter in flight
@@ -134,7 +160,10 @@ gps.start();
 function handlePosition(state) {
     if (!document.hidden) showPosition(state); // Nobody sees it otherwise
     const isNew = state.status !== app.gps?.status;
-    if (hasLoaded) onGps(state).catch(err => console.error(err));
+    if (hasLoaded) {
+        onGps(state).catch(err => console.error(err));
+        if (isFlying()) focusAirspaces();
+    }
     if (isNew) emit('tasks');
     updateScreen();
 }
@@ -590,7 +619,7 @@ function renderExtraLayers() {
         if (isOn) loadExtra(id);
         if (is3d()) update3d().catch(err => console.error(err));
     })));
-    $('live-layers').replaceChildren(...Object.entries({ radar: 'Rain radar', satellite: 'Satellite picture', stations: 'Measured wind in Switzerland', traffic: 'Gliders and light aircraft' })
+    $('live-layers').replaceChildren(...Object.entries({ radar: 'Rain radar', satellite: 'Satellite picture', metars: 'METAR of airfields', stations: 'Measured wind in Switzerland', traffic: 'Gliders and light aircraft' })
         .map(([id, name]) => row(name, isLive(id), isOn => setLive(id, isOn))), row('Forecast map: clouds, rain, wind', isForecastMap(), (isOn) => {
         setForecastMap(isOn);
         if (isOn) closeSheets();
@@ -615,7 +644,8 @@ function loadExtra(id) {
 function renderLayers() {
     $('no-charts').hidden = mapUI.charts.length > 0;
     $('chart-layers').hidden = mapUI.charts.length === 0;
-    $('chart-list').replaceChildren(...mapUI.charts.map(({ id, title, isLoading }) => {
+    $('chart-list').replaceChildren(...mapUI.charts.map((chart) => {
+        const { id, title, isLoading } = chart;
         const toggle = document.createElement('input');
         toggle.type = 'checkbox';
         toggle.className = 'switch';
@@ -626,7 +656,7 @@ function renderLayers() {
         const label = document.createElement('label');
         label.append(toggle, name);
         const item = document.createElement('li');
-        item.append(label, button('Show', {
+        item.append(label, button('Read', { className: 'quiet', onClick: () => openChartPages(chart) }), button('Show', {
             onClick: () => {
                 mapUI.showChart(id);
                 toggle.checked = true;

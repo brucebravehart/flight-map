@@ -1,11 +1,12 @@
 // What was tapped on the map, and what can be done with it
 
-import { button, h } from './../ui.js';
+import { button, h, toast } from './../ui.js';
 import { findAirspacesAt, formatLimits } from './airspaces.js';
 import { createFieldDetails } from './brief.js';
-import { addToRoute, app, toWaypoint, updateFlight } from './context.js';
+import { addToRoute, app, getAircraft, toWaypoint, updateFlight } from './context.js';
 import { flyDirect } from './fly.js';
-import { bearing, distance, formatDirection, formatIcaoPosition } from './nav.js';
+import { bearing, distance, formatDirection, formatDuration, formatIcaoPosition } from './nav.js';
+import { getCruise } from './performance.js';
 import { suggestCharts } from './phases.js';
 import { openForecast } from './placeForecast.js';
 import { createNoteForm, loadWebcams, openOwnPoint, ownToWaypoint, pointToWaypoint, showCircuit } from './places.js';
@@ -13,10 +14,18 @@ import { getElevation } from './terrain.js';
 import { format } from './../units.js';
 
 const card = document.getElementById('map-card');
+let measured = null; // { lng, lat, name }, where measuring has begun
 
 export function closeMapCard() {
     card.hidden = true;
     app.map.setSelection(null);
+}
+
+// Distance, direction and time without wind from the point where measuring has begun
+function describeMeasured(position) {
+    const { tas } = getCruise(getAircraft(), app.flight?.altitude ?? 5500);
+    const d = distance(measured, position);
+    return `${format('distance', d)}, ${formatDirection(bearing(measured, position))}°T${tas ? `, ${formatDuration((d / tas) * 60)} without wind` : ''} from ${measured.name}`;
 }
 
 /**
@@ -49,6 +58,7 @@ export async function openMapCard({ lng, lat }, fieldId, { pointId, webcamId, ow
         h('div', { class: 'map-card-content' },
             h('p', { class: 'secondary-text' }, !airfield && `${formatIcaoPosition(position)} `, ground,
                 from && `${formatDirection(bearing(from, position))}°T, ${format('distance', distance(from, position))} from you`),
+            measured && h('p', {}, h('b', {}, describeMeasured(position))),
             point && h('p', {}, point.isMandatory ? 'Compulsory reporting point' : 'Reporting point', h('small', { class: 'secondary-text' }, ' open flightmaps, not certified')),
             own?.remark && h('p', {}, own.remark),
             airfield && createFieldDetails(airfield), airfield && createNoteForm(airfield),
@@ -57,12 +67,19 @@ export async function openMapCard({ lng, lat }, fieldId, { pointId, webcamId, ow
         h('div', { class: 'button-row' }, webcam && h('a', { class: 'btn primary', href: webcam.url, target: '_blank', rel: 'noopener noreferrer' }, 'Open webcam'), direct, add, create,
             airfield && airfield.runways.length > 0 && button('Circuit', { onClick: act(() => showCircuit(airfield)) }),
             button('Forecast', { iconName: 'brief', onClick: act(() => openForecast({ lng: position.lng, lat: position.lat, elevation: airfield?.elevation }, airfield ? airfield.ident : point ? point.label : own ? own.name : 'for this place')) }),
+            button(measured ? 'Measure on from here' : 'Measure from here', {
+                onClick: act(() => {
+                    measured = { lng: position.lng, lat: position.lat, name: waypoint.label || waypoint.name };
+                    toast('Tap the other point on the map.');
+                })
+            }),
+            measured && button('Stop measuring', { onClick: () => { measured = null; closeMapCard(); } }),
             !airfield && button(own ? 'Change' : 'Save place', { onClick: act(() => openOwnPoint(own || { lng: position.lng, lat: position.lat, name: point?.label || webcam?.name.slice(0, 24) || '' })) }),
             airfield && button('Airport map', { onClick: act(() => app.map.showPoints([airfield, airfield], 14.5)) }),
             airfield && isPlanning && app.flight.route.length > 1 && button('As alternate', { onClick: act(() => updateFlight({ alternate: waypoint })) }))
     );
     card.hidden = false;
-    app.map.setSelection(position);
+    app.map.setSelection(position, measured);
     if (!airfield) {
         const elevation = await getElevation(position);
         if (elevation !== null) ground.textContent = `Ground ${format('altitude', elevation, { step: 10 })}. `;

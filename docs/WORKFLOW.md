@@ -72,8 +72,8 @@ The installed app starts with a guided setup through these steps. Each one can b
 | TAF, foehn, own minimums, best departure time | App |
 | GAFOR, SIGMET, low-level charts | Link |
 | NOTAM and DABS | Link. Pasted NOTAM and the DABS PDF are shown on the map and along the route |
-| Rain radar, satellite picture, webcams, measured wind | App |
-| Forecast map, and the next three days at an airfield | App |
+| Rain radar, satellite picture, webcams, measured wind, METAR as colored dots | App |
+| Forecast map, and the next six days at an airfield | App |
 | Daylight: sunset and end of civil twilight at the destination | App |
 | Wind components on every runway | App |
 | Aerodrome information and frequencies | App |

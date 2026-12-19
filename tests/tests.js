@@ -5,18 +5,18 @@ import { matchRunway, mergeRunways } from './../settings/overlays/edit/chartDete
 import { getFreeName } from './../settings/overlays/queue.js';
 import { listTiles, toShapes } from './../settings/storage/coverage.js';
 import { readPhotoTime } from './../flight/papers.js';
-import { describeFoehn, findMinimumIssues } from './../flight/advice.js';
+import { describeFoehn, findMinimumIssues, isUsualAltitude } from './../flight/advice.js';
 import { AirfieldDirectory, estimateVariation, getAvailable, getRunwayKey, parseCsv, toMorse } from './../flight/airfields.js';
 import { checkRunway } from './../flight/assist.js';
 import { findCrossings, findSections, parseLimit, parseOpenAir } from './../flight/airspaces.js';
 import { computeBalance, computePlan, computeRunway, findMaintenance, findOpenPoints } from './../flight/calculations.js';
-import { app, createFlight } from './../flight/context.js';
+import { app, copyAsNew, createFlight } from './../flight/context.js';
 import { fitScaledChart, toSwissGrid } from './../chartGeometry.js';
 import { formatElapsed, getElapsed } from './../flight/clock.js';
 import { createGrid, interpolate } from './../flight/forecastMap.js';
 import { parsePlaces } from './../flight/places.js';
-import { parseStations, parseTraffic } from './../flight/live.js';
-import { bearing, destination, distance, isNight, parsePosition, sunTimes, turn, windComponents, windTriangle } from './../flight/nav.js';
+import { parseStations, parseTraffic, rateMetar } from './../flight/live.js';
+import { coldAirError, bearing, destination, distance, isNight, parsePosition, sunTimes, turn, windComponents, windTriangle } from './../flight/nav.js';
 import { findUnknownLeg, getCycle, mergeSpaces, parseDistances, parsePoints, parseVariations, selectAirspaces, unzip } from './../flight/neighbours.js';
 import { parseDabs, parseNotams, toAirspace } from './../flight/notam.js';
 import { distanceToLine, findObstacle, loadObstacles } from './../flight/obstacles.js';
@@ -618,6 +618,33 @@ test('stored areas', () => {
     equal(surface.geometry.coordinates.length, 2, 'one surface for each row');
     equal(border.geometry.coordinates.length, 10, 'only the outer sides');
     equal(toShapes(new Set(), 11).length, 0, 'nothing');
+});
+
+test('altimeter in cold air', () => {
+    // Table of ICAO Doc 8168 for 5000 ft above an airfield at sea level: 280 ft at 0 °C, 490 ft at -10 °C
+    equal([0, -10].map(t => Math.round(coldAirError(5000, 0, t) / 10) * 10), [280, 480], 'table');
+    equal([coldAirError(5000, 0, 20), coldAirError(1000, 1500, -10)], [0, 0], 'no correction');
+});
+
+test('flight planned again', () => {
+    const old = { ...createFlight(), id: 'old', route: [{ name: 'LSZG' }, { name: 'LSPV' }], persons: 2, loads: { a: 70 }, status: 'done', closed: true, briefing: {}, checks: { filed: true }, fuelOnBoard: 80, times: { takeoff: 'x' } };
+    const next = copyAsNew(old);
+    equal([next.status, next.stage, next.persons, next.loads.a, next.route.length], ['planned', 'plan', 2, 70, 2], 'taken over');
+    equal([next.id === 'old', next.briefing, next.checks, next.fuelOnBoard, next.times, next.closed], [false, null, {}, null, {}, undefined], 'fresh');
+    next.route[0].name = 'X';
+    equal(old.route[0].name, 'LSZG', 'the old flight stays');
+});
+
+test('rating of a METAR', () => {
+    const rate = (visibility, ceiling, hasThunderstorm = false) => rateMetar({ visibility, ceiling, hasThunderstorm });
+    equal([rate(10000, null), rate(10000, 2500), rate(6000, null), rate(10000, 1000), rate(3000, null), rate(10000, null, true), rate(null, null), rate(null, 800)],
+        ['good', 'fair', 'fair', 'poor', 'poor', 'poor', 'unknown', 'poor'], 'ratings');
+});
+
+test('usual cruising altitude', () => {
+    const east = [{ course: 90, distance: 30 }, { course: 200, distance: 10 }];
+    equal([5500, 6500, 5000].map(a => isUsualAltitude(a, east)), [true, false, false], 'east');
+    equal([5500, 6500].map(a => isUsualAltitude(a, [{ course: 270, distance: 30 }])), [false, true], 'west');
 });
 
 test('translations', () => {

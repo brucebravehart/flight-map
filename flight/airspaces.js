@@ -210,13 +210,16 @@ export function samplesAhead(position, track, groundSpeed, minutes) {
 
 export const describeAirspace = (space) => `${space.name}\n${formatLimits(space)}`;
 
+// ft, about. From the ground up counts as 0, so it is never treated as far away.
+const getFloor = ({ value, unit }) => (unit === 'FL' ? value * 100 : unit === 'AGL' ? 0 : value);
+
 export function airspacesToGeoJson(spaces) {
     return {
         type: 'FeatureCollection',
         features: spaces.flatMap(space => space.polygons.map(polygon => ({
             type: 'Feature',
             geometry: { type: 'Polygon', coordinates: [polygon] },
-            properties: { type: space.type, label: describeAirspace(space), isOnGround: space.lower.unit === 'AGL' && !space.lower.value }
+            properties: { type: space.type, floor: getFloor(space.lower), label: describeAirspace(space), isOnGround: space.lower.unit === 'AGL' && !space.lower.value }
         })))
     };
 }

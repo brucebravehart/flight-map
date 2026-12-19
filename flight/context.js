@@ -122,6 +122,11 @@ export function createFlight() {
     };
 }
 
+// The same flight once more. What has to be fresh every time is left out: weather, checks, fuel, times and notes.
+export function copyAsNew({ route, aircraftId, altitude, variation, alternate, loads, persons, phases }) {
+    return { ...createFlight(), ...structuredClone({ route, aircraftId, altitude, variation: variation ?? null, alternate: alternate ?? null, loads: loads || {}, persons: persons || 1, phases: phases || {} }) };
+}
+
 /**
  * @returns {string} 'plan' | 'brief' | 'preflight' | 'fly' | 'log' | 'closed'
  */

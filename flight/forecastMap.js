@@ -12,7 +12,11 @@ const MIN_SIZE = [3, 2]; // Degrees of longitude and latitude, a finer grid than
 const PICTURE = [108, 84]; // Pixels, the map makes it smooth
 const HOURS = 48;
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-const KINDS = [['cloud', 'Clouds'], ['rain', 'Rain'], ['wind', 'Wind']];
+const KINDS = [['cloud', 'Clouds'], ['rain', 'Rain'], ['wind', 'Wind'], ['storm', 'Thunderstorms']];
+// Height of the wind, with the pressure level of the model and its height in ft. Null: 10 m above ground
+const WIND_HEIGHTS = [['10m', null], ['850hPa', 4781], ['700hPa', 9882]];
+// Energy for thunderstorms, CAPE in J/kg
+const STORM = [[200, [250, 214, 140]], [500, [240, 160, 60]], [1000, [214, 90, 30]], [2000, [140, 30, 30]]];
 // One hue from light to dark, [mm/h, color]
 const RAIN = [[0.1, [158, 197, 244]], [1, [85, 152, 231]], [3, [37, 103, 190]], [8, [13, 54, 107]]];
 const CLOUD = [70, 82, 94];
@@ -20,6 +24,7 @@ const CLOUD = [70, 82, 94];
 let box = null;
 let data = null; // { grid, times, cloud, rain, speed, direction, gust } with values[point][hour]
 let kind = 'cloud';
+let windHeight = '10m';
 let hour = 0;
 let isOn = false;
 let request = 0;
@@ -61,10 +66,11 @@ export function interpolate(values, { columns, rows }, x, y) {
 function getColor(value) {
     if (value === null) return [0, 0, 0, 0];
     if (kind === 'cloud') return [...CLOUD, Math.min(1, value / 100) * 190];
-    if (value < RAIN[0][0]) return [0, 0, 0, 0];
-    const upper = RAIN.findIndex(([limit]) => limit > value);
-    if (upper === -1) return [...RAIN.at(-1)[1], 220];
-    const [[low, a], [high, b]] = [RAIN[upper - 1], RAIN[upper]];
+    const steps = kind === 'storm' ? STORM : RAIN;
+    if (value < steps[0][0]) return [0, 0, 0, 0];
+    const upper = steps.findIndex(([limit]) => limit > value);
+    if (upper === -1) return [...steps.at(-1)[1], 220];
+    const [[low, a], [high, b]] = [steps[upper - 1], steps[upper]];
     const share = (value - low) / (high - low);
     return [...a.map((v, i) => v + (b[i] - v) * share), 190];
 }
@@ -79,7 +85,7 @@ async function load() {
     try {
         const params = new URLSearchParams({
             latitude: grid.points.map(p => p.lat.toFixed(2)).join(), longitude: grid.points.map(p => p.lng.toFixed(2)).join(),
-            hourly: 'cloud_cover,precipitation,wind_speed_10m,wind_direction_10m,wind_gusts_10m', forecast_hours: HOURS, wind_speed_unit: 'kn', timezone: 'UTC'
+            hourly: 'cloud_cover,precipitation,wind_speed_10m,wind_direction_10m,wind_gusts_10m,cape,wind_speed_850hPa,wind_direction_850hPa,wind_speed_700hPa,wind_direction_700hPa', forecast_hours: HOURS, wind_speed_unit: 'kn', timezone: 'UTC'
         });
         const response = await fetch(`https://api.open-meteo.com/v1/forecast?${params}`, { signal: AbortSignal.timeout?.(20000) });
         if (!response.ok) throw new Error(`Open-Meteo: ${response.status}`);
@@ -88,7 +94,8 @@ async function load() {
         const read = (name) => places.map(p => p.hourly[name]);
         data = {
             grid, times: places[0].hourly.time.map(t => Date.parse(`${t}Z`)), cloud: read('cloud_cover'), rain: read('precipitation'),
-            speed: read('wind_speed_10m'), direction: read('wind_direction_10m'), gust: read('wind_gusts_10m')
+            storm: read('cape'), gust: read('wind_gusts_10m'), ground: places.map(p => p.elevation / 0.3048),
+            ...Object.fromEntries(WIND_HEIGHTS.flatMap(([id]) => [[`speed-${id}`, read(`wind_speed_${id}`)], [`direction-${id}`, read(`wind_direction_${id}`)]]))
         };
         hour = Math.min(hour, data.times.length - 1);
     } catch (err) {
@@ -106,9 +113,10 @@ const draw = perFrame(() => {
     const at = (name) => data[name].map(values => values[hour] ?? null);
     if (kind === 'wind') {
         app.map.setOverlay(null);
-        const [speed, direction, gust] = ['speed', 'direction', 'gust'].map(at);
-        app.map.setForecastWind(grid.points.flatMap((p, i) => (speed[i] === null || direction[i] === null ? [] : [{
-            ...p, to: normalize(direction[i] + 180), label: `${formatNumber('speed', speed[i])}${gust[i] > speed[i] + 5 ? `/${formatNumber('speed', gust[i])}` : ''}`
+        const [speed, direction, gust] = [`speed-${windHeight}`, `direction-${windHeight}`, 'gust'].map(at);
+        const [, height] = WIND_HEIGHTS.find(([id]) => id === windHeight);
+        app.map.setForecastWind(grid.points.flatMap((p, i) => (speed[i] === null || direction[i] === null || (height && data.ground[i] > height) ? [] : [{
+            ...p, to: normalize(direction[i] + 180), label: `${formatNumber('speed', speed[i])}${!height && gust[i] > speed[i] + 5 ? `/${formatNumber('speed', gust[i])}` : ''}`
         }])));
         return;
     }
@@ -133,6 +141,8 @@ const describeTime = () => {
 
 function createLegend() {
     const swatch = (color, text) => h('span', {}, h('i', { style: `background:rgb(${color})` }), text);
+    if (kind === 'wind' && windHeight !== '10m') return [h('span', {}, `In ${unitOf('speed')}, no gusts. The arrow points where it blows to. Empty where the ground is higher.`)];
+    if (kind === 'storm') return STORM.map(([limit, color], i) => swatch(color, i ? `${limit}` : `from ${limit}`)).concat(h('span', {}, 'J/kg (CAPE): energy for thunderstorms. They also need something to set them off.'));
     if (kind === 'wind') return [h('span', {}, `10 m above ground in ${unitOf('speed')}, with gusts. The arrow points where it blows to.`)];
     if (kind === 'cloud') return [h('span', {}, h('i', { class: 'cloud-scale' }), 'Cloud cover 0 to 100%, all heights')];
     return RAIN.map(([limit, color], i) => swatch(color, i ? `${limit}` : `from ${limit}`)).concat(h('span', {}, 'mm per hour'));
@@ -154,6 +164,9 @@ function render(isLoading = false) {
     });
     box.replaceChildren(...[
         h('div', { class: 'row' }, tabs, button('Close forecast', { className: 'quiet', iconName: 'close', iconOnly: true, onClick: () => { setForecastMap(false); onClose(); } })),
+        kind === 'wind' && h('div', { class: 'segmented', role: 'group', 'aria-label': 'Height of the wind' }, WIND_HEIGHTS.map(([id, height]) => h('button', {
+            type: 'button', 'aria-pressed': String(id === windHeight), onclick: () => { windHeight = id; render(); draw(); }
+        }, height ? `about ${format('altitude', Math.round(height / 1000) * 1000)}` : 'Near the ground'))),
         isLoading ? createProgressBar() : data && h('div', { class: 'row' }, label, h('span', { class: 'grow' }), button('Load this area', { onClick: load })),
         !isLoading && !data && button('Try again', { onClick: load }), slider,
         data && h('p', { class: 'chart-legend small' }, createLegend()),

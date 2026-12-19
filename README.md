@@ -16,7 +16,7 @@ This is both a website and Progressive Web-App (PWA) to plan and execute flights
 - METAR, TAF, forecast, foehn, personal minimums, daylight, runway wind and ICAO flight plan text
 - NOTAM (pasted) and DABS (as PDF) on the map, in the list along the route and in the warnings
 - Rain radar, satellite picture, webcams, measured wind of the Swiss weather stations, gliders and light aircraft, each with its age
-- Forecast map of clouds, rain and wind with a time slider, and the next three days as charts for any airfield or place
+- Forecast map of clouds, rain, thunderstorm energy and wind (near the ground, at about 5000 and 10000 ft) with a time slider, and the next six days as charts for any airfield or place
 - Restricted areas, airspaces of the neighbouring countries and reporting points
 - Mass and balance, take-off and landing distances with wind, usable runway length (TORA, LDA) and the factors of the flight manual, checklists, list of open points
 - Documents, passengers with a briefing card, reminders for maintenance and insurance
@@ -27,6 +27,12 @@ This is both a website and Progressive Web-App (PWA) to plan and execute flights
 - Guided from the first start: first steps, the five stages of a flight at the top, and a button at every open point that leads to the place to solve it
 - Simulator that flies the planned route, and a help page with the words used in aviation
 - Typed and handwritten notes, with finger, Apple Pencil or any other pen
+- Flown track on the map during the flight, and airspaces drawn weaker if they begin far above the planned altitude
+- METAR of the airfields as colored dots on the map, with visibility, ceiling and wind
+- Changing the planned route on the map: hold its line or a waypoint for a moment, then drag, with undo
+- Reading a chart on the full screen without the map, with all pages of the PDF
+- Altimeter error in cold air at the planned altitude, in the briefing
+- Measuring distance, direction and time between two points, and planning an earlier flight again
 - Flight recording with replay, photos, rating of the approach, cost
 - Logbook with statistics, revalidation, print, CSV import and export, GPX export
 - Backup of all data except PDF charts, documents and photos, with a reminder
@@ -91,8 +97,36 @@ nothing is published if a test fails.
 
 ## Planned features
 
-Nothing is open at the moment. The functions of [navplan.ch](https://www.navplan.ch/) and its successor
-[navplan.ch/v2](https://www.navplan.ch/v2/) (compared in December 2026) are built, except those in the table below.
+The functions of [navplan.ch](https://www.navplan.ch/) and its successor [navplan.ch/v2](https://www.navplan.ch/v2/) are
+built, except those in the table below. These ideas come from a comparison with
+[Garmin Pilot](https://apps.apple.com/us/app/garmin-pilot/id340917615) in December 2026. All of them are possible in a
+web app, and those marked "First" are the most useful in flight or save the most work.
+
+**In flight**
+
+- [ ] Instrument panel with fields to choose: vertical speed, distance off the route, time and distance to the destination
+- [ ] Map with the direction of flight at the top. It has to turn in steps, to save battery
+- [ ] Split view: the map next to the side view, the list of waypoints or a chart
+- [ ] Own reminders at a time or at a place, for example "change frequency 5 NM before W"
+
+**Planning**
+
+- [ ] Compare several routes side by side: distance, time, fuel, wind and highest ground
+
+**Weather**
+
+- [ ] Height of 0 °C on the forecast map
+
+**Charts and data**
+
+- [ ] **First:** Draw and highlight on a chart that is read on the full screen
+- [ ] All charts of a flight in one folder, in the order they are needed
+- [ ] Update everything that is old with one tap, also the stored maps, and a reminder before the data gets old
+
+**Logbook**
+
+- [ ] Signature of the instructor with the pencil, and endorsements
+- [ ] Own rules for staying current, for example of the club or for an aircraft type. The 90 days and the revalidation are there
 
 ### Built only partly, or not possible
 
@@ -116,6 +150,10 @@ Some earlier ideas only work partly, and some can't work in a web app:
 | 3D airport maps | Close up, the base map shows runways and taxiways, without a 3D model. A chart that is switched on covers them. |
 | Precision approaches (LPV, ILS), CPDLC, ACARS | Need certified receivers and data links. |
 | Radios, intercom, engine and system sensors | Need a connection to the avionics, which a tablet doesn't have. |
+| Filing, changing and closing flight plans | Garmin Pilot has contracts for this. Here the ICAO text is prepared, and the pilot files it with the official service. |
+| Live lightning, pilot reports, turbulence maps, fuel prices | Garmin Pilot gets these from its own service, the turbulence map only for the USA. They would need a contract or an own server. |
+| Ready-made data for aircraft types | Wrong numbers would be dangerous. The flight manual of the exact aircraft counts, so each pilot enters the values from there. |
+| Transfer to the avionics, database updates, watch | Need Bluetooth or Wi-Fi functions that websites are not allowed to use on an iPad. A route can be exported as a Garmin FPL file. |
 | Onboard weather radar, TCAS | Need equipment in the aircraft. |
 
 ### Design Conception

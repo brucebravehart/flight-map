@@ -99,6 +99,19 @@ export function isNight(date, position) {
 
 export const isaTemperature = (altitude) => 15 - 1.98 * (altitude / 1000);
 
+/**
+ * How much lower than shown the aircraft is in cold air (ICAO Doc 8168), 0 if it isn't colder than standard
+ * @param {number} altitude - ft, with the QNH of the airfield
+ * @param {number} elevation - ft, of the airfield
+ * @param {number} temperature - °C at the airfield
+ */
+export function coldAirError(altitude, elevation, temperature) {
+    const height = altitude - elevation;
+    const atSeaLevel = temperature + 0.00198 * elevation;
+    if (height <= 0 || atSeaLevel >= 15) return 0;
+    return (height * (15 - atSeaLevel)) / (273 + atSeaLevel - 0.5 * 0.00198 * (height + elevation));
+}
+
 export function densityAltitude(elevation, temperature, qnh) {
     const pressureAltitude = elevation + (1013.25 - qnh) * 27;
     return pressureAltitude + 118.8 * (temperature - isaTemperature(pressureAltitude));

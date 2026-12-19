@@ -5,13 +5,23 @@ import { createDepartureCard, describeFoehn, fetchFoehn, findMinimumIssues } fro
 import { describeSurface } from './airfields.js';
 import { buildFlightPlanText, computePlan, OFFICIAL_CHECKS } from './calculations.js';
 import { app, emit, events, getField, updateFlight } from './context.js';
-import { formatClock, sunTimes, windComponents } from './nav.js';
+import { coldAirError, formatClock, sunTimes, windComponents } from './nav.js';
 import { createNoticesCard } from './notam.js';
 import { openForecast } from './placeForecast.js';
 import { createWebcamCard, getNote } from './places.js';
 import { format, formatNumber } from './../units.js';
 import { createTasksCard } from './tasks.js';
 import { describeWeatherIssues, fetchForecast, fetchMetars, fetchTafs, formatVisibility, formatWind, splitTaf } from './weather.js';
+
+// Only worth a line when it is more than the usual tolerance
+const COLD_AIR_LIMIT = 100; // ft
+
+function describeColdAir({ ident, temperature }) {
+    const field = app.fields.byIdent.get(ident);
+    if (temperature === null || field?.elevation == null || !app.flight?.altitude) return null;
+    const error = coldAirError(app.flight.altitude, field.elevation, temperature);
+    return error > COLD_AIR_LIMIT && h('span', { class: 'caution' }, `Cold air: at ${format('altitude', app.flight.altitude)} you are really about ${format('altitude', error, { step: 10 })} lower than the altimeter shows`);
+}
 
 export function renderBrief(root, signal) {
     const weather = h('div', { class: 'stack', 'data-place': 'weather' });
@@ -106,6 +116,7 @@ function renderWeather(root) {
                     m.wind && `Wind ${formatWind(m.wind)}`, m.visibility !== null && formatVisibility(m.visibility),
                     m.ceiling !== null ? `ceiling ${format('altitude', m.ceiling)}` : 'no ceiling', m.temperature !== null && `${m.temperature} °C`, m.qnh && `QNH ${m.qnh}`
                 ].filter(Boolean).join(', ')),
+                describeColdAir(m),
                 h('code', {}, m.raw)))) : h('p', { class: 'secondary-text' }, 'No reports near these airfields.')),
         h('div', { class: 'card' },
             h('h3', {}, 'TAF'),

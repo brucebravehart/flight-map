@@ -7,7 +7,7 @@ import { formatClock } from './nav.js';
 import { formatVisibility, formatWind } from './weather.js';
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const HOURS = 72;
+const HOURS = 144;
 const CLEAR = 20000; // m, more doesn't matter
 
 async function load({ lng, lat }) {
@@ -26,12 +26,12 @@ function createCharts(hourly) {
     const at = (x) => Math.min(times.length - 1, Math.max(0, Math.round(x)));
     const when = (i) => `${DAYS[times[i].getUTCDay()]} ${formatClock(times[i])} UTC`;
     const value = (name, i, show) => (hourly[name][i] === null ? 'unknown' : show(hourly[name][i]));
-    const ticksX = times.flatMap((time, i) => (time.getUTCHours() % 12 === 0 ? [i] : []));
+    const ticksX = times.flatMap((time, i) => (time.getUTCHours() === 0 ? [i] : []));
     const speed = v => toUnit('speed', v);
     const figures = [];
     const add = (title, options, describe) => {
         const figure = createChart({
-            title, height: 120, yMin: 0, ticksX, formatX: i => (times[i].getUTCHours() ? '12' : DAYS[times[i].getUTCDay()]),
+            title, height: 120, yMin: 0, ticksX, formatX: i => (times[i].getUTCHours() ? '' : DAYS[times[i].getUTCDay()]),
             describe: x => `${when(at(x))}: ${describe(at(x))}`, onSelect: x => figures.forEach(f => f !== figure && f.select(x)), ...options
         });
         figures.push(figure);
@@ -72,7 +72,7 @@ export async function openForecast(place, name) {
     try {
         const hourly = await load(place);
         content.replaceChildren(...createCharts(hourly),
-            h('p', { class: 'small secondary-text' }, `Three days in UTC, computer model of Open-Meteo${place.elevation != null ? ` for ${format('altitude', place.elevation)}` : ''}. Not an aviation forecast. Valleys and fog can be very different.`));
+            h('p', { class: 'small secondary-text' }, `Six days in UTC, computer model of Open-Meteo${place.elevation != null ? ` for ${format('altitude', place.elevation)}` : ''}. The last days are only a trend. Not an aviation forecast. Valleys and fog can be very different.`));
     } catch (err) {
         console.warn(err);
         content.replaceChildren(h('p', { class: 'error-text' }, 'The forecast could not be loaded.'));
