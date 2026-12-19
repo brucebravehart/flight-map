@@ -29,7 +29,7 @@ import { MapManager } from './mapManager.js';
 import { options, setOptions } from './options.js';
 import { StorageManager } from './storageManager.js';
 import { format, formatNumber, onUnitsChange, openUnits, showUnits, useAircraftUnits } from './units.js';
-import { button, confirmDialog, createProgressBar, h, toast, update } from './ui.js';
+import { button, confirmDialog, createProgressBar, h, nextPaint, toast, update } from './ui.js';
 import { t } from './translate.js';
 
 const $ = (id) => document.getElementById(id);
@@ -68,6 +68,7 @@ mapUI = new MapManager('map', storage, {
     onChartError: (title) => toast(`${title} could not be shown.`, { type: 'error' }),
     onMapStatus: (status) => {
         $('map-status').hidden = status === 'ready';
+        $('btn-3d').disabled = status !== 'ready';
         if (status === 'failed') $('map-status').textContent = 'The map could not be loaded. Check your connection.';
     },
     onMapClick: (position, fieldId, others) => {
@@ -149,6 +150,7 @@ onUnitsChange(() => {
     $('phase-content').scrollTop = scrollTop;
 });
 
+$('btn-3d').addEventListener('click', toggle3d);
 $('btn-center').addEventListener('click', () => {
     if (app.gps?.status === 'denied') return explainLocation();
     if (gps.parked) gps.start();
@@ -285,6 +287,32 @@ function updateScreen() {
 function formatAge(age) {
     const seconds = Math.round(age / 1000);
     return seconds < 120 ? `${seconds} s` : `${Math.floor(seconds / 60)} min`;
+}
+
+// --- 3D view ---
+
+let start3d = 0; // Number of the latest press, an earlier start must not change anything anymore
+
+// Starting it keeps the device busy for a moment, so the animation has to be on the screen before
+async function toggle3d() {
+    const id = ++start3d;
+    const isWanted = $('btn-3d').getAttribute('aria-pressed') !== 'true';
+    $('btn-3d').setAttribute('aria-pressed', isWanted);
+    $('loading-3d').hidden = !isWanted;
+    try {
+        if (isWanted) await nextPaint();
+        if (id !== start3d) return;
+        await set3d(isWanted);
+        if (isWanted) await mapUI.whenDrawn();
+    } catch (err) {
+        console.error(err);
+        if (id !== start3d) return;
+        $('btn-3d').setAttribute('aria-pressed', false);
+        toast('The 3D view could not be started.', { type: 'error' });
+        await set3d(false).catch(error => console.error(error));
+    } finally {
+        if (id === start3d) $('loading-3d').hidden = true;
+    }
 }
 
 function showFollowing(following) {
@@ -516,7 +544,6 @@ function renderExtraLayers() {
         if (isOn) closeSheets();
     }));
     $('display-layers').replaceChildren(
-        row('3D view', is3d(), isOn => set3d(isOn).catch(err => console.error(err))),
         row('Clock and stopwatch', options.clock, showClock),
         row('Spoken warnings', options.voice, isOn => setOptions({ voice: isOn })),
         row('Night colors', options.night, isOn => setOptions({ night: isOn })),

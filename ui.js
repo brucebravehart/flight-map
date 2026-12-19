@@ -29,6 +29,12 @@ const ICONS = {
     warning: '<path d="M12 4 2.500 20h19zM12 10v5M12 17.500v.1"/>'
 };
 
+// Resolves when the latest changes are on the screen. A page in the background doesn't draw, so it never waits long.
+export const nextPaint = () => new Promise((resolve) => {
+    setTimeout(resolve, 300);
+    requestAnimationFrame(() => requestAnimationFrame(resolve));
+});
+
 export function icon(name) {
     const template = document.createElement('template');
     template.innerHTML = `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;

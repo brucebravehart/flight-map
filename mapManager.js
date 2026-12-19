@@ -525,6 +525,27 @@ export class MapManager {
         this.events.onFollowChange(this.following);
     }
 
+    /**
+     * Resolves when everything in view is loaded and drawn
+     * @param {number} longest - ms, without a connection some parts never come
+     */
+    whenDrawn(longest = 10000) {
+        return new Promise((resolve) => {
+            const finish = () => {
+                clearTimeout(timer);
+                this.map.off('render', check);
+                this.map.off('idle', finish);
+                resolve();
+            };
+            // While the aircraft moves the map is never idle
+            const check = () => { if (this.map.areTilesLoaded()) finish(); };
+            const timer = setTimeout(finish, longest);
+            this.map.on('render', check);
+            this.map.on('idle', finish);
+            this.map.triggerRepaint();
+        });
+    }
+
     setAirfields(geoJson) {
         this._setData('airfields', geoJson);
     }

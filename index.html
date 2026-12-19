@@ -37,6 +37,8 @@
             <div id="map"></div>
             <div id="map-status" class="map-status" role="status">Loading map…<div class="progress-bar unknown"><span></span></div></div>
 
+            <div id="loading-3d" class="map-status loading-3d" role="status" hidden><i class="spinner" aria-hidden="true"></i><span>Loading 3D view…</span></div>
+
             <div class="top-bar">
                 <div class="flight-info">
                     <div id="simulation" hidden></div>
@@ -79,6 +81,7 @@
                     <div id="live-chips" class="live-chips" hidden></div>
                 </div>
                 <div class="map-buttons">
+                    <button id="btn-3d" class="btn map-btn" type="button" aria-label="3D view" aria-pressed="false" disabled>3D</button>
                     <button id="btn-layers" class="btn map-btn" type="button" data-icon="layers"><span>Layers</span></button>
                     <button id="btn-menu" class="btn map-btn" type="button" data-icon="menu"><span>Menu</span><i
                             id="update-dot" class="update-dot" hidden></i></button>

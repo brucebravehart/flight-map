@@ -52,7 +52,8 @@ export const TEXTS = [
     ['Glide range', 'Gleitbereich', 'Rayon de plané', 'Raggio di planata'], ['Rain radar', 'Regenradar', 'Radar de pluie', 'Radar pioggia'],
     ['Satellite picture', 'Satellitenbild', 'Image satellite', 'Immagine satellitare'], ['Gliders and light aircraft', 'Segel- und Kleinflugzeuge', 'Planeurs et avions légers', 'Alianti e aerei leggeri'],
     ['ICAO chart of Switzerland', 'ICAO-Karte der Schweiz', 'Carte OACI de la Suisse', 'Carta OACI della Svizzera'], ['Glider chart of Switzerland', 'Segelflugkarte der Schweiz', 'Carte de vol à voile suisse', 'Carta volo a vela svizzera'],
-    ['3D view', '3D-Ansicht', 'Vue 3D', 'Vista 3D'], ['Night colors', 'Nachtfarben', 'Couleurs de nuit', 'Colori notturni'], ['Simple mode', 'Einfacher Modus', 'Mode simple', 'Modo semplice'],
+    ['3D view', '3D-Ansicht', 'Vue 3D', 'Vista 3D'], ['Loading 3D view…', '3D-Ansicht wird geladen…', 'Chargement de la vue 3D…', 'Caricamento della vista 3D…'],
+    ['The 3D view could not be started.', 'Die 3D-Ansicht konnte nicht gestartet werden.', 'La vue 3D n’a pas pu démarrer.', 'Impossibile avviare la vista 3D.'], ['Night colors', 'Nachtfarben', 'Couleurs de nuit', 'Colori notturni'], ['Simple mode', 'Einfacher Modus', 'Mode simple', 'Modo semplice'],
     ['Spoken warnings', 'Gesprochene Warnungen', 'Alertes vocales', 'Avvisi vocali'], ['Loading map…', 'Karte lädt…', 'Chargement de la carte…', 'Caricamento della mappa…'],
     // Buttons
     ['Cancel', 'Abbrechen', 'Annuler', 'Annulla'], ['Close', 'Schliessen', 'Fermer', 'Chiudi'], ['Done', 'Fertig', 'Terminé', 'Fatto'], ['Save', 'Speichern', 'Enregistrer', 'Salva'],
