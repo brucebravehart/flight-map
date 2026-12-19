@@ -33,6 +33,7 @@ This is both a website and Progressive Web-App (PWA) to plan and execute flights
 - Buttons, titles and warnings in English, German, French and Italian. Longer explanations are in English.
 - Guided setup: location, flight data, neighbouring countries, pilot, aircraft, home airfield with maps, charts
 - Aviation, metric or imperial units, also different for each aircraft
+- Storage page: what is stored and how much space it takes, updates, maps around any airfield or of all Switzerland for use without a connection, cleaning up
 - Reset that deletes all data on the device
 - Open Source Vector Map
 - GPS Tracking

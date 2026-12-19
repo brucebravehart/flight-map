@@ -1,4 +1,4 @@
-const VERSION = '0.0.40'
+const VERSION = '0.0.41'
 // One app cache per version, so an update can't overwrite the files of the running version
 const CACHE_PREFIX = 'flight-tracker-';
 const CACHE_NAME = `${CACHE_PREFIX}${VERSION}`;
@@ -11,6 +11,8 @@ const CHART_CACHE = `${CACHE_PREFIX}charts`;
 const CHART_HOSTS = ['wmts.geo.admin.ch', 's3.amazonaws.com'];
 const MAX_CHART_TILES = 5000;
 const CHART_AGE = 7 * 24 * 3600 * 1000;
+// Maps that the pilot stores on purpose, see flight/areas.js. One cache for each area, never trimmed.
+const AREA_PREFIX = `${CACHE_PREFIX}area-`;
 const MAP_HOST = 'tiles.openfreemap.org';
 // Add all local assets you want instantly available offline
 const REPO_NAME = self.location.pathname.substring(0, location.pathname.lastIndexOf('/') + 1);
@@ -33,6 +35,7 @@ const ASSETS_TO_CACHE = [
     `${REPO_NAME}data/obstacles.json`,
     `${REPO_NAME}data/webcams.json`,
     `${REPO_NAME}flight/advice.js`,
+    `${REPO_NAME}flight/areas.js`,
     `${REPO_NAME}flight/assist.js`,
     `${REPO_NAME}flight/live.js`,
     `${REPO_NAME}flight/neighbours.js`,
@@ -79,7 +82,19 @@ const ASSETS_TO_CACHE = [
     `${REPO_NAME}flight/terrain.js`,
     `${REPO_NAME}flight/tiles.js`,
     `${REPO_NAME}flight/weather.js`,
-    `${REPO_NAME}settings/data.js`,
+    `${REPO_NAME}settings/style.css`,
+    `${REPO_NAME}settings/pilot/index.html`,
+    `${REPO_NAME}settings/pilot/app.js`,
+    `${REPO_NAME}settings/display/index.html`,
+    `${REPO_NAME}settings/display/app.js`,
+    `${REPO_NAME}settings/backup/index.html`,
+    `${REPO_NAME}settings/backup/app.js`,
+    `${REPO_NAME}settings/about/index.html`,
+    `${REPO_NAME}settings/about/app.js`,
+    `${REPO_NAME}settings/storage/index.html`,
+    `${REPO_NAME}settings/storage/style.css`,
+    `${REPO_NAME}settings/storage/app.js`,
+    `${REPO_NAME}settings/storage/usage.js`,
     `${REPO_NAME}settings/aircraft/index.html`,
     `${REPO_NAME}settings/aircraft/app.js`,
     `${REPO_NAME}settings/aircraft/form.js`,
@@ -161,7 +176,7 @@ self.addEventListener('activate', (event) => {
                 keys.map((key) => {
                     // Other projects on the same github.io origin have caches too, leave those alone
                     const isOurs = key.startsWith(CACHE_PREFIX);
-                    if (isOurs && ![CACHE_NAME, MAP_CACHE, TILE_CACHE, CHART_CACHE].includes(key)) return caches.delete(key);
+                    if (isOurs && !key.startsWith(AREA_PREFIX) && ![CACHE_NAME, MAP_CACHE, TILE_CACHE, CHART_CACHE].includes(key)) return caches.delete(key);
                 })
             );
         })
@@ -174,7 +189,10 @@ self.addEventListener('fetch', (event) => {
     if (event.request.method !== 'GET') return;
 
     const url = new URL(event.request.url);
-    if (CHART_HOSTS.includes(url.hostname)) {
+    const keep = event.request.headers.get('X-Keep');
+    if (keep?.startsWith(AREA_PREFIX)) {
+        event.respondWith(keepTile(url, keep));
+    } else if (CHART_HOSTS.includes(url.hostname)) {
         event.respondWith(respondWithChartTile(event));
     } else if (url.hostname !== MAP_HOST) {
         event.respondWith(respondFromApp(event.request, url));
@@ -232,10 +250,40 @@ async function respondWithMapConfig(event) {
 
 // Tiles: the map provider puts a build date in the URL (/planet/<build>/z/x/y.pbf) and changes it regularly.
 // Store tiles without it, so an older build's tile still works offline once the date has changed.
+const getTileKey = (url) => url.origin + url.pathname.replace(/^\/planet\/[^/]+\//, '/planet/');
+
+// Charts and terrain remember when they were stored
+async function withDate(response) {
+    const headers = { 'Content-Type': response.headers.get('Content-Type') || 'image/png', 'X-Stored': String(Date.now()) };
+    return new Response(await response.blob(), { headers });
+}
+
+async function keepTile(url, name) {
+    const isChart = CHART_HOSTS.includes(url.hostname);
+    const response = await fetch(url.href);
+    if (!response.ok) return response;
+    try {
+        const cache = await caches.open(name);
+        await cache.put(isChart ? url.href : getTileKey(url), isChart ? await withDate(response.clone()) : response.clone());
+        return response;
+    } catch (err) {
+        console.error('The tile could not be stored:', err);
+        return new Response(null, { status: 507 }); // No space left, the page has to know
+    }
+}
+
+async function findKept(key) {
+    for (const name of await caches.keys()) {
+        const response = name.startsWith(AREA_PREFIX) && await caches.match(key, { cacheName: name });
+        if (response) return { name, response };
+    }
+    return null;
+}
+
 async function respondWithTile(event, url) {
     const cache = await caches.open(TILE_CACHE);
-    const key = url.origin + url.pathname.replace(/^\/planet\/[^/]+\//, '/planet/');
-    const cached = await cache.match(key);
+    const key = getTileKey(url);
+    const cached = await cache.match(key) || (await findKept(key))?.response;
     if (cached && cached.url === event.request.url) return cached;
 
     try {
@@ -250,14 +298,15 @@ async function respondWithTile(event, url) {
 
 async function respondWithChartTile(event) {
     const cache = await caches.open(CHART_CACHE);
-    const cached = await cache.match(event.request);
+    const own = await cache.match(event.request);
+    const kept = own ? null : await findKept(event.request);
+    const cached = own || kept?.response;
     const load = async () => {
         const response = await fetch(event.request);
         if (response.ok) {
-            // Remembers when the tile was stored
-            const headers = { 'Content-Type': response.headers.get('Content-Type') || 'image/png', 'X-Stored': String(Date.now()) };
-            const copy = new Response(await response.clone().blob(), { headers });
-            await storeTile(cache, event.request, copy, MAX_CHART_TILES);
+            const copy = await withDate(response.clone());
+            if (!kept) await storeTile(cache, event.request, copy, MAX_CHART_TILES);
+            else if (await caches.has(kept.name)) await (await caches.open(kept.name)).put(event.request, copy);
         }
         return response;
     };

@@ -1,0 +1,37 @@
+/* The settings menu and its small subpages */
+
+/* Menu: the whole row is one big button */
+.menu-title { margin: 24px 16px 8px; color: var(--text-2); font-size: 14px; }
+.page-header + .menu-title { margin-top: 0; }
+.menu { border-radius: var(--r-card); background: var(--surface); overflow: hidden; }
+.menu li + li { border-top: 1px solid var(--divider); }
+.menu a { display: flex; align-items: center; gap: 16px; min-height: 64px; padding: 10px 16px; color: var(--text); text-decoration: none; -webkit-tap-highlight-color: transparent; }
+.menu a:active { background: var(--raised); }
+.menu a:focus-visible { outline-offset: -3px; }
+.menu a > .icon:first-child { color: var(--accent); }
+.menu a > .icon:last-child { width: 20px; height: 20px; color: var(--text-2); }
+.menu .grow { flex: 1; min-width: 0; }
+.menu b { display: block; font-weight: 600; }
+.menu small { display: block; color: var(--text-2); font-size: 14px; overflow-wrap: anywhere; }
+.menu .warn { color: var(--warn); }
+
+@media (any-hover: hover) {
+  .menu a:hover { background: var(--raised); }
+}
+
+/* Subpages */
+.card > h2 { margin-bottom: 8px; }
+#display > * + *,
+#minimums > * + *,
+#voice > * + * { margin-top: 8px; }
+#backup > * + *,
+#units .stack > * + * { margin-top: 12px; }
+.check-line { display: flex; align-items: center; gap: 12px; min-height: var(--tap); cursor: pointer; }
+
+.credits { margin: 0; }
+.credits > div { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 16px; min-height: 48px; }
+.credits > div + div { border-top: 1px solid var(--divider); }
+.credits > div:not(:has(a)) { padding: 10px 0; }
+.credits dt { color: var(--text-2); }
+.credits dd { margin: 0; }
+.credits a { display: inline-block; padding: 12px 0; }

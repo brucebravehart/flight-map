@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>About and updates – FlightTrack</title>
+    <meta name="theme-color" content="#0f1419">
+    <link rel="stylesheet" href="../../theme.css">
+    <link rel="stylesheet" href="../style.css">
+</head>
+
+<body>
+    <main class="page">
+        <header class="page-header">
+            <a class="btn quiet back" href="../" data-icon="back">Settings</a>
+            <h1>About and updates</h1>
+        </header>
+
+        <section class="card row">
+            <div class="grow">
+                <h2>App update</h2>
+                <p id="update-status" class="secondary-text" role="status">FlightTrack</p>
+                <div id="update-progress" class="progress-bar unknown" hidden><span></span></div>
+            </div>
+            <button id="update-btn" class="btn" type="button">Check for update</button>
+        </section>
+
+        <section class="card">
+            <h2>Credits</h2>
+            <dl class="credits">
+                <div><dt>Base map</dt><dd><a href="https://openfreemap.org" target="_blank" rel="noopener noreferrer">OpenFreeMap</a> © <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener noreferrer">OpenMapTiles</a>, data from <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a></dd></div>
+                <div><dt>ICAO and glider chart, topographic map, aerial photo, search for places</dt><dd>© FOCA, swisstopo</dd></div>
+                <div><dt>Airspaces and obstacles in Switzerland</dt><dd>Federal Office of Civil Aviation (FOCA)</dd></div>
+                <div><dt>Restricted areas, neighbouring countries, reporting points, magnetic variation</dt><dd><a href="https://www.openflightmaps.org/" target="_blank" rel="noopener noreferrer">open flightmaps</a></dd></div>
+                <div><dt>Airfields</dt><dd><a href="https://ourairports.com/" target="_blank" rel="noopener noreferrer">OurAirports</a></dd></div>
+                <div><dt>Terrain</dt><dd>Terrain Tiles by Mapzen, <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener noreferrer">sources</a></dd></div>
+                <div><dt>Forecast</dt><dd><a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo</a></dd></div>
+                <div><dt>Measured wind</dt><dd>Source: MeteoSwiss</dd></div>
+                <div><dt>METAR</dt><dd>VATSIM</dd></div>
+                <div><dt>TAF</dt><dd>MET Norway</dd></div>
+                <div><dt>Rain radar</dt><dd><a href="https://www.rainviewer.com/" target="_blank" rel="noopener noreferrer">RainViewer</a></dd></div>
+                <div><dt>Satellite picture</dt><dd>© DWD, EUMETSAT</dd></div>
+                <div><dt>Gliders and light aircraft</dt><dd><a href="https://www.glidernet.org/" target="_blank" rel="noopener noreferrer">Open Glider Network</a></dd></div>
+                <div><dt>Webcams</dt><dd>© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors</dd></div>
+                <div><dt>Map display</dt><dd><a href="https://maplibre.org/" target="_blank" rel="noopener noreferrer">MapLibre</a></dd></div>
+            </dl>
+        </section>
+    </main>
+
+    <script type="module" src="app.js"></script>
+</body>
+
+</html>

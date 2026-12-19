@@ -1,84 +1,60 @@
-import { confirmDialog } from './../ui.js';
+// The settings menu. Each row says how things stand, so most questions are answered without opening a page.
 
-const updateButton = document.getElementById('update-btn');
-const updateStatus = document.getElementById('update-status');
-const container = navigator.serviceWorker; // Missing in some private windows
-let version = '';
+import { getPilot } from './../flight/context.js';
+import { getCycle } from './../flight/neighbours.js';
+import { options } from './../options.js';
+import { StorageManager } from './../storageManager.js';
+import { icon } from './../ui.js';
+import { t } from './../translate.js';
 
-const withTimeout = (promise, ms) => Promise.race([
-    promise,
-    new Promise((_, reject) => setTimeout(() => reject(new Error('Timeout')), ms))
-]);
+const DAY = 86400000;
+const DATA_AGE = 28; // Days
+const LANGUAGES = { en: 'English', de: 'Deutsch', fr: 'Français', it: 'Italiano' };
 
-// Without a click something is running
-function show(message, { canClick = true } = {}) {
-    document.getElementById('update-progress').hidden = canClick;
-    updateStatus.textContent = message;
-    updateButton.disabled = !canClick;
+document.querySelectorAll('.menu a').forEach(link => link.append(icon('next')));
+// Coming back with a swipe shows the old page again, with the old states
+window.addEventListener('pageshow', (e) => { if (e.persisted) location.reload(); });
+
+function show(name, text, isWarning = false) {
+    const element = document.getElementById(`${name}-state`);
+    element.textContent = t(text);
+    element.classList.toggle('warn', isWarning);
 }
 
-function getVersion() {
-    return withTimeout(new Promise((resolve) => {
-        const channel = new MessageChannel();
-        channel.port1.onmessage = (event) => resolve(event.data.version);
-        container.controller.postMessage({ type: 'GET_VERSION' }, [channel.port2]);
-    }), 3000);
+const getDays = (date) => (date ? (Date.now() - Date.parse(date)) / DAY : Infinity);
+
+function showPilot() {
+    const pilot = getPilot();
+    const expired = [['ratingValid', 'Class rating'], ['medicalValid', 'Medical']].find(([key]) => pilot[key] && getDays(pilot[key]) > 1);
+    if (expired) show('pilot', `${expired[1]} expired`, true);
+    else if (pilot.name) show('pilot', pilot.name);
 }
 
-function showUpdateReady() {
-    show('An update is ready. Install it on the ground; the app restarts.');
-    updateButton.textContent = 'Install update';
-    updateButton.classList.add('primary');
+function showStorage() {
+    const airfields = localStorage.getItem('flighttrack_airfields_date');
+    const neighbours = localStorage.getItem('flighttrack_neighbours_date');
+    if (!airfields) return show('storage', 'Flight data not downloaded', true);
+    const isOld = getDays(airfields) > DATA_AGE || (neighbours && getCycle(new Date(neighbours)) !== getCycle());
+    show('storage', isOld ? 'Flight data: update recommended' : 'Flight data up to date', Boolean(isOld));
 }
 
-// Resolves once a downloading update is ready, or has failed
-function waitForInstall(worker) {
-    return new Promise((resolve, reject) => {
-        worker.addEventListener('statechange', () => {
-            if (worker.state === 'installed') resolve();
-            if (worker.state === 'redundant') reject(new Error('The update could not be installed'));
-        });
-    });
+async function showRecords() {
+    const storage = new StorageManager();
+    await storage.init();
+    const [aircraft, charts, flights, logbook] = await Promise.all([storage.getAll('aircraft'), storage.getAllPDFNames(), storage.getAll('flights'), storage.getAll('logbook')]);
+    if (aircraft.length) show('aircraft', aircraft.map(a => a.registration).join(', '));
+    if (charts.length) show('charts', charts.length === 1 ? '1 chart' : `${charts.length} charts`);
+    // Only a warning when there is something to lose
+    const hasRecords = logbook.length > 0 || flights.some(f => f.status === 'done');
+    const isDue = hasRecords && options.backupDays > 0 && getDays(options.lastBackup) > options.backupDays;
+    if (options.lastBackup) show('backup', `Last backup ${options.lastBackup.slice(0, 10)}`, isDue);
+    else if (hasRecords) show('backup', 'No backup saved yet', isDue);
 }
 
-async function checkForUpdate(registration) {
-    show('Checking for an update…', { canClick: false });
-    try {
-        await withTimeout(registration.update(), 10000);
-        if (registration.installing) {
-            show('Downloading the update…', { canClick: false });
-            await withTimeout(waitForInstall(registration.installing), 60000);
-        }
-        if (registration.waiting) showUpdateReady();
-        else show(`${version}. This is the latest version.`);
-    } catch (err) {
-        console.error('Update check failed:', err);
-        show(`${version}. Could not check for an update. Are you online?`);
-    }
-}
-
-async function installUpdate(registration) {
-    const confirmed = await confirmDialog({
-        title: 'Install the update?',
-        text: 'The app restarts and the map is gone for a moment. Do not do this in flight.',
-        confirm: 'Install'
-    });
-    if (!confirmed) return;
-    show('Installing…', { canClick: false });
-    container.addEventListener('controllerchange', () => location.reload(), { once: true });
-    registration.waiting?.postMessage({ type: 'SKIP_WAITING' });
-}
-
-const registration = await container?.getRegistration();
-if (!registration || !container.controller) {
-    updateButton.hidden = true;
-    updateStatus.textContent = 'Updates are not available in this browser.';
-} else {
-    version = await getVersion().then(number => `Version ${number}`, () => 'Version unknown');
-    if (registration.waiting) showUpdateReady();
-    else show(version);
-    updateButton.addEventListener('click', () => {
-        if (registration.waiting) installUpdate(registration);
-        else checkForUpdate(registration);
-    });
-}
+showPilot();
+showStorage();
+show('display', LANGUAGES[options.language]);
+navigator.serviceWorker?.getRegistration().then((registration) => {
+    if (registration?.waiting) show('about', 'An update is ready', true);
+}).catch(() => { });
+showRecords().catch(err => console.error('The states are not shown:', err));

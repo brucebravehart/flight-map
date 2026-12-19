@@ -27,6 +27,9 @@ import { parseMetar, parseTafs, splitTaf } from './../flight/weather.js';
 import { options } from './../options.js';
 import { imageToPdf } from './../pdf.js';
 import { findValues } from './../settings/aircraft/scan.js';
+import { AREA_CHARTS, estimateArea, SWITZERLAND } from './../flight/areas.js';
+import { getTileKey } from './../flight/tiles.js';
+import { formatSize, getKind, measure } from './../settings/storage/usage.js';
 import { PATTERNS, TEXTS } from './../translations.js';
 
 const tests = [];
@@ -205,6 +208,24 @@ test('every task leads to the place where it is done', () => {
     const tasks = findOpenPoints(createFlight()).filter(p => p.isTask);
     if (tasks.length < 5) throw new Error('Tasks are missing');
     equal(tasks.filter(p => !p.place).map(p => p.text), [], 'tasks without a place');
+});
+
+test('sizes of stored data', () => {
+    equal([0, 1, 1500, 2.34e6, 45.6e6, 1.23e9].map(formatSize), ['0 kB', '1 kB', '2 kB', '2.3 MB', '46 MB', '1.2 GB'], 'sizes');
+    equal(measure(new Blob(['12345'])), 5, 'file');
+    equal(measure(new Uint8Array(7)), 7, 'bytes');
+    equal(measure({ ab: 'cde', f: [1, null] }), 21, 'record');
+    equal([AREA_CHARTS.icao.url, AREA_CHARTS.topo.url, 'https://tiles.openfreemap.org/planet/5/1/2.pbf'].map(getKind), ['ICAO chart', 'Topographic map', 'Base map'], 'kinds');
+});
+
+test('areas of maps', () => {
+    const area = { id: 'LSZB', lng: 7.5, lat: 46.91, radius: 20, charts: [] };
+    const small = estimateArea(area);
+    const withChart = estimateArea({ ...area, charts: ['icao'] });
+    if (!(small > 1e6 && withChart > small * 1.5 && estimateArea({ ...area, radius: 40 }) > small * 1.5)) throw new Error(`Sizes are ${small} and ${withChart}`);
+    near(estimateArea(SWITZERLAND) / 1e6, 105, 30, 'Switzerland in MB');
+    equal(getTileKey('https://tiles.openfreemap.org/planet/20261216_001001_pt/11/1066/718.pbf'), 'https://tiles.openfreemap.org/planet/11/1066/718.pbf', 'tile without its build');
+    equal(getTileKey('https://s3.amazonaws.com/elevation-tiles-prod/terrarium/10/5/6.png'), 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/10/5/6.png', 'other tile');
 });
 
 test('link to ForeFlight', () => {

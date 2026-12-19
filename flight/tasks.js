@@ -36,7 +36,7 @@ export function getPoints(stage, flight = app.flight) {
 // Tasks of the debriefing
 const LINKS = {
     'aircraft-data': () => `./settings/aircraft/?id=${encodeURIComponent(app.flight.aircraftId ?? '')}`,
-    pilot: () => './settings/#pilot-title'
+    pilot: () => './settings/pilot/'
 };
 
 /**

@@ -75,7 +75,7 @@ function createBackupReminder(flights) {
     const days = since ? Math.floor((Date.now() - Date.parse(since)) / 86400000) : 0;
     if (!done || !options.backupDays || days < options.backupDays || app.active) return null;
     return h('div', { class: 'card row' }, h('p', { class: 'grow' }, options.lastBackup ? `The last backup is ${days} days old.` : 'Your flights and logbook were never backed up.', h('small', { class: 'secondary-text' }, ' They are only on this device.')),
-        h('a', { class: 'btn', href: './settings/#backup' }, 'Save backup'));
+        h('a', { class: 'btn', href: './settings/backup/' }, 'Save backup'));
 }
 
 function createRow(flight) {

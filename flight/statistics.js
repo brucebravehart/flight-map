@@ -38,7 +38,7 @@ export function createRevalidationCard() {
     const result = checkRevalidation(app.logbook, ratingValid);
     const card = h('div', { class: 'card' }, h('h3', {}, 'Revalidation of the class rating SEP'));
     if (!result) {
-        card.append(h('p', { class: 'secondary-text' }, 'Enter until when your class rating is valid in the settings.'), h('a', { class: 'btn', href: './settings/' }, 'Settings'));
+        card.append(h('p', { class: 'secondary-text' }, 'Enter until when your class rating is valid in the settings.'), h('a', { class: 'btn', href: './settings/pilot/' }, 'Pilot'));
         return card;
     }
     card.append(h('p', { class: 'secondary-text' }, result.hasStarted ? `Counts since ${result.from}, the rating is valid until ${ratingValid}.` : `Flights count from ${result.from} on, the last 12 months of the rating.`),

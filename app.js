@@ -606,7 +606,7 @@ function renderExtraLayers() {
 
 // Layers with a lot of data are only read when somebody wants to see them
 function loadExtra(id) {
-    if (id === 'points' && hasLoaded && !app.points.length) toast('Load the reporting points in the settings first, under Flight data.', { duration: 7000 });
+    if (id === 'points' && hasLoaded && !app.points.length) toast('Load the reporting points in the settings first, under Storage.', { duration: 7000 });
     const load = { obstacles: () => loadObstacles().then(data => mapUI.setObstacles(obstaclesToGeoJson(data))), webcams: () => loadWebcams().then(cams => mapUI.setWebcams(webcamsToGeoJson(cams))) }[id];
     load?.().catch((err) => {
         console.warn(err);

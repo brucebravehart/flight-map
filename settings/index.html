@@ -7,18 +7,7 @@
     <title>Settings – FlightTrack</title>
     <meta name="theme-color" content="#0f1419">
     <link rel="stylesheet" href="../theme.css">
-    <style>
-        .card > h2 { margin-bottom: 8px; }
-        #data > * + *, #display > * + *, #minimums > * + * { margin-top: 8px; }
-        h3 { margin-top: 16px; }
-        .credits { margin: 0; }
-        .credits > div { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 16px; min-height: 48px; }
-        .credits dt { color: var(--text-2); }
-        .credits dd { margin: 0; }
-        .credits a { display: inline-block; padding: 12px 0; }
-        #backup .button-row,
-        #units .stack > * + * { margin-top: 12px; }
-    </style>
+    <link rel="stylesheet" href="style.css">
 </head>
 
 <body>
@@ -28,100 +17,28 @@
             <h1>Settings</h1>
         </header>
 
-        <section class="card row">
-            <div class="grow">
-                <h2>Charts</h2>
-                <p class="secondary-text">Add, place and delete your approach charts.</p>
-            </div>
-            <a class="btn" href="./documents/">Open</a>
-        </section>
+        <h2 class="menu-title">Flying</h2>
+        <ul class="menu">
+            <li><a href="./pilot/" data-icon="pilot"><span class="grow"><b>Pilot</b><small id="pilot-state">Name, expiry dates, personal minimums</small></span></a></li>
+            <li><a href="./aircraft/?from=settings" data-icon="plane"><span class="grow"><b>Aircraft</b><small id="aircraft-state">Performance, mass and balance, checklists</small></span></a></li>
+        </ul>
 
-        <section class="card row">
-            <div class="grow">
-                <h2>Aircraft</h2>
-                <p class="secondary-text">Performance, mass and balance, checklists.</p>
-            </div>
-            <a class="btn" href="./aircraft/">Open</a>
-        </section>
+        <h2 class="menu-title">Maps and data</h2>
+        <ul class="menu">
+            <li><a href="./documents/?from=settings" data-icon="chart"><span class="grow"><b>Charts</b><small id="charts-state">Your approach charts</small></span></a></li>
+            <li><a href="./storage/" data-icon="storage"><span class="grow"><b>Storage</b><small id="storage-state">Update flight data, store maps</small></span></a></li>
+            <li><a href="./backup/" data-icon="download"><span class="grow"><b>Backup and reset</b><small id="backup-state">Save, send or restore your data</small></span></a></li>
+        </ul>
 
-        <section class="card row">
-            <div class="grow">
-                <h2>Setup</h2>
-                <p class="secondary-text">See what is missing and add it step by step.</p>
-            </div>
-            <a class="btn" href="../setup/">Open</a>
-        </section>
+        <h2 class="menu-title">App</h2>
+        <ul class="menu">
+            <li><a href="./display/" data-icon="settings"><span class="grow"><b>Display and units</b><small id="display-state">Language, voice, night colors, units</small></span></a></li>
+            <li><a href="../setup/" data-icon="check"><span class="grow"><b>Setup</b><small id="setup-state">See what is missing, step by step</small></span></a></li>
+            <li><a href="./about/" data-icon="help"><span class="grow"><b>About and updates</b><small id="about-state">Version and credits</small></span></a></li>
+        </ul>
 
-        <section class="card">
-            <h2 id="pilot-title">Pilot</h2>
-            <div id="pilot"></div>
-        </section>
-
-        <section class="card">
-            <h2>Personal minimums</h2>
-            <div id="minimums"></div>
-        </section>
-
-        <section class="card">
-            <h2>Display and voice</h2>
-            <div id="display"></div>
-        </section>
-
-        <section class="card">
-            <h2>Units</h2>
-            <div id="units"></div>
-        </section>
-
-        <section class="card">
-            <h2>Flight data</h2>
-            <div id="data"></div>
-        </section>
-
-        <section class="card">
-            <h2>Backup</h2>
-            <div id="backup"></div>
-        </section>
-
-        <section class="card row">
-            <div class="grow">
-                <h2>Reset</h2>
-                <p class="secondary-text">Delete all data in this app and start again.</p>
-            </div>
-            <button id="reset-btn" class="btn danger" type="button">Delete all data</button>
-        </section>
-
-        <section class="card row">
-            <div class="grow">
-                <h2>App update</h2>
-                <p id="update-status" class="secondary-text" role="status">FlightTrack</p>
-                <div id="update-progress" class="progress-bar unknown" hidden><span></span></div>
-            </div>
-            <button id="update-btn" class="btn" type="button">Check for update</button>
-        </section>
-
-        <section class="card">
-            <h2>Credits</h2>
-            <dl class="credits">
-                <div><dt>Base map</dt><dd><a href="https://openfreemap.org" target="_blank" rel="noopener noreferrer">OpenFreeMap</a> © <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener noreferrer">OpenMapTiles</a>, data from <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a></dd></div>
-                <div><dt>ICAO and glider chart, topographic map, aerial photo, search for places</dt><dd>© FOCA, swisstopo</dd></div>
-                <div><dt>Airspaces and obstacles in Switzerland</dt><dd>Federal Office of Civil Aviation (FOCA)</dd></div>
-                <div><dt>Restricted areas, neighbouring countries, reporting points, magnetic variation</dt><dd><a href="https://www.openflightmaps.org/" target="_blank" rel="noopener noreferrer">open flightmaps</a></dd></div>
-                <div><dt>Airfields</dt><dd><a href="https://ourairports.com/" target="_blank" rel="noopener noreferrer">OurAirports</a></dd></div>
-                <div><dt>Terrain</dt><dd>Terrain Tiles by Mapzen, <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener noreferrer">sources</a></dd></div>
-                <div><dt>Forecast</dt><dd><a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo</a></dd></div>
-                <div><dt>Measured wind</dt><dd>Source: MeteoSwiss</dd></div>
-                <div><dt>METAR</dt><dd>VATSIM</dd></div>
-                <div><dt>TAF</dt><dd>MET Norway</dd></div>
-                <div><dt>Rain radar</dt><dd><a href="https://www.rainviewer.com/" target="_blank" rel="noopener noreferrer">RainViewer</a></dd></div>
-                <div><dt>Satellite picture</dt><dd>© DWD, EUMETSAT</dd></div>
-                <div><dt>Gliders and light aircraft</dt><dd><a href="https://www.glidernet.org/" target="_blank" rel="noopener noreferrer">Open Glider Network</a></dd></div>
-                <div><dt>Webcams</dt><dd>© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors</dd></div>
-                <div><dt>Map display</dt><dd><a href="https://maplibre.org/" target="_blank" rel="noopener noreferrer">MapLibre</a></dd></div>
-            </dl>
-        </section>
     </main>
 
-    <script type="module" src="data.js"></script>
     <script type="module" src="app.js"></script>
 </body>
 

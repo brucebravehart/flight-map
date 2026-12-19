@@ -2,10 +2,10 @@
 
 import { createAircraftPicture } from './../aircraftPicture.js';
 import { AirfieldDirectory } from './../flight/airfields.js';
+import { DEFAULT_RADIUS, storeArea } from './../flight/areas.js';
 import { getPilot, savePilot } from './../flight/context.js';
 import { downloadFlightData } from './../flight/flightData.js';
 import { downloadNeighbours, hasNeighbours } from './../flight/neighbours.js';
-import { fillTemplate, getOfficialUrl, getTileUrls, OFFICIAL_CHARTS, storeTiles } from './../flight/tiles.js';
 import { createAircraft, createAircraftForm } from './../settings/aircraft/form.js';
 import { StorageManager } from './../storageManager.js';
 import { button, chartTitle, createProgressBar, field, h, setCodeInput, setFieldError, toast } from './../ui.js';
@@ -14,8 +14,6 @@ import { createUnitsForm } from './../units.js';
 const $ = (id) => document.getElementById(id);
 const STEP_KEY = 'flighttrack_setup_step';
 const HOME_KEY = 'flighttrack_home';
-const HOME_RADIUS = 20; // NM
-const MAP_INDEX = 'https://tiles.openfreemap.org/planet';
 
 const storage = new StorageManager();
 const fields = new AirfieldDirectory();
@@ -95,7 +93,7 @@ const STEPS = [
     {
         name: 'Home airfield',
         title: 'Your home airfield',
-        text: `The ICAO chart, the map and the terrain within ${HOME_RADIUS} NM are stored, so they work without a connection. The maps for a flight are loaded when you prepare it.`,
+        text: `The ICAO chart, the map and the terrain within ${DEFAULT_RADIUS} NM are stored, so they work without a connection. The maps for a flight are loaded when you prepare it.`,
         getState: () => {
             if (!home) return ['No airfield chosen', 'open'];
             return {
@@ -392,11 +390,8 @@ async function loadMaps() {
     navigator.storage?.persist?.();
     try {
         if (!await waitForServiceWorker()) return finish({ state: 'impossible' });
-        const response = await fetch(MAP_INDEX);
-        if (!response.ok) throw new Error(`Map index: ${response.status}`);
-        const { tiles } = await response.json();
-        const urls = getTileUrls({ way: [chosen], ends: [chosen], width: HOME_RADIUS }, fillTemplate(tiles[0]), [fillTemplate(getOfficialUrl(OFFICIAL_CHARTS.icao))]);
-        const missing = await storeTiles(urls, {
+        const { ident, name, lng, lat } = chosen;
+        const missing = await storeArea({ id: ident, name: `${ident} ${name}`, lng, lat, radius: DEFAULT_RADIUS, charts: ['icao'] }, {
             isCurrent, onProgress: (progress) => {
                 task.progress = progress;
                 updateStep();

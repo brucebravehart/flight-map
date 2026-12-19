@@ -3,6 +3,8 @@
 import { t, translatePage } from './translate.js';
 
 const ICONS = {
+    pilot: '<circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.500-6 8-6s8 2 8 6"/>',
+    storage: '<ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.700 3.600 3 8 3s8-1.300 8-3V6M4 12c0 1.700 3.600 3 8 3s8-1.300 8-3"/>',
     menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
     layers: '<path d="M12 4 3 9l9 5 9-5-9-5zM3 14l9 5 9-5"/>',
     locate: '<circle cx="12" cy="12" r="6"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>',
@@ -41,6 +43,12 @@ export function icon(name) {
     return template.content.firstChild;
 }
 
+// Charts and aircraft can be opened from the map and from the settings, the way back leads to where the pilot was
+if (new URLSearchParams(window.location.search).get('from') === 'settings') {
+    const back = document.querySelector('.page-header .back');
+    back.href = '../';
+    back.textContent = 'Settings';
+}
 translatePage();
 // <button data-icon="menu">Menu</button> gets its icon in front of the text
 document.querySelectorAll('[data-icon]').forEach(element => element.prepend(icon(element.dataset.icon)));

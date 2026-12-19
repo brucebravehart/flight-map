@@ -138,7 +138,7 @@ function describeVariation(flight) {
     if (!first) return '';
     const { value, isKnown } = getVariation(flight, first);
     return isKnown ? `Variation by itself: ${value.toFixed(1)}° at ${getLabel(first)}, from the airfields around it. About half a degree accurate.`
-        : `The variation of this place isn't known, ${value}° is used. Load or update the areas and points in the settings under Flight data.`;
+        : `The variation of this place isn't known, ${value}° is used. Load or update the areas and points in the settings under Storage.`;
 }
 
 // A flight with several legs is a chain of flights. Each has its own fuel, load, weather and logbook entry.
@@ -459,7 +459,7 @@ function createAirspaceCard() {
     const spaces = [...new Map([...ends, ...crossings].map(c => [c.space.id, c.space])).values()];
     const unknown = describeUnknownAirspaces(app.flight);
     card.append(
-        unknown && h('p', { class: 'error-text' }, `${unknown}. ${hasNeighbours(app.airspaces) ? 'There are no warnings for them. Use the official chart, or import an OpenAir file in the settings.' : 'There are no warnings for them. Load them in the settings under Flight data.'}`),
+        unknown && h('p', { class: 'error-text' }, `${unknown}. ${hasNeighbours(app.airspaces) ? 'There are no warnings for them. Use the official chart, or import an OpenAir file in the settings under Storage.' : 'There are no warnings for them. Load them in the settings under Storage.'}`),
         spaces.length
             ? h('ul', { class: 'plain-list' }, spaces.map(s => h('li', {}, h('b', {}, s.name), h('span', { class: 'secondary-text' }, formatLimits(s)))))
             : h('p', {}, 'None of the loaded airspaces at the planned altitudes.'),

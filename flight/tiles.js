@@ -15,6 +15,9 @@ export const SWISS_MAPS = { topo: 'ch.swisstopo.pixelkarte-farbe', aerial: 'ch.s
 export const getSwissMapUrl = (layer) => getOfficialUrl(layer).replace(/png$/, 'jpeg');
 export const fillTemplate = (template) => (z, x, y) => template.replace('{z}', z).replace('{x}', x).replace('{y}', y);
 
+// The map provider puts a build date in the address, tiles are stored without it. The same as in sw.js.
+export const getTileKey = (url) => url.replace(/(\/planet)\/[^/]+(?=(?:\/\d+){3}\.)/, '$1');
+
 // width: NM around the points
 export function getTiles(points, zoom, width) {
     const tiles = new Map();
@@ -47,10 +50,21 @@ export function getTileUrls({ way, ends, width }, base, charts) {
     return [...urls];
 }
 
+// The federal geoportal asks for moderate use
+const OFFICIAL_INTERVAL = 150; // ms between two tiles
+
 /**
+ * @param {string} keep - Name of the cache for tiles that are stored on purpose. Without it, new tiles replace the oldest ones.
  * @returns {Promise<number>} how many are missing
  */
-export async function storeTiles(urls, { isCurrent = () => true, onProgress = () => { } } = {}) {
+export async function storeTiles(urls, { isCurrent = () => true, onProgress = () => { }, keep = null } = {}) {
+    let nextOfficial = 0;
+    const waitForTurn = async (url) => {
+        if (!keep || !url.includes('geo.admin.ch')) return;
+        const wait = nextOfficial - Date.now();
+        nextOfficial = Math.max(nextOfficial, Date.now()) + OFFICIAL_INTERVAL;
+        if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
+    };
     let shown = 0;
     const total = urls.length;
     let done = 0;
@@ -58,7 +72,9 @@ export async function storeTiles(urls, { isCurrent = () => true, onProgress = ()
     const work = async () => {
         while (urls.length && isCurrent()) {
             try {
-                const response = await fetch(urls.pop());
+                const url = urls.pop();
+                await waitForTurn(url);
+                const response = await fetch(url, keep ? { headers: { 'X-Keep': keep } } : {});
                 // Outside Switzerland there is no ICAO chart (400, 404), that is not a failure
                 if (response.status >= 500 || response.status === 429) failed++;
                 await response.arrayBuffer();
