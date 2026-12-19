@@ -32,9 +32,8 @@ async function download(storage, fields, report) {
     report(92);
     const swiss = await downloadSwissAirspaces();
     report(98);
-    const imported = (await storage.getAll('airspaces')).filter(s => s.source !== 'swiss');
-    const airspaces = [...imported, ...swiss];
-    await storage.replaceAll('airspaces', airspaces);
+    let airspaces;
+    await storage.update('airspaces', stored => (airspaces = [...stored.filter(s => s.source !== 'swiss'), ...swiss]));
     localStorage.setItem('flighttrack_airspaces_date', new Date().toISOString());
     return airspaces;
 }

@@ -11,7 +11,7 @@ import { computeBalance, computePlan, findMaintenance } from './../flight/calcul
 import { app, createFlight } from './../flight/context.js';
 import { parseTraffic } from './../flight/live.js';
 import { bearing, destination, distance, isNight, parsePosition, sunTimes, turn, windComponents, windTriangle } from './../flight/nav.js';
-import { getCycle, parsePoints, unzip } from './../flight/neighbours.js';
+import { findUnknownLeg, getCycle, mergeSpaces, parsePoints, selectAirspaces, unzip } from './../flight/neighbours.js';
 import { parseDabs, parseNotams, toAirspace } from './../flight/notam.js';
 import { distanceToLine, findObstacle, loadObstacles } from './../flight/obstacles.js';
 import { addAirspace, Lines, Solids, triangulate } from './../flight/mesh.js';
@@ -389,6 +389,33 @@ test('open flightmaps', () => {
     equal(getCycle(new Date('2026-12-19T12:00Z')), '2612', 'twelfth cycle');
     const points = parsePoints('<Dpn><DpnUid mid="1"><codeId>E</codeId><geoLat>47.5N</geoLat><geoLong>8.6E</geoLong></DpnUid><codeType>VFR-MRP</codeType><txtName>ECHO</txtName></Dpn><Dpn><DpnUid mid="2"><codeId>X</codeId></DpnUid><codeType>ICAO</codeType></Dpn>');
     equal(points.map(p => [p.ident, p.lat, p.isMandatory]), [['E', 47.5, true]], 'points');
+});
+
+test('airspaces of two files', () => {
+    const space = (name, upper, lng) => ({ type: 'D', name, lower: { value: 0, unit: 'AGL' }, upper: { value: upper, unit: 'AMSL' }, polygons: [[[lng, 47]]], id: 'x' });
+    const merged = mergeSpaces([[space('A', 3000, 8), space('A', 3000, 9)], [space('A', 3000, 8.001), space('A', 5000, 8), space('B', 3000, 13)]]);
+    equal(merged.map(s => [s.name, s.upper.value]), [['A', 3000], ['A', 3000], ['A', 5000], ['B', 3000]], 'each airspace once');
+    equal(new Set(merged.map(s => s.id)).size, 4, 'own ids');
+});
+
+test('airspaces below a Swiss one', () => {
+    const square = [[[6, 45.8], [6.3, 45.8], [6.3, 46.1], [6, 46.1]]];
+    const limit = (value, unit) => ({ value, unit });
+    const geneva = { type: 'TMA', name: 'GENEVA SECTOR 8', lower: limit(95, 'FL'), upper: limit(195, 'FL'), polygons: square };
+    const annecy = { type: 'CTR', name: 'CTR ANNECY', lower: limit(0, 'AGL'), upper: limit(3500, 'AMSL'), polygons: square };
+    const copy = { ...geneva, type: 'C', name: 'TMA GENEVE 8' };
+    equal(selectAirspaces([annecy, copy], [geneva]).map(s => s.name), ['CTR ANNECY'], 'only the copy is left out');
+});
+
+test('area with known airspaces', () => {
+    const at = (name, lng, lat) => ({ name, lng, lat });
+    const [grenchen, samedan, innsbruck, munich, milan] = [at('LSZG', 7.417, 47.182), at('LSZS', 9.884, 46.534), at('LOWI', 11.344, 47.26), at('EDDM', 11.786, 48.354), at('LIML', 9.277, 45.445)];
+    equal(findUnknownLeg([grenchen, at('LSZH', 8.549, 47.465)], false), null, 'inside Switzerland');
+    equal(findUnknownLeg([grenchen, samedan, innsbruck], false), { from: samedan, to: innsbruck }, 'abroad, not loaded');
+    equal(findUnknownLeg([grenchen, innsbruck, munich, at('LKPR', 14.26, 50.1), at('LOWW', 16.57, 48.11), at('LJLJ', 14.457, 46.224), milan], true), null, 'loaded');
+    for (const outside of [at('LFMN', 7.215, 43.658), at('EDDH', 9.988, 53.63), at('LIRF', 12.239, 41.8), at('LFPG', 2.55, 49.01), at('LFLS', 5.329, 45.363), at('ELLX', 6.204, 49.627)]) {
+        equal(findUnknownLeg([milan, outside], true)?.to, outside, outside.name);
+    }
 });
 
 test('zip archive', async () => {

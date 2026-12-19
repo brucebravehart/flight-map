@@ -3,7 +3,7 @@
 import { parseOpenAir } from './../flight/airspaces.js';
 import { getPilot, savePilot } from './../flight/context.js';
 import { downloadFlightData } from './../flight/flightData.js';
-import { downloadNeighbours, OFM_SOURCE, OFM_URL } from './../flight/neighbours.js';
+import { downloadNeighbours, hasNeighbours, OFM_SOURCE, OFM_URL } from './../flight/neighbours.js';
 import { speak, unlockSound } from './../flight/speech.js';
 import { options, setOptions } from './../options.js';
 import { StorageManager } from './../storageManager.js';
@@ -89,8 +89,8 @@ async function renderData() {
             }, 'Airspaces imported');
         }
     });
-    const hasNeighbours = airspaces.some(s => s.source === OFM_SOURCE);
-    const neighbours = button(hasNeighbours ? 'Update areas and points' : 'Download areas and points', {
+    const hasAreas = airspaces.some(s => s.source === OFM_SOURCE);
+    const neighbours = button(hasAreas ? 'Update areas and points' : 'Download areas and points, about 13 MB', {
         iconName: 'download', onClick: () => run(neighbours, () => downloadNeighbours(storage, bar.set), 'Areas and reporting points updated')
     });
     const open = button('Import OpenAir file', { onClick: () => input.click() });
@@ -104,9 +104,10 @@ async function renderData() {
         h('div', { class: 'button-row' }, update, open, input), bar,
         h('p', { class: 'secondary-text small' }, 'Airfields: OurAirports. Airspaces: CTR, TMA and FIZ of the Federal Office of Civil Aviation. Update them before planning, and always compare with the official chart.'),
         h('h3', {}, 'Restricted areas, neighbouring countries, reporting points'),
-        h('p', {}, hasNeighbours ? `${points.length} reporting points, ${date('flighttrack_neighbours_date')}` : 'Not loaded'),
+        h('p', {}, hasAreas ? `${points.length} reporting points, ${date('flighttrack_neighbours_date')}` : 'Not loaded'),
+        hasAreas && !hasNeighbours(airspaces) && h('p', { class: 'error-text' }, 'Update them: Austria and parts of Germany and Italy are missing.') || '',
         h('div', { class: 'button-row' }, neighbours, h('a', { class: 'btn quiet', href: OFM_URL, target: '_blank', rel: 'noopener noreferrer' }, 'Report an error')),
-        h('p', { class: 'secondary-text small' }, 'From open flightmaps, made by volunteers. Not certified and no primary source for navigation: check the official publication. If you find a mistake, please report it there. Update every 28 days.'),
+        h('p', { class: 'secondary-text small' }, 'Covers Austria, Czechia, Slovenia, northern Italy, Germany without the north, and the east of France around Basel, Strasbourg and Lyon. From open flightmaps, made by volunteers. Not certified and no primary source for navigation: check the official publication. If you find a mistake, please report it there. Update every 28 days.'),
         h('p', { class: 'secondary-text small' }, 'Obstacles: Federal Office of Civil Aviation, part of the app. Webcams: © OpenStreetMap contributors.'));
 }
 

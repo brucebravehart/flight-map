@@ -72,6 +72,8 @@ export const TEXTS = [
     ['likely', 'wahrscheinlich', 'probable', 'probabile'], ['possible', 'möglich', 'possible', 'possibile'], ['Class rating', 'Klassenberechtigung', 'Qualification de classe', 'Abilitazione di classe'],
     ['Times are calculated without wind', 'Zeiten ohne Wind berechnet', 'Temps calculés sans vent', 'Tempi calcolati senza vento'],
     ["Location is off, the flight can't be recorded", 'Standort ist aus, der Flug kann nicht aufgezeichnet werden', 'La position est désactivée, le vol ne peut pas être enregistré', 'La posizione è disattivata, il volo non può essere registrato'],
+    ['The airspaces of the neighbouring countries are not loaded', 'Die Lufträume der Nachbarländer sind nicht geladen', 'Les espaces aériens des pays voisins ne sont pas chargés', 'Gli spazi aerei dei paesi vicini non sono caricati'],
+    ['Neighbouring countries', 'Nachbarländer', 'Pays voisins', 'Paesi vicini'], ['Areas and neighbouring countries', 'Gebiete und Nachbarländer', 'Zones et pays voisins', 'Zone e paesi vicini'],
     ['Maps and terrain are not stored yet', 'Karten und Gelände sind noch nicht gespeichert', 'Cartes et terrain pas encore enregistrés', 'Mappe e terreno non ancora salvati'],
     ['End', 'Beenden', 'Terminer', 'Termina'], ['Radio calls', 'Funksprüche', 'Messages radio', 'Chiamate radio'], ['Nearest airfields', 'Nächste Flugplätze', 'Aérodromes les plus proches', 'Aerodromi più vicini'], ['Radio', 'Funk', 'Radio', 'Radio'], ['Transponder', 'Transponder', 'Transpondeur', 'Transponder'], ['Position', 'Position', 'Position', 'Posizione'], ['Simulation', 'Simulation', 'Simulation', 'Simulazione'],
     // Warnings
@@ -109,6 +111,7 @@ export const PATTERNS = [
     [/^Next check of the aircraft in (.+) hours$/, 'Nächste Kontrolle des Flugzeugs in $1 Stunden', 'Prochain contrôle de l’avion dans $1 heures', 'Prossimo controllo dell’aereo tra $1 ore'],
     [/^(.+): expiry date not entered$/, '$1: Ablaufdatum nicht eingetragen', '$1: date d’expiration non saisie', '$1: data di scadenza non inserita'],
     [/^(.+) expires on ([\d-]+)$/, '$1 läuft am $2 ab', '$1 expire le $2', '$1 scade il $2'],
+    [/^The app doesn't know all airspaces between (.+) and (.+)$/, 'Die App kennt nicht alle Lufträume zwischen $1 und $2', 'L’app ne connaît pas tous les espaces aériens entre $1 et $2', 'L\'app non conosce tutti gli spazi aerei tra $1 e $2'],
     [/^Checklist "(.+)" is not complete$/, 'Checkliste "$1" ist nicht vollständig', 'La liste "$1" n’est pas complète', 'La lista "$1" non è completa'],
     [/^Open defect: (.+)$/, 'Offener Mangel: $1', 'Défaut ouvert: $1', 'Difetto aperto: $1'],
     [/^Weather is (\d+) hours old$/, 'Das Wetter ist $1 Stunden alt', 'La météo date de $1 heures', 'Il meteo è vecchio di $1 ore'],

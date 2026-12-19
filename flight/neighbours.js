@@ -3,11 +3,15 @@
 // Its license asks for two things: a way to report errors, and a notice that the data isn't certified.
 
 import { parseOpenAir } from './airspaces.js';
-import { isInside } from './nav.js';
+import { downloadFlightData, isDownloading } from './flightData.js';
+import { isInside, samplePath } from './nav.js';
 
 const BASE = 'https://snapshots.openflightmaps.org/live';
 export const OFM_SOURCE = 'open flightmaps';
 export const OFM_URL = 'https://www.openflightmaps.org/';
+const FILES = ['lsas', 'lovv']; // Switzerland and Austria. Each also has a part of its neighbours, the other countries have none.
+const FILES_KEY = 'flighttrack_neighbours_files';
+const SIZES = { openair: 1, ofmx: 5 }; // About how much longer the second kind takes
 const MAX_LOWER = 10000; // ft, higher airspaces don't matter for light aircraft
 const TYPES = { R: 'R', D: 'D', P: 'P', Q: 'Q', C: 'TMA', A: 'TMA', CTR: 'CTR' }; // D is class D in this format, Q a danger area
 
@@ -48,8 +52,8 @@ export async function unzip(buffer, isWanted) {
     return files;
 }
 
-async function download(kind, onProgress) {
-    const response = await fetch(`${BASE}/${getCycle()}/${kind}/lsas/latest/${kind}_ls.zip`);
+async function download(kind, file, onProgress) {
+    const response = await fetch(`${BASE}/${getCycle()}/${kind}/${file}/latest/${kind}_${file.slice(0, 2)}.zip`);
     if (!response.ok) throw new Error(`open flightmaps: ${response.status}`);
     const total = Number(response.headers.get('Content-Length')) || 0;
     const parts = [];
@@ -83,7 +87,9 @@ export function selectAirspaces(spaces, swiss) {
         const kind = type === 'D' ? (isRestricted ? 'Q' : 'TMA') : type;
         if (isControlled && !isRestricted) {
             const center = middle(space.polygons[0]);
-            const isKnown = swiss.some(s => s.polygons.some(p => isInside(center, p))) || /\bLS[A-Z]{2}\b/.test(space.name);
+            // Swiss areas reach far into France and Italy, with other airspaces below them
+            const isSameHeight = (s) => inFeet(s.lower) < inFeet(space.upper) && inFeet(s.upper) > inFeet(space.lower);
+            const isKnown = swiss.some(s => isSameHeight(s) && s.polygons.some(p => isInside(center, p))) || /\bLS[A-Z]{2}\b/.test(space.name);
             if (isKnown) return [];
         }
         return [{ ...space, type: kind }];
@@ -110,24 +116,92 @@ export function parsePoints(text) {
 }
 
 /**
- * Downloads and stores everything
+ * The files overlap. An airspace with the same name and limits in another file is the same one.
+ * @param {Array[]} lists - The airspaces of each file
+ */
+export function mergeSpaces(lists) {
+    const key = (s) => JSON.stringify([s.type, s.name, s.lower, s.upper]);
+    const known = new Set();
+    const merged = [];
+    for (const list of lists) {
+        const fresh = list.filter(s => !known.has(key(s))); // Within a file, two parts can have the same name
+        fresh.forEach(s => known.add(key(s)));
+        merged.push(...fresh);
+    }
+    return merged.map((space, i) => ({ ...space, id: `${OFM_SOURCE}-${i}` }));
+}
+
+/**
+ * Downloads and stores everything, about 13 MB
  * @param {Function} onProgress - Percent
  * @returns {Promise<{ spaces: number, points: number }>}
  */
 export async function downloadNeighbours(storage, onProgress = () => { }) {
-    const decode = (files) => new TextDecoder('windows-1252').decode([...files.values()][0] || new Uint8Array());
-    const air = await unzip(await download('openair', p => onProgress(Math.floor(p * 20))), name => /embedded\/.*winpilot.*\.txt$/.test(name));
-    const stored = await storage.getAll('airspaces');
-    const spaces = selectAirspaces(parseOpenAir(decode(air), OFM_SOURCE), stored.filter(s => s.source === 'swiss'));
-    const ofmx = await unzip(await download('ofmx', p => onProgress(20 + Math.floor(p * 65))), name => /embedded\/ofmx_ls(\.ofmx)?$/.test(name));
-    onProgress(90);
-    const points = parsePoints(new TextDecoder().decode([...ofmx.values()][0] || new Uint8Array()));
-    if (!spaces.length || !points.length) throw new Error('The data of open flightmaps is incomplete');
-    await storage.replaceAll('airspaces', [...stored.filter(s => s.source !== OFM_SOURCE), ...spaces]);
-    await storage.replaceAll('points', points);
+    const total = FILES.length * (SIZES.openair + SIZES.ofmx);
+    let done = 0;
+    const load = async (kind, file, isWanted) => {
+        const buffer = await download(kind, file, share => onProgress(Math.floor(((done + share * SIZES[kind]) / total) * 95)));
+        done += SIZES[kind];
+        const [data] = (await unzip(buffer, isWanted)).values();
+        return new TextDecoder().decode(data || new Uint8Array());
+    };
+    const lists = [];
+    const points = new Map();
+    // One after the other, the files are large once they are unpacked
+    for (const file of FILES) {
+        const spaces = parseOpenAir(await load('openair', file, name => /embedded\/.*winpilot.*\.txt$/.test(name)), OFM_SOURCE);
+        const found = parsePoints(await load('ofmx', file, name => /embedded\/ofmx_[a-z]{2}(\.ofmx)?$/.test(name)));
+        if (!spaces.length || !found.length) throw new Error(`The data of open flightmaps is incomplete: ${file}`);
+        lists.push(spaces);
+        found.forEach(p => points.set(p.id, p));
+    }
+    // The Swiss airspaces come first, so they have to be there to compare
+    if (isDownloading()) await downloadFlightData(storage).catch(() => { });
+    let count;
+    await storage.update('airspaces', (stored) => {
+        const spaces = selectAirspaces(mergeSpaces(lists), stored.filter(s => s.source === 'swiss'));
+        count = spaces.length;
+        return [...stored.filter(s => s.source !== OFM_SOURCE), ...spaces];
+    });
+    await storage.replaceAll('points', [...points.values()]);
     localStorage.setItem('flighttrack_neighbours_date', new Date().toISOString());
+    localStorage.setItem(FILES_KEY, FILES.join());
     onProgress(100);
-    return { spaces: spaces.length, points: points.length };
+    return { spaces: count, points: points.size };
+}
+
+// Also false after an update of the app that needs more files than were loaded
+export const hasNeighbours = (airspaces) => localStorage.getItem(FILES_KEY) === FILES.join() && airspaces.some(s => s.source === OFM_SOURCE);
+
+// --- Where the airspaces are known ---
+
+// Rough border of Switzerland
+const SWITZERLAND = [
+    [5.96, 46.13], [6.12, 46.25], [6.06, 46.42], [6.43, 46.76], [6.45, 46.9], [6.7, 47.07], [6.94, 47.29], [6.99, 47.5], [7.2, 47.44], [7.55, 47.58],
+    [7.8, 47.56], [8.22, 47.61], [8.42, 47.57], [8.42, 47.68], [8.57, 47.8], [8.73, 47.7], [9.17, 47.65], [9.56, 47.5], [9.65, 47.45], [9.53, 47.27],
+    [9.48, 47.06], [9.88, 47.02], [10.39, 47], [10.47, 46.63], [10.25, 46.6], [10.05, 46.45], [10.15, 46.26], [9.95, 46.38], [9.5, 46.33], [9.25, 46.43],
+    [9.2, 46.2], [9.02, 45.82], [8.8, 46.1], [8.47, 46.25], [8.45, 46.46], [8.1, 46.1], [7.87, 45.93], [7.55, 45.98], [7.1, 45.87], [6.8, 46.13],
+    [6.8, 46.39], [6.5, 46.45], [6.3, 46.25], [6.1, 46.14]
+];
+// Where the files have the control zones of nearly all airports, found by comparing them with the list of airports in
+// December 2026. Bolzano and České Budějovice are inside, but their zones are missing in the files.
+// Outside are for example Hamburg, Luxembourg, Paris, Clermont-Ferrand, Grenoble, Nice, Rome and Warsaw.
+const COVERED = [
+    [4.7, 45.6], [5.6, 45.5], [6.6, 45.1], [6.8, 44.9], [6.9, 44.3], [7.6, 44.1], [8.2, 43.9], [8.8, 44.2], [9.8, 43.9], [10.1, 43.5], [11.4, 43.6],
+    [12.3, 43.85], [12.8, 43.9], [13, 44.7], [14.2, 44.8], [14.8, 45.1], [16.4, 45.5], [16.6, 46.6], [17.3, 47.8], [17.4, 48.3], [18.3, 49.4],
+    [18.3, 49.85], [16.5, 50.2], [16.2, 50.4], [14.9, 50.9], [14.8, 51.4], [14.5, 52.5], [13.9, 52.7], [9.8, 52.7], [7.2, 52.4], [6.9, 51.95],
+    [6, 51.8], [6.15, 51.2], [6.2, 50.7], [6.4, 50.3], [6.5, 49.9], [6.4, 49.45], [5.8, 49.2], [5.4, 48.3], [4.9, 47.2], [4.6, 46.6]
+];
+
+/**
+ * @param {Array} path - { lng, lat, name }
+ * @param {boolean} isLoaded - Whether the neighbouring countries are stored
+ * @returns {{ from: object, to: object }|null} The first leg with a part where no airspaces are known
+ */
+export function findUnknownLeg(path, isLoaded) {
+    const area = isLoaded ? COVERED : SWITZERLAND;
+    const sample = samplePath(path, 2).find(s => !isInside(s, area));
+    return sample ? { from: path[sample.leg], to: path[sample.leg + 1] } : null;
 }
 
 // Many points are just called "E". With the airfield it is clear which one is meant.

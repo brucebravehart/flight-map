@@ -4,6 +4,7 @@ import { createAircraftPicture } from './../aircraftPicture.js';
 import { AirfieldDirectory } from './../flight/airfields.js';
 import { getPilot, savePilot } from './../flight/context.js';
 import { downloadFlightData } from './../flight/flightData.js';
+import { downloadNeighbours, hasNeighbours } from './../flight/neighbours.js';
 import { fillTemplate, getOfficialUrl, getTileUrls, OFFICIAL_CHARTS, storeTiles } from './../flight/tiles.js';
 import { createAircraft, createAircraftForm } from './../settings/aircraft/form.js';
 import { StorageManager } from './../storageManager.js';
@@ -26,6 +27,7 @@ let draft = null; // What was entered, when the step was left without saving
 let home = JSON.parse(localStorage.getItem(HOME_KEY) || 'null');
 let location = 'unknown'; // 'unknown' | 'waiting' | 'on' | 'weak' | 'off' | 'missing'
 let data = { state: 'none' }; // 'none' | 'running' | 'done' | 'failed'
+let neighbours = { state: 'none' }; // The same
 let maps = { state: home?.stored ? 'done' : 'none', progress: 0 }; // The same, and 'impossible'
 let message = ''; // Next to the buttons
 let updateStep = () => { };
@@ -57,6 +59,17 @@ const STEPS = [
         }[data.state]),
         render: () => [createStatus()],
         getAction: () => ({ label: data.state === 'failed' ? 'Try again' : 'Download', iconName: 'download', run: loadData })
+    },
+    {
+        name: 'Neighbouring countries',
+        title: 'Areas and neighbouring countries',
+        text: 'Restricted areas, reporting points and the airspaces around Switzerland, for example Friedrichshafen, Innsbruck and Milan. Made by the volunteers of open flightmaps, not certified. About 13 MB. Without them there are no warnings for these airspaces.',
+        getState: () => ({
+            none: ['Not downloaded', 'open'], running: ['Downloading…', 'running', neighbours.progress], done: ['Stored', 'done'],
+            failed: ['The download failed. Check your connection and try again.', 'open']
+        }[neighbours.state]),
+        render: () => [createStatus()],
+        getAction: () => ({ label: neighbours.state === 'failed' ? 'Try again' : 'Download', iconName: 'download', run: loadNeighbours })
     },
     {
         name: 'Pilot and units',
@@ -118,6 +131,7 @@ try {
     await storage.init();
     const [, airspaces, savedAircraft, pdfs] = await Promise.all([fields.load(storage), storage.getAll('airspaces'), storage.getAll('aircraft'), storage.getAll('pdf_charts')]);
     if (!fields.isEmpty && airspaces.length && data.state === 'none') data = { state: 'done' };
+    if (hasNeighbours(airspaces) && neighbours.state === 'none') neighbours = { state: 'done' };
     aircraft = savedAircraft;
     charts = pdfs.map(pdf => pdf.name);
 } catch (err) {
@@ -161,7 +175,7 @@ function refresh() {
     const status = h('p', { class: 'error-text', role: 'alert' }, message);
     const step = STEPS[current];
     if (!step) {
-        const isLoading = [data.state, maps.state].includes('running');
+        const isLoading = [data.state, neighbours.state, maps.state].includes('running');
         const label = isLoading ? 'Open map without waiting' : addedCharts.length ? 'Place charts on map' : 'Open map';
         $('actions').replaceChildren(...[status, back, h('span', { class: 'grow' }), button(label, { className: 'primary', onClick: openMap })].filter(Boolean));
         return;
@@ -233,6 +247,25 @@ async function loadData() {
         console.error(err);
         data = { state: 'failed' };
         if (STEPS[current]?.name !== 'Flight data') toast('The flight data could not be downloaded.', { type: 'error' });
+    }
+    refresh();
+}
+
+async function loadNeighbours() {
+    if (['none', 'failed'].includes(data.state)) loadData(); // The Swiss airspaces are needed too
+    neighbours = { state: 'running', progress: 0 };
+    refresh();
+    navigator.storage?.persist?.();
+    try {
+        await downloadNeighbours(storage, (progress) => {
+            neighbours.progress = progress;
+            updateStep();
+        });
+        neighbours = { state: 'done' };
+    } catch (err) {
+        console.error(err);
+        neighbours = { state: 'failed' };
+        if (STEPS[current]?.name !== 'Neighbouring countries') toast('The airspaces of the neighbouring countries could not be downloaded.', { type: 'error' });
     }
     refresh();
 }

@@ -6,6 +6,7 @@ import { longestRunway } from './airfields.js';
 import {
     bearing, densityAltitude, distance, formatClock, formatIcaoPosition, isInside, isNight, isaTemperature, normalize, sunTimes, windTriangle
 } from './nav.js';
+import { findUnknownLeg, hasNeighbours } from './neighbours.js';
 import { getClimb, getCruise } from './performance.js';
 import { describeWeatherIssues } from './weather.js';
 import { format } from './../units.js';
@@ -168,6 +169,13 @@ export function countRecentLandings(now = Date.now()) {
  * What speaks against the flight or wasn't checked yet: [{ key, text, phase, isSerious, isTask }]
  * Tasks (do) can't be accepted, only done. Acceptance belongs to the key, so a changed value has to be accepted again.
  */
+export function describeUnknownAirspaces({ route, alternate }) {
+    const isLoaded = hasNeighbours(app.airspaces);
+    const leg = route.length > 1 && findUnknownLeg(alternate ? [...route, alternate] : route, isLoaded);
+    if (!leg) return '';
+    return isLoaded ? `The app doesn't know all airspaces between ${leg.from.name} and ${leg.to.name}` : 'The airspaces of the neighbouring countries are not loaded';
+}
+
 export function findOpenPoints(flight = app.flight) {
     const aircraft = getAircraft(flight);
     const pilot = getPilot();
@@ -185,6 +193,8 @@ export function findOpenPoints(flight = app.flight) {
     if (Date.parse(flight.offBlock) < Date.now() - 3600000) task('plan', 'The off-block time has passed');
     if (plan.minutes && !plan.hasWind) add('plan', 'Times are calculated without wind');
     if (flight.route.length > 1 && !flight.alternate) add('plan', 'No alternate airfield chosen');
+    const unknownAirspaces = describeUnknownAirspaces(flight);
+    if (unknownAirspaces) add('plan', unknownAirspaces, true);
     const ground = flight.highestGround?.key === getRouteKey(flight) ? flight.highestGround.value : null;
     if (ground !== null && flight.altitude < ground + 1000) {
         const height = flight.altitude - ground;

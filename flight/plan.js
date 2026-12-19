@@ -4,13 +4,14 @@ import { createAircraftPicture } from './../aircraftPicture.js';
 import { button, confirmDialog, createProgressBar, field, h, selectField, setCodeInput, toast } from './../ui.js';
 import { findCrossings, formatLimits } from './airspaces.js';
 import { longestRunway } from './airfields.js';
-import { computePlan, getRouteKey, getWindKey } from './calculations.js';
+import { computePlan, describeUnknownAirspaces, getRouteKey, getWindKey } from './calculations.js';
 import { createAltitudeCard, createReturnCard } from './advice.js';
 import { createChart } from './charts.js';
 import {
     addToRoute, app, createFlight, deleteFlight, emitData, events, getAircraft, getField, getRouteName, setRoute, toWaypoint, updateFlight
 } from './context.js';
 import { downloadFlightData, isDownloading } from './flightData.js';
+import { hasNeighbours } from './neighbours.js';
 import { joinNotices } from './notam.js';
 import { findOnRoute, loadObstacles, OBSTACLE_NAMES } from './obstacles.js';
 import { searchPoints } from './places.js';
@@ -375,11 +376,13 @@ function createAirspaceCard() {
     // Climb and descent pass below the planned altitude, so the zones at both ends always count
     const ends = [samples[0], samples.at(-1)].flatMap(s => findCrossings(app.airspaces, [{ ...s, altitude: (s.ground ?? 0) + 500 }], app.flight.briefing?.qnh, Date.parse(app.flight.offBlock)));
     const spaces = [...new Map([...ends, ...crossings].map(c => [c.space.id, c.space])).values()];
+    const unknown = describeUnknownAirspaces(app.flight);
     card.append(
+        unknown && h('p', { class: 'error-text' }, `${unknown}. ${hasNeighbours(app.airspaces) ? 'There are no warnings for them. Use the official chart, or import an OpenAir file in the settings.' : 'There are no warnings for them. Load them in the settings under Flight data.'}`),
         spaces.length
             ? h('ul', { class: 'plain-list' }, spaces.map(s => h('li', {}, h('b', {}, s.name), h('span', { class: 'secondary-text' }, formatLimits(s)))))
             : h('p', {}, 'None of the loaded airspaces at this altitude.'),
-        h('p', { class: 'small secondary-text' }, app.airspaces.some(s => s.source === 'open flightmaps') ? 'CTR, TMA and FIZ of Switzerland, areas and neighbouring countries from open flightmaps (not certified), and what you imported. Class C above is not included. Check the ICAO chart and the DABS.' : 'CTR, TMA and FIZ of Switzerland and imported files. Restricted areas and neighbouring countries can be loaded in the settings. Check the ICAO chart and the DABS.')
+        h('p', { class: 'small secondary-text' }, hasNeighbours(app.airspaces) ? 'CTR, TMA and FIZ of Switzerland, areas and nearby parts of the neighbouring countries from open flightmaps (not certified), and what you imported. Class C above is not included. Check the ICAO chart and the DABS.' : 'CTR, TMA and FIZ of Switzerland and imported files. Restricted areas and neighbouring countries can be loaded in the settings. Check the ICAO chart and the DABS.')
     );
     return card;
 }

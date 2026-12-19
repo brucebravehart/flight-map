@@ -101,6 +101,21 @@ export class StorageManager {
         return this._run(store, 'readonly', s => s.getAll());
     }
 
+    /**
+     * Replaces all records in one step, so two downloads at the same time don't overwrite each other
+     * @param {Function} change - (records) => the new records
+     */
+    update(store, change) {
+        return this._run(store, 'readwrite', (s) => {
+            const request = s.getAll();
+            request.onsuccess = () => {
+                const records = change(request.result);
+                s.clear();
+                records.forEach(record => s.put(record));
+            };
+        });
+    }
+
     // All records whose id starts with the prefix, in the order of their ids
     getByPrefix(store, prefix) {
         return this._run(store, 'readonly', s => s.getAll(IDBKeyRange.bound(prefix, `${prefix}\uffff`)));
