@@ -228,6 +228,32 @@ body { display: flex; flex-direction: column; }
 .app.open:not(.flying) :is(#btn-plan, #btn-menu, .center-btn, .zoom-buttons),
 .app:has(#phase-panel.wide:not([hidden])) .map-buttons { display: none; }
 
+/* The five stages of a flight */
+.phase-steps { display: flex; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.phase-steps[hidden] { display: none; }
+.phase-steps li { flex: 1 1 auto; min-width: 0; }
+@media (min-width: 700px) { .wide .phase-steps li { flex: 1; } }
+.phase-steps button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; width: 100%; min-height: 56px; padding: 4px 0; border: 0; border-bottom: 3px solid var(--border); background: transparent; color: var(--text-2); font: 600 14px/1.2 var(--font); cursor: pointer; }
+.phase-steps i,
+.start-card li > i { width: 24px; height: 24px; border-radius: 50%; background: var(--raised); font-size: 14px; font-style: normal; font-weight: 700; line-height: 24px; text-align: center; }
+.phase-steps .done { border-bottom-color: var(--ok); }
+.phase-steps .done i,
+.start-card .done > i { color: var(--ok); }
+.phase-steps [aria-current] { border-bottom-color: var(--accent); color: var(--text); }
+.phase-steps [aria-current] i { background: var(--accent); color: var(--on-accent); }
+.phase-steps [aria-disabled="true"]:not([aria-current]) { opacity: 0.7; }
+@media (min-width: 700px) { .wide .phase-steps button { flex-direction: row; gap: 8px; min-height: 48px; } }
+
+/* Shows where an open point is solved */
+.pointed { border-radius: var(--r-control); outline: 3px solid var(--accent); outline-offset: 4px; }
+
+.route-lead { font-weight: 600; }
+
+.start-card ol { margin: 0; padding: 0; list-style: none; }
+.start-card li { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 10px 0; border-bottom: 1px solid var(--divider); }
+.start-card li > i { flex-shrink: 0; width: 32px; height: 32px; line-height: 32px; }
+.start-card .grow { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+
 /* The way to the next stage */
 .phase-footer { display: flex; gap: 12px; margin: 8px 0 0; }
 .phase-footer[hidden] { display: none; }
@@ -359,9 +385,10 @@ body { display: flex; flex-direction: column; }
 
 .issue-list li { padding: 10px 12px; border-left: 4px solid var(--warn); border-radius: 4px; background: var(--raised); }
 .issue-list li + li { margin-top: 6px; }
-.issue-list li:has(.btn) { display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 12px; }
-.issue-list li .grow { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.issue-list li:has(.btn) { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding: 4px 4px 4px 12px; }
+.issue-list li .grow { display: flex; flex: 1 1 170px; flex-direction: column; min-width: 0; }
 .issue-list li .btn { flex-shrink: 0; }
+.issue-list .actions { display: flex; gap: 8px; }
 .issue-list li.task { border-left-color: var(--accent); }
 .issue-list li.done { border-left-color: var(--ok); }
 .issue-list li.serious { border-left-color: var(--danger); font-weight: 600; }
@@ -687,6 +714,7 @@ body { display: flex; flex-direction: column; }
   body { position: static; display: block; height: auto; overflow: visible; background: #fff; }
   .map-area,
   .phase-footer,
+  .phase-steps,
   .panel-scrim,
   .tasks,
   .notes-panel,

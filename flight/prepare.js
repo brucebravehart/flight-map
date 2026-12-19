@@ -85,7 +85,7 @@ export async function prepareFlight({ retry = false } = {}) {
  * @param {boolean} starts - Starts loading by itself, otherwise with a button
  */
 export function createReadyCard(signal, starts) {
-    const card = h('div', { class: 'card ready-card', role: 'status' });
+    const card = h('div', { class: 'card ready-card', role: 'status', 'data-place': 'ready' });
     const render = () => {
         const area = getArea();
         const { briefing, stored } = app.flight;

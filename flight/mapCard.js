@@ -38,7 +38,8 @@ export async function openMapCard({ lng, lat }, fieldId, { pointId, webcamId, ow
     const from = app.gps?.fix;
     const act = (action) => () => { closeMapCard(); action(); };
 
-    const add = (isFlying || isPlanning) && button('Add to route', { className: isFlying ? '' : 'primary', iconName: 'plus', onClick: act(() => addToRoute(waypoint, distance)) });
+    const addLabel = isFlying ? 'Add to route' : ['Start here', 'Fly here'][app.flight?.route.length] || 'Add to route';
+    const add = (isFlying || isPlanning) && button(addLabel, { className: isFlying ? '' : 'primary', iconName: 'plus', onClick: act(() => addToRoute(waypoint, distance)) });
     const create = !app.flight && airfield && button('Plan a flight from here', { className: 'primary', iconName: 'plan', onClick: act(() => app.newFlight(waypoint)) });
     const direct = isFlying && button('Direct to', { className: 'primary', onClick: act(() => flyDirect(waypoint)) });
     card.replaceChildren(

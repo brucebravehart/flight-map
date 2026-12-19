@@ -4,7 +4,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-    <title>Tutorial – FlightTrack</title>
+    <title>Help – FlightTrack</title>
     <meta name="theme-color" content="#0f1419">
     <link rel="stylesheet" href="../theme.css">
     <style>
@@ -13,6 +13,9 @@
         .points { list-style: disc; }
         li { padding: 4px 0; }
         ol { margin: 0; }
+        .words { display: grid; grid-template-columns: minmax(90px, auto) 1fr; gap: 10px 16px; }
+        .words dt { font-weight: 600; }
+        .words dd { margin: 0; color: var(--text-2); }
     </style>
 </head>
 
@@ -20,8 +23,14 @@
     <main class="page">
         <header class="page-header">
             <a class="btn quiet back" href="../" data-icon="back">Map</a>
-            <h1>Tutorial</h1>
+            <h1>Help</h1>
         </header>
+
+        <section class="card">
+            <h2>Before the first flight</h2>
+            <p>The setup loads the airfields and asks for your aircraft. You can stop at any time and go on later.</p>
+            <p><a class="btn" href="../setup/">Open the setup</a></p>
+        </section>
 
         <section class="card">
             <h2>Your first flight, without leaving the ground</h2>
@@ -38,8 +47,9 @@
 
         <section class="card">
             <h2>A real flight</h2>
+            <p>Every flight goes through five stages. They are shown at the top, and the button at the bottom leads to the next one.</p>
             <ol>
-                <li><b>Plan</b>: route, altitude, fuel, flight phases. Accept or fix the open points.</li>
+                <li><b>Plan</b>: route, altitude, fuel, flight phases. Each open point has a button that shows you where to solve it.</li>
                 <li><b>Brief</b>: load the weather, read NOTAM and DABS, prepare the flight plan.</li>
                 <li><b>Preflight</b>: load, mass and balance, runways, documents, checklists. Maps and terrain are stored here, so do it while you have a connection.</li>
                 <li><b>Fly</b>: tap <b>Start flight</b> before you taxi. Times are taken automatically. Keep the app visible, otherwise there are no warnings.</li>
@@ -55,6 +65,27 @@
                 <li><b>OK</b> keeps the same warning quiet for ten minutes.</li>
                 <li>Warnings are spoken too. Switch the voice off under Layers.</li>
             </ul>
+        </section>
+
+        <section class="card">
+            <h2>Words used in the app</h2>
+            <dl class="words">
+                <dt>AFM</dt><dd>Aircraft flight manual, the binding numbers of your aircraft</dd>
+                <dt>AGL</dt><dd>Height above the ground</dd>
+                <dt>AIP</dt><dd>Official handbook with all airfields and rules of a country</dd>
+                <dt>Alternate</dt><dd>Airfield you go to if you can't land at the destination</dd>
+                <dt>CTR, TMA</dt><dd>Controlled airspace around and above larger airfields. Most of it needs a clearance from air traffic control, the CTR always.</dd>
+                <dt>DABS</dt><dd>Daily map of the restricted and danger areas in Switzerland</dd>
+                <dt>GAFOR</dt><dd>Official weather forecast for the usual flight routes</dd>
+                <dt>METAR, TAF</dt><dd>Weather at an airfield: measured now, and the forecast for the next hours</dd>
+                <dt>NOTAM</dt><dd>Current notices, for example about a closed runway</dd>
+                <dt>Off-block, on-block</dt><dd>The moment the aircraft starts to move, and the moment it is parked again</dd>
+                <dt>PPR</dt><dd>You have to ask the airfield before you come</dd>
+                <dt>SIGMET</dt><dd>Warning of dangerous weather</dd>
+                <dt>TORA, LDA</dt><dd>Runway length you may use for take-off, and for landing</dd>
+                <dt>UTC</dt><dd>Time used in aviation all over the world. In Switzerland it is one hour behind your clock in winter, two in summer.</dd>
+                <dt>Variation</dt><dd>Difference between true north on the map and north on the compass</dd>
+            </dl>
         </section>
 
         <section class="card">

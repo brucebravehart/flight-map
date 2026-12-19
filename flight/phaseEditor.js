@@ -7,7 +7,7 @@ import { FLIGHT_PHASES, getPhaseSetup, RADII } from './phases.js';
 import { unitField } from './../units.js';
 
 export function createPhaseEditor(signal) {
-    const card = h('div', { class: 'card', id: 'phases' });
+    const card = h('div', { class: 'card', id: 'phases', 'data-place': 'phases' });
     const opened = new Set(); // Stay open when something changes
     const render = () => {
         const { flight } = app;

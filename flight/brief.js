@@ -14,7 +14,7 @@ import { createTasksCard } from './tasks.js';
 import { describeWeatherIssues, fetchForecast, fetchMetars, fetchTafs, formatVisibility, formatWind, splitTaf } from './weather.js';
 
 export function renderBrief(root, signal) {
-    const weather = h('div', { class: 'stack' });
+    const weather = h('div', { class: 'stack', 'data-place': 'weather' });
     const checks = h('div', { class: 'card' });
     const places = h('div', { class: 'stack' });
     const filing = h('div', { class: 'card' });
@@ -128,14 +128,14 @@ function renderChecks(root) {
     const { checks } = app.flight;
     root.replaceChildren(
         h('h3', {}, 'Official sources'),
-        h('p', { class: 'secondary-text small' }, 'Tick off what you have read.'),
-        h('ul', { class: 'check-list' }, OFFICIAL_CHECKS.map(({ id, name, url, label = 'Open' }) => h('li', {},
+        h('p', { class: 'secondary-text small' }, 'Open each one, read it, then tick it off here.'),
+        h('ul', { class: 'check-list' }, OFFICIAL_CHECKS.map(({ id, name, hint, url, label = 'Open' }) => h('li', {},
             h('label', {},
                 h('input', {
-                    type: 'checkbox', class: 'tick', checked: Boolean(checks[id]),
+                    type: 'checkbox', class: 'tick', 'data-place': `check-${id}`, checked: Boolean(checks[id]),
                     onchange: e => updateFlight({ checks: { ...checks, [id]: e.target.checked ? new Date().toISOString() : null } })
                 }),
-                h('span', {}, name, checks[id] && h('small', { class: 'secondary-text' }, `Checked ${checks[id].slice(0, 10)} ${formatClock(checks[id])} UTC`))),
+                h('span', {}, name, h('small', { class: 'secondary-text' }, hint), checks[id] && h('small', { class: 'secondary-text' }, `Checked ${checks[id].slice(0, 10)} ${formatClock(checks[id])} UTC`))),
             url && h('a', { class: 'btn', href: url, target: '_blank', rel: 'noopener' }, label))))
     );
 }

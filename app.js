@@ -37,6 +37,7 @@ let mapUI = null;
 let gps = null;
 const RENDER = { plan: renderPlan, brief: renderBrief, preflight: renderPreflight, fly: renderFly, log: renderDebrief };
 const GROUND_STAGES = ['plan', 'brief', 'preflight'];
+let hasPosition = false;
 let hasLoaded = false;
 let view = null; // 'list' or 'flight', null while the panel is closed
 let phaseCleanup = null;
@@ -49,7 +50,8 @@ const setScreenOn = keepScreenOn();
 
 // After placing a chart, the editor returns here with its id
 const chartToShow = new URLSearchParams(location.search).get('chart');
-if (chartToShow) history.replaceState(null, '', location.pathname);
+const isAfterSetup = new URLSearchParams(location.search).has('start');
+if (chartToShow || isAfterSetup) history.replaceState(null, '', location.pathname);
 
 const storage = new StorageManager();
 try {
@@ -117,7 +119,9 @@ try {
     await setupFly();
     hasLoaded = true;
     setupPanel();
+    if (isAfterSetup && !app.flight) showList();
     openRouteLink();
+    if (!app.flight && !view) welcome();
     window.addEventListener('hashchange', openRouteLink);
 } catch (err) {
     console.error(err);
@@ -243,6 +247,10 @@ function showPosition({ status, age, fix, track, trouble }) {
     show('value-speed', fix?.speed ?? null, v => formatNumber('speed', v * 1.94384));
     show('value-track', track, v => String(Math.round(v) % 360 || 360).padStart(3, '0'));
     show('value-altitude', fix?.altitude ?? null, v => formatNumber('altitude', v * 3.28084));
+    if (hasPosition !== Boolean(fix)) {
+        hasPosition = Boolean(fix);
+        showFollowing(mapUI.following);
+    }
     update($('zoom-buttons'), { hidden: !fix || !mapUI.following });
     update($('btn-center'), { disabled: !fix && status !== 'denied' }); // Then it explains what to do
 
@@ -289,6 +297,20 @@ function formatAge(age) {
     return seconds < 120 ? `${seconds} s` : `${Math.floor(seconds / 60)} min`;
 }
 
+// --- First visit ---
+
+// The installed app begins with the setup. In a browser somebody may only want to have a look.
+async function welcome() {
+    if (localStorage.getItem('flighttrack_setup_complete') || localStorage.getItem('flighttrack_welcomed') || !app.fields.isEmpty) return;
+    const wantsSetup = await confirmDialog({
+        title: 'Welcome to FlightTrack',
+        text: 'This app takes you through a flight step by step: plan, weather, checks, flying and logbook. The setup loads the airfields and asks for your aircraft. It takes about five minutes, and you can skip every step.',
+        confirm: 'Start the setup', cancel: 'Look around first'
+    });
+    localStorage.setItem('flighttrack_welcomed', 'true');
+    if (wantsSetup) location.href = './setup/';
+}
+
 // --- 3D view ---
 
 let start3d = 0; // Number of the latest press, an earlier start must not change anything anymore
@@ -316,10 +338,12 @@ async function toggle3d() {
 }
 
 function showFollowing(following) {
-    $('zoom-buttons').hidden = !following || !app.gps?.fix;
-    $('btn-center').classList.toggle('following', following);
-    $('btn-center').setAttribute('aria-pressed', following);
-    $('btn-center').querySelector('span').textContent = t(following ? 'Following' : mapUI.is3d ? 'Follow' : 'Center');
+    $('zoom-buttons').hidden = !following || !hasPosition;
+    // Without a position there is nothing to follow yet
+    const isShown = following && hasPosition;
+    $('btn-center').classList.toggle('following', isShown);
+    $('btn-center').setAttribute('aria-pressed', isShown);
+    $('btn-center').querySelector('span').textContent = t(isShown ? 'Following' : mapUI.is3d ? 'Follow' : 'My position');
 }
 
 // --- Flights and their stages ---
@@ -421,10 +445,12 @@ function renderPanel() {
     mapUI.map.resize();
     phaseCleanup = new AbortController();
     const { signal } = phaseCleanup;
-    const showName = () => update($('phase-subtitle'), { textContent: isList ? '' : getRouteName(app.flight) });
+    const showName = () => update($('phase-subtitle'), { textContent: isList ? '' : [getRouteName(app.flight), STAGES.find(s => s.id === app.stage).about].filter(Boolean).map(t).join(', ') });
     showName();
     events.addEventListener('flight', showName, { signal });
     $('phase-footer').hidden = isList || app.stage === 'log';
+    $('phase-steps').hidden = isList || app.stage === 'fly';
+    if (!$('phase-steps').hidden) renderSteps(signal);
     if (isList) {
         Promise.resolve(renderFlights($('phase-content'), signal)).catch(err => console.error(err));
     } else {
@@ -433,6 +459,34 @@ function renderPanel() {
     }
     $('phase-content').scrollTop = 0;
     if (app.isRouting && !isList && app.flight.route.length > 1) mapUI.showPoints(app.flight.route);
+}
+
+// Where the flight is on its way from the plan to the logbook. Stages that were reached can be opened again.
+function renderSteps(signal) {
+    const steps = $('phase-steps');
+    const { flight } = app;
+    const render = () => {
+        const isFlown = flight.status === 'done';
+        const reached = isFlown ? STAGES.length - 1 : STAGES.findIndex(s => s.id === getStage(flight));
+        const open = isFlown ? [] : getPoints('preflight', flight).open;
+        const state = JSON.stringify([app.stage, reached, STAGES.map(s => open.some(p => p.phase === s.id))]);
+        if (state === steps.dataset.state) return;
+        steps.dataset.state = state;
+        steps.replaceChildren(...STAGES.map((s, i) => {
+            const isCurrent = s.id === app.stage;
+            const isDone = i < reached && !open.some(p => p.phase === s.id);
+            const canOpen = !isFlown && i <= reached;
+            const onclick = () => {
+                if (canOpen) showStage(s.id, false);
+                else if (!isFlown) toast(`First finish ${t(STAGES[reached].name)}.`);
+            };
+            return h('li', {}, h('button', { type: 'button', class: isDone ? 'done' : '', 'aria-current': isCurrent ? 'step' : null, 'aria-disabled': String(!canOpen), onclick },
+                h('i', { 'aria-hidden': 'true' }, isDone ? '✓' : String(i + 1)), h('span', {}, s.name)));
+        }));
+    };
+    delete steps.dataset.state;
+    render();
+    for (const name of ['flight', 'tasks']) events.addEventListener(name, render, { signal });
 }
 
 // The next stage opens once nothing is left to do in this one and the ones before

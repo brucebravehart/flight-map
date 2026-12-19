@@ -10,7 +10,7 @@ import { createPhotosCard } from './papers.js';
 import { rateApproach } from './performance.js';
 import { createCostCard, createImportButton, createRevalidationCard, createStatisticsCard, printLogbook } from './statistics.js';
 import { toKml } from './routes.js';
-import { getDebriefTasks } from './tasks.js';
+import { getDebriefTasks, showPlace } from './tasks.js';
 import { format, toUnit, unitField, unitOf } from './../units.js';
 
 const DAY = 86400000;
@@ -87,7 +87,7 @@ export async function renderDebrief(root, signal) {
     const renderTasks = () => {
         const open = getDebriefTasks(flight);
         tasks.replaceChildren(h('h3', {}, open.length ? 'Still to do' : 'Debrief is complete'),
-            ...(open.length ? [h('ul', { class: 'issue-list' }, open.map(text => h('li', { class: 'task' }, text)))] : []));
+            ...(open.length ? [h('ul', { class: 'issue-list' }, open.map(text => h('li', { class: 'task' }, h('span', { class: 'grow' }, text), button('Show me', { onClick: () => showPlace('times') }))))] : []));
     };
     const edit = () => {
         const open = getDebriefTasks(flight);
@@ -123,15 +123,15 @@ export async function renderDebrief(root, signal) {
     const replay = points.length > 1 ? createReplay(points) : h('p', { class: 'card secondary-text' }, 'No track was recorded.');
 
     root.replaceChildren(
-        tasks, replay, ...(points.length > 1 ? [createApproachCard(flight, points)] : []), createPhotosCard(flight, points, time => replay.selectTime?.(time), signal),
-        h('div', { class: 'card' },
+        tasks, replay,
+        h('div', { class: 'card', 'data-place': 'times' },
             h('h3', {}, 'Times and fuel'),
             h('div', { class: 'fields' },
                 timeField('Off-block', 'offBlock'), timeField('Take-off', 'takeoff'), timeField('Landing', 'landing'), timeField('On-block', 'onBlock'),
                 field('Landings', flight.landings, v => save({ landings: v || 0 }), { type: 'number', step: 1 }),
                 unitField('Fuel used', 'fuel', flight.fuelUsed, v => save({ fuelUsed: v }))),
             h('p', { class: 'small secondary-text' }, 'Take-off and landing are detected from the speed. Touch-and-goes are not counted, correct them here.')),
-        comparison, cost,
+        comparison, ...(points.length > 1 ? [createApproachCard(flight, points)] : []), createPhotosCard(flight, points, time => replay.selectTime?.(time), signal), cost,
         h('div', { class: 'card stack' },
             h('h3', {}, 'Review'),
             h('label', { class: 'field' }, h('span', {}, 'What went well, what will you do differently?'),

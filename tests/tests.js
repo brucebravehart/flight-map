@@ -7,7 +7,7 @@ import { describeFoehn, findMinimumIssues } from './../flight/advice.js';
 import { AirfieldDirectory, estimateVariation, getAvailable, getRunwayKey, parseCsv, toMorse } from './../flight/airfields.js';
 import { checkRunway } from './../flight/assist.js';
 import { findCrossings, findSections, parseLimit, parseOpenAir } from './../flight/airspaces.js';
-import { computeBalance, computePlan, computeRunway, findMaintenance } from './../flight/calculations.js';
+import { computeBalance, computePlan, computeRunway, findMaintenance, findOpenPoints } from './../flight/calculations.js';
 import { app, createFlight } from './../flight/context.js';
 import { fitScaledChart, toSwissGrid } from './../chartGeometry.js';
 import { formatElapsed, getElapsed } from './../flight/clock.js';
@@ -199,6 +199,12 @@ test('magnetic variation', () => {
     equal(values.map(v => v.id), ['AAAA'], 'without old values and those without a year');
     near(estimateVariation(values, { lng: 7.6, lat: 47 }, 2026), 3.4, 0.01, 'with the change since then');
     equal(estimateVariation(values, { lng: 20, lat: 60 }, 2026), null, 'too far away');
+});
+
+test('every task leads to the place where it is done', () => {
+    const tasks = findOpenPoints(createFlight()).filter(p => p.isTask);
+    if (tasks.length < 5) throw new Error('Tasks are missing');
+    equal(tasks.filter(p => !p.place).map(p => p.text), [], 'tasks without a place');
 });
 
 test('link to ForeFlight', () => {

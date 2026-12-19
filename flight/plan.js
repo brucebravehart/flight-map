@@ -21,6 +21,7 @@ import { createSideViewCard, findLeastClearance } from './sideView.js';
 import { createReadyCard } from './prepare.js';
 import { createTasksCard } from './tasks.js';
 import { getProfile } from './terrain.js';
+import { t } from './../translate.js';
 import { format, formatNumber, toUnit, unitField, unitOf } from './../units.js';
 import { fetchForecast, formatWind } from './weather.js';
 
@@ -58,7 +59,7 @@ export function renderRouteEditor(root, signal) {
  */
 export function renderPlan(root, signal) {
     const results = h('div', { class: 'stack' });
-    const alternate = h('div', { class: 'wide' });
+    const alternate = h('div', { class: 'wide', 'data-place': 'alternate' });
     const picture = h('div');
     const variation = h('p', { class: 'secondary-text small' });
     const { flight } = app;
@@ -69,21 +70,22 @@ export function renderPlan(root, signal) {
         const isSet = wind.dir != null && wind.speed != null;
         if (isSet || flight.manualWind) updateFlight({ manualWind: isSet ? { ...wind } : null });
     };
-    const offBlock = field('Off-block (UTC)', flight.offBlock.slice(0, 16), (value) => {
+    const start = h('p', { class: 'secondary-text small wide' });
+    const offBlock = field('Departure, off-block (UTC)', flight.offBlock.slice(0, 16), (value) => {
         if (value) updateFlight({ offBlock: new Date(`${value}Z`).toISOString() });
-    }, { type: 'datetime-local' });
+    }, { type: 'datetime-local', 'data-place': 'offBlock' });
 
     root.append(
         createTasksCard('plan', signal),
         h('div', { class: 'card fields' },
-            h('div', { class: 'wide' }, offBlock),
+            h('div', { class: 'wide' }, offBlock, start),
             app.aircraft.length
-                ? h('div', { class: 'wide row aircraft-choice' }, picture, selectField('Aircraft', flight.aircraftId, app.aircraft.map(a => [a.id, a.registration]), (id) => {
+                ? h('div', { class: 'wide row aircraft-choice', 'data-place': 'aircraft' }, picture, selectField('Aircraft', flight.aircraftId, app.aircraft.map(a => [a.id, a.registration]), (id) => {
                     localStorage.setItem('flighttrack_last_aircraft', id);
                     updateFlight({ aircraftId: id, loads: {} });
                 }))
-                : h('a', { class: 'btn primary', href: './settings/aircraft/' }, 'Add your aircraft'),
-            unitField('Altitude', 'altitude', flight.altitude, v => updateFlight({ altitude: v || 0 }), { step: unitOf('altitude') === 'm' ? 50 : 100 }),
+                : h('a', { class: 'btn primary', href: './settings/aircraft/', 'data-place': 'aircraft' }, 'Add your aircraft'),
+            unitField('Altitude', 'altitude', flight.altitude, v => updateFlight({ altitude: v || 0 }), { step: unitOf('altitude') === 'm' ? 50 : 100, 'data-place': 'altitude' }),
             alternate,
             h('details', { class: 'wide' },
                 h('summary', {}, 'Wind and variation'),
@@ -110,6 +112,7 @@ export function renderPlan(root, signal) {
 
     const refresh = () => {
         renderAlternate(alternate);
+        start.textContent = t(describeStart(flight));
         variation.textContent = describeVariation(flight);
         picture.replaceChildren(...(getAircraft() ? [createAircraftPicture(getAircraft())] : []));
         renderResults(results);
@@ -120,6 +123,13 @@ export function renderPlan(root, signal) {
     refresh();
     events.addEventListener('flight', refresh, { signal });
     events.addEventListener('data', refresh, { signal });
+}
+
+// All times are in UTC, but the pilot lives by the clock on the wall
+function describeStart({ offBlock }) {
+    const time = new Date(offBlock);
+    if (!time.getTimezoneOffset()) return 'When you start to move, in UTC.';
+    return `When you start to move. On your clock it is ${time.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}.`;
 }
 
 function describeVariation(flight) {
@@ -198,7 +208,13 @@ function renderRoute(root) {
     const tools = route.length > 1 && h('div', { class: 'button-row' },
         button('Reverse', { onClick: () => setRoute(route.toReversed()) }),
         button('Show on map', { onClick: () => app.map.showPoints(route) }));
-    if (!search.isConnected) root.append(h('h3', {}, 'Route'), search);
+    const lead = root.querySelector('.route-lead') || h('p', { class: 'route-lead', role: 'status' });
+    if (!search.isConnected) root.append(h('h3', {}, 'Route'), lead, search);
+    // One question after the other
+    const [question, placeholder] = [['Where do you start?', 'Departure airfield'], ['Where do you want to fly to?', 'Destination airfield']][route.length]
+        || ['Add places on the way if you like, or continue below.', 'Airfield, place or coordinates'];
+    lead.replaceChildren(t(question));
+    search.querySelector('input').placeholder = t(placeholder);
     root.querySelectorAll('.route-list, .button-row, .local').forEach(e => e.remove());
     root.append(...[list, local, tools].filter(Boolean));
 }
@@ -293,7 +309,7 @@ function createSearch() {
     });
     input.setAttribute('aria-label', 'Add to route');
     setCodeInput(input);
-    return h('div', { class: 'search' }, input, results, h('p', { class: 'secondary-text small' }, 'Or tap the map.'));
+    return h('div', { class: 'search' }, input, results, h('p', { class: 'secondary-text small' }, 'Type a name or code, or tap the map.'));
 }
 
 function renderAlternate(root) {
@@ -306,7 +322,7 @@ function renderAlternate(root) {
     root.replaceChildren(selectField('Alternate', alternate?.fieldId, [['', 'None'], ...options], (id) => {
         const record = app.fields.all.find(f => f.id === id);
         updateFlight({ alternate: record ? toWaypoint(record) : null });
-    }));
+    }), h('p', { class: 'secondary-text small' }, 'Where you go if you can\'t land at the destination.'));
 }
 
 // --- Results ---

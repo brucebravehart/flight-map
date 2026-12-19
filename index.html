@@ -99,7 +99,7 @@
                 <button id="btn-further" class="btn map-btn" type="button" data-icon="minus"><span>Further away</span></button>
             </div>
             <button id="btn-center" class="btn map-btn center-btn" type="button" data-icon="locate"
-                disabled><span>Center</span></button>
+                disabled><span>My position</span></button>
             <section id="forecast-bar" class="forecast-bar" aria-label="Forecast map" hidden></section>
             <section id="map-card" class="map-card" aria-label="Selected place" hidden></section>
         </main>
@@ -116,6 +116,7 @@
                 <button id="btn-phase-close" class="btn quiet icon-only" type="button" data-icon="close"
                     aria-label="Close panel"></button>
             </div>
+            <ol id="phase-steps" class="phase-steps" aria-label="Stages of the flight" hidden></ol>
             <div id="phase-content" class="stack phase-content"></div>
             <div id="phase-footer" class="phase-footer" hidden></div>
         </section>
@@ -154,7 +155,7 @@
             <a class="btn quiet" href="./settings/documents/" data-icon="chart">Charts</a>
             <a class="btn quiet" href="./settings/aircraft/" data-icon="plane">Aircraft</a>
             <button id="btn-units" class="btn quiet" type="button" data-icon="units">Units</button>
-            <a class="btn quiet" href="./tutorial/" data-icon="help">Tutorial</a>
+            <a class="btn quiet" href="./tutorial/" data-icon="help">Help</a>
             <a class="btn quiet" href="./settings/" data-icon="settings">Settings<span id="update-hint"
                     class="update-hint" hidden>Update ready</span></a>
         </nav>

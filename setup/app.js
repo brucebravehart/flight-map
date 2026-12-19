@@ -87,7 +87,7 @@ const STEPS = [
     {
         name: 'Aircraft',
         title: 'The aircraft you fly most',
-        text: 'Enter the numbers of the flight manual and the weighing report. Only the registration is required, you can add the rest later.',
+        text: 'Registration, cruise speed and fuel are enough to begin. The rest is for mass and balance and runway distances, and can wait.',
         getState: () => (aircraft.length ? [aircraft.map(a => a.registration).join(', '), 'done'] : ['No aircraft yet', 'open']),
         render: renderAircraft,
         getAction: () => ({ label: 'Save aircraft', run: saveAircraft })
@@ -162,7 +162,7 @@ function show() {
     $('progress').setAttribute('aria-label', step ? `Step ${current + 1} of ${STEPS.length}` : 'All steps');
     $('count').textContent = step ? `Step ${current + 1} of ${STEPS.length}` : 'Overview';
     $('title').textContent = step ? step.title : 'Ready';
-    $('text').textContent = step ? step.text : 'Tap a line to change it. Everything is also in the settings.';
+    $('text').textContent = step ? step.text : 'Lines with ! are not done yet. Tap one to add it now, or do it later in the settings.';
     $('btn-skip-all').hidden = !step;
     $('content').replaceChildren(...(step ? step.render() : renderOverview()));
     refresh();
@@ -216,7 +216,7 @@ function renderOverview() {
 function openMap() {
     localStorage.setItem('flighttrack_setup_complete', 'true');
     localStorage.removeItem(STEP_KEY);
-    window.location.replace(addedCharts.length ? `./../settings/overlays/edit/?pdf=${encodeURIComponent(addedCharts[0])}` : './../');
+    window.location.replace(addedCharts.length ? `./../settings/overlays/edit/?pdf=${encodeURIComponent(addedCharts[0])}` : './../?start');
 }
 
 // --- Location ---

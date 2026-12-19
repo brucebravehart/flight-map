@@ -24,7 +24,8 @@ This is both a website and Progressive Web-App (PWA) to plan and execute flights
 - Emergency page, prepared radio calls, traffic circuit, glide range, 3D view that can be turned and moved freely or follows the aircraft from behind, with the route as gates at the planned altitude, and airspaces and obstacles at their real height
 - UTC clock with a stopwatch on the map
 - Night colors, and a simple mode with fewer and larger buttons
-- Simulator that flies the planned route, and a tutorial
+- Guided from the first start: first steps, the five stages of a flight at the top, and a button at every open point that leads to the place to solve it
+- Simulator that flies the planned route, and a help page with the words used in aviation
 - Typed and handwritten notes, with finger, Apple Pencil or any other pen
 - Flight recording with replay, photos, rating of the approach, cost
 - Logbook with statistics, revalidation, print, CSV import and export, GPX export

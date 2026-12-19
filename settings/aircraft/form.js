@@ -73,16 +73,16 @@ export function createAircraftForm(original, { isShort = false } = {}) {
         })));
         const look = (label, key, options) => selectField(label, a.look[key], [['', 'From the type'], ...options], (v) => { a.look[key] = v; showPicture(); });
 
-        root.replaceChildren(...[
+        const all = [
             h('section', { class: 'card' }, h('div', { class: 'row' }, h('h2', { class: 'grow' }, 'General'), picture), h('div', { class: 'fields' },
                 check(text('Registration', 'registration', { placeholder: 'HB-ABC', isCode: true }), () => !a.registration && 'Enter the registration'), text('ICAO type', 'type', { placeholder: 'P28A', isCode: true }),
-                selectField('Engines', a.engine, [['SE', 'Single engine'], ['ME', 'Multi engine']], (v) => { a.engine = v; showPicture(); }),
-                text('Flight plan equipment', 'equipment', { placeholder: 'VY/S', isCode: true }))),
-            h('section', { class: 'card' }, h('h2', {}, 'Units of the flight manual'),
+                !isShort && selectField('Engines', a.engine, [['SE', 'Single engine'], ['ME', 'Multi engine']], (v) => { a.engine = v; showPicture(); }),
+                !isShort && text('Flight plan equipment', 'equipment', { placeholder: 'VY/S', isCode: true }))),
+            h('section', { class: 'card', 'data-more': '' }, h('h2', {}, 'Units of the flight manual'),
                 createUnitsForm({ isAircraft: true, note: 'Choose them first, then enter the numbers as they are printed. Numbers already entered are converted.' })),
             h('section', { class: 'card' }, h('h2', {}, 'Cruise and fuel'), h('div', { class: 'fields' },
                 measure('Cruise speed, true', 'tas', 'speed'), measure('Fuel flow', 'fuelFlow', 'flow'), measure('Usable fuel', 'usableFuel', 'fuel'),
-                measure('Taxi and climb fuel', 'taxiFuel', 'fuel'), number('Remind to check fuel every', 'fuelReminder', 'min')),
+                !isShort && [measure('Taxi and climb fuel', 'taxiFuel', 'fuel'), number('Remind to check fuel every', 'fuelReminder', 'min')]),
                 !isShort && h('h3', {}, 'Power settings'),
                 !isShort && h('p', { class: 'secondary-text' }, 'From the performance table, at two or more altitudes. They replace the two fixed values above.'),
                 !isShort && createRows(a.powerSettings, () => ({ altitude: null, tas: null, flow: null }), 'Add power setting', 'entry', row => [
@@ -94,7 +94,7 @@ export function createAircraftForm(original, { isShort = false } = {}) {
                 h('div', { class: 'fields' },
                     number('Rate of climb', 'climbRate', 'ft/min'), measure('Climb speed', 'climbSpeed', 'speed'), measure('Fuel flow in the climb', 'climbFlow', 'flow'),
                     number('Rate of descent', 'descentRate', 'ft/min'), number('Glide ratio, 1 to', 'glideRatio', ''), measure('Best glide speed', 'glideSpeed', 'speed'))),
-            h('section', { class: 'card' }, h('h2', {}, 'Mass and balance'),
+            h('section', { class: 'card', 'data-more': '' }, h('h2', {}, 'Mass and balance'),
                 h('p', { class: 'secondary-text' }, 'From the current weighing report. All arms from the same reference point.'),
                 !isShort && createScanner((key, value) => { a[key] = value; redraw(); }),
                 h('div', { class: 'fields' },
@@ -111,7 +111,7 @@ export function createAircraftForm(original, { isShort = false } = {}) {
                 createRows(a.envelope, () => [null, null], 'Add corner', 'entry pair', corner => [
                     check(unitField('Arm', 'arm', corner[0], (v) => { corner[0] = v; }, { min: undefined }), () => corner[0] === null && corner[1] !== null && 'Enter the arm'),
                     check(unitField('Mass', 'mass', corner[1], (v) => { corner[1] = v; }), () => corner[1] === null && corner[0] !== null && 'Enter the mass')])),
-            h('section', { class: 'card' }, h('h2', {}, 'Take-off and landing'),
+            h('section', { class: 'card', 'data-more': '' }, h('h2', {}, 'Take-off and landing'),
                 h('p', { class: 'secondary-text' }, 'AFM distances over the 50 ft obstacle: maximum mass, sea level, 15 °C, no wind, hard dry runway.'),
                 h('div', { class: 'fields' }, measure('Take-off distance', 'takeoffDistance', 'length'), measure('Landing distance', 'landingDistance', 'length')),
                 !isShort && [
@@ -129,7 +129,7 @@ export function createAircraftForm(original, { isShort = false } = {}) {
             !isShort && h('section', { class: 'card' }, h('h2', {}, 'Price'),
                 h('div', { class: 'fields' }, number('Price per hour', 'hourPrice', options.currency),
                     selectField('Counted by', a.priceBasis || 'block', [['block', 'Block time'], ['air', 'Time in the air']], (v) => { a.priceBasis = v; }))),
-            h('section', { class: 'card' }, h('h2', {}, 'Drawing'),
+            h('section', { class: 'card', 'data-more': '' }, h('h2', {}, 'Drawing'),
                 h('p', { class: 'secondary-text' }, 'Comes from the ICAO type. Correct it if it doesn\'t fit.'),
                 h('div', { class: 'fields' },
                     look('Wing', 'wing', [['low', 'Low wing'], ['high', 'High wing'], ['bi', 'Biplane']]),
@@ -146,8 +146,13 @@ export function createAircraftForm(original, { isShort = false } = {}) {
                     }))])),
             !isShort && a.defects.length > 0 && h('section', { class: 'card' }, h('h2', {}, 'Defects'), a.defects.map(defect => h('label', { class: 'entry defect' },
                 h('span', {}, `${defect.date}: ${defect.text}`),
-                selectField('State', defect.resolved ? 'yes' : '', [['', 'Open'], ['yes', 'Repaired']], (v) => { defect.resolved = Boolean(v); })))) || ''
-        ].filter(Boolean));
+                selectField('State', defect.resolved ? 'yes' : '', [['', 'Open'], ['yes', 'Repaired']], (v) => { defect.resolved = Boolean(v); }))))
+        ].filter(Boolean);
+        // The setup only asks for what the first flight needs, the rest is folded away
+        const more = isShort ? all.filter(section => section.dataset.more !== undefined) : [];
+        const isOpen = root.querySelector('.more')?.open || false;
+        root.replaceChildren(...all.filter(section => !more.includes(section)),
+            ...(more.length ? [h('details', { class: 'more', open: isOpen }, h('summary', { class: 'card' }, 'More details, can wait'), more)] : []));
         showPicture();
     };
 
@@ -171,6 +176,8 @@ export function createAircraftForm(original, { isShort = false } = {}) {
             }
             const wrong = root.querySelectorAll('[aria-invalid="true"]');
             if (wrong.length) {
+                const folded = wrong[0].closest('details');
+                if (folded) folded.open = true;
                 wrong[0].scrollIntoView({ block: 'center' });
                 return { message: `Not saved. ${wrong.length === 1 ? 'One entry needs' : `${wrong.length} entries need`} to be corrected, marked in red.` };
             }

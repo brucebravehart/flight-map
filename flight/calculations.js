@@ -275,23 +275,27 @@ export function findOpenPoints(flight = app.flight) {
     const plan = computePlan(flight);
     const balance = computeBalance(flight, plan);
     const points = [];
-    const add = (phase, text, isSerious = false, key = text) => points.push({ phase, text, isSerious, key, isTask: false });
-    const task = (phase, text, isSerious = false) => points.push({ phase, text, isSerious, key: text, isTask: true });
+    // place: where it is solved, see showPlace() in tasks.js. Every task needs one.
+    const add = (phase, text, isSerious = false, key = text, place = null) => points.push({ phase, text, isSerious, key, place, isTask: false });
+    const task = (phase, text, place, isSerious = false) => points.push({ phase, text, isSerious, key: text, place, isTask: true });
 
-    if (flight.route.length < 2) task('plan', 'Plan the route');
-    if (!aircraft) task('plan', 'Choose an aircraft');
-    else if (!getCruise(aircraft, flight.altitude).tas) task('plan', 'Enter the cruise speed of the aircraft');
-    else if (!plan.minutes && flight.route.length > 1) task('plan', plan.legs.some(l => l.distance < 0.1) ? 'Enter the time in the air' : 'The wind is too strong to fly this route');
-    if (flight.route.length > 1 && flight.checks.phases !== getRouteKey(flight)) task('plan', 'Check the flight phases');
-    if (Date.parse(flight.offBlock) < Date.now() - 3600000) task('plan', 'The off-block time has passed');
+    if (flight.route.length < 2) task('plan', 'Plan the route', 'route');
+    if (!aircraft) task('plan', 'Choose an aircraft', 'aircraft');
+    else if (!getCruise(aircraft, flight.altitude).tas) task('plan', 'Enter the cruise speed of the aircraft', 'aircraft-data');
+    else if (!plan.minutes && flight.route.length > 1) {
+        if (plan.legs.some(l => l.distance < 0.1)) task('plan', 'Enter the time in the air', 'route');
+        else task('plan', 'The wind is too strong to fly this route', 'offBlock');
+    }
+    if (flight.route.length > 1 && flight.checks.phases !== getRouteKey(flight)) task('plan', 'Check the flight phases', 'phases');
+    if (Date.parse(flight.offBlock) < Date.now() - 3600000) task('plan', 'The off-block time has passed', 'offBlock');
     if (plan.minutes && !plan.hasWind) add('plan', 'Times are calculated without wind');
-    if (flight.route.length > 1 && !flight.alternate) add('plan', 'No alternate airfield chosen');
+    if (flight.route.length > 1 && !flight.alternate) add('plan', 'No alternate airfield chosen', false, undefined, 'alternate');
     const unknownAirspaces = describeUnknownAirspaces(flight);
     if (unknownAirspaces) add('plan', unknownAirspaces, true);
     const ground = flight.highestGround?.key === getRouteKey(flight) ? flight.highestGround.value : null;
     if (ground !== null && flight.altitude < ground + 1000) {
         const height = flight.altitude - ground;
-        add('plan', height < 0 ? `Planned altitude is below the terrain (${format('altitude', ground, { step: 100, round: Math.ceil })})` : `Only ${format('altitude', height, { step: 100, round: Math.floor })} above the highest ground`, true);
+        add('plan', height < 0 ? `Planned altitude is below the terrain (${format('altitude', ground, { step: 100, round: Math.ceil })})` : `Only ${format('altitude', height, { step: 100, round: Math.floor })} above the highest ground`, true, undefined, 'altitude');
     }
     if (flight.route.length > 2) {
         const { at, limits } = getAltitudeProfile(flight);
@@ -313,52 +317,52 @@ export function findOpenPoints(flight = app.flight) {
     }
 
     const age = flight.briefing ? (Date.now() - Date.parse(flight.briefing.loaded)) / 3600000 : null;
-    if (age === null) add('brief', 'Weather not loaded, checked elsewhere?');
-    else if (age > 3) add('brief', `Weather is ${Math.round(age)} hours old`, false, `old-${flight.briefing.loaded}`);
+    if (age === null) add('brief', 'Weather not loaded, checked elsewhere?', false, undefined, 'weather');
+    else if (age > 3) add('brief', `Weather is ${Math.round(age)} hours old`, false, `old-${flight.briefing.loaded}`, 'weather');
     for (const issue of flight.briefing ? describeWeatherIssues(flight.briefing) : []) add('brief', issue);
     for (const { id, name } of OFFICIAL_CHECKS) {
         const checked = flight.checks[id];
-        if (!checked) task('brief', `Check ${name}`);
-        else if (Math.abs(day - Date.parse(checked)) > 12 * 3600000) add('brief', `${name} checked more than 12 hours before the flight`, false, `${id}-${checked}`);
+        if (!checked) task('brief', `Check ${name}`, `check-${id}`);
+        else if (Math.abs(day - Date.parse(checked)) > 12 * 3600000) add('brief', `${name} checked more than 12 hours before the flight`, false, `${id}-${checked}`, `check-${id}`);
     }
 
-    if (flight.fuelOnBoard === null) task('preflight', 'Enter the fuel on board');
-    else if (plan.fuel?.margin < 0) task('preflight', `${format('fuel', -plan.fuel.margin, { round: Math.ceil })} of fuel are missing`, true);
-    if (aircraft?.usableFuel && flight.fuelOnBoard > aircraft.usableFuel) task('preflight', 'More fuel entered than the tanks hold', true);
+    if (flight.fuelOnBoard === null) task('preflight', 'Enter the fuel on board', 'fuel');
+    else if (plan.fuel?.margin < 0) task('preflight', `${format('fuel', -plan.fuel.margin, { round: Math.ceil })} of fuel are missing`, 'fuel', true);
+    if (aircraft?.usableFuel && flight.fuelOnBoard > aircraft.usableFuel) task('preflight', 'More fuel entered than the tanks hold', 'fuel', true);
     if (aircraft && flight.fuelOnBoard !== null) {
-        if (!balance) add('preflight', 'Mass and balance data of the aircraft is missing, calculated on paper?');
+        if (!balance) add('preflight', 'Mass and balance data of the aircraft is missing, calculated on paper?', false, undefined, 'aircraft-data');
         else {
-            if (!balance.hasLoad) task('preflight', 'Enter the load, at least the pilot');
-            if (aircraft.mtom && balance.takeoff.mass > aircraft.mtom) task('preflight', `${format('mass', balance.takeoff.mass - aircraft.mtom, { round: Math.ceil })} too heavy for take-off`, true);
-            if (balance.overloaded.length) task('preflight', `Too much load: ${balance.overloaded.map(s => s.name).join(', ')}`, true);
+            if (!balance.hasLoad) task('preflight', 'Enter the load, at least the pilot', 'load');
+            if (aircraft.mtom && balance.takeoff.mass > aircraft.mtom) task('preflight', `${format('mass', balance.takeoff.mass - aircraft.mtom, { round: Math.ceil })} too heavy for take-off`, 'load', true);
+            if (balance.overloaded.length) task('preflight', `Too much load: ${balance.overloaded.map(s => s.name).join(', ')}`, 'load', true);
             const states = [balance.takeoff, balance.landing, balance.zeroFuel].filter(Boolean);
-            if (states.some(s => s.isInside === false)) task('preflight', 'Center of gravity or mass outside the limits', true);
-            else if (states[0].isInside === null) add('preflight', 'Center of gravity can\'t be checked, the aircraft has no envelope');
+            if (states.some(s => s.isInside === false)) task('preflight', 'Center of gravity or mass outside the limits', 'balance', true);
+            else if (states[0].isInside === null) add('preflight', 'Center of gravity can\'t be checked, the aircraft has no envelope', false, undefined, 'aircraft-data');
         }
     }
     for (const which of ['departure', 'destination']) {
         const r = computeRunway(which, flight);
         if (r?.needed && r.available && r.needed > r.available.length) {
-            add('preflight', `${r.field.ident}: runway may be too short (${format('length', r.needed, { round: Math.ceil })} needed, ${format('length', r.available.length, { round: Math.floor })} available)`, true);
+            add('preflight', `${r.field.ident}: runway may be too short (${format('length', r.needed, { round: Math.ceil })} needed, ${format('length', r.available.length, { round: Math.floor })} available)`, true, undefined, 'runways');
         }
     }
     for (const [text, isSerious] of findMaintenance(aircraft, day)) add('preflight', text, isSerious);
     for (const defect of (aircraft?.defects || []).filter(d => !d.resolved)) add('preflight', `Open defect: ${defect.text}`, true);
     for (const [key, name] of [['ratingValid', 'Class rating'], ['medicalValid', 'Medical']]) {
-        if (!pilot[key]) add('preflight', `${name}: expiry date not entered`);
-        else if (Date.parse(pilot[key]) + DAY < day) task('preflight', `${name} expired`, true);
+        if (!pilot[key]) add('preflight', `${name}: expiry date not entered`, false, undefined, 'pilot');
+        else if (Date.parse(pilot[key]) + DAY < day) task('preflight', `${name} expired`, 'pilot', true);
         else if (Date.parse(pilot[key]) - day < 30 * DAY) add('preflight', `${name} expires on ${pilot[key]}`);
     }
     if (flight.persons > 1 && countRecentLandings(day) < 3) add('preflight', `Passengers: only ${countRecentLandings(day)} of 3 landings in 90 days in the logbook`, true);
-    if (!flight.checks.fit) task('preflight', 'Confirm that you are fit to fly');
+    if (!flight.checks.fit) task('preflight', 'Confirm that you are fit to fly', 'fit');
     return points.sort((a, b) => b.isSerious - a.isSerious);
 }
 
 export const OFFICIAL_CHECKS = [
-    { id: 'notam', name: 'NOTAM', url: 'https://notams.aim.faa.gov/notamSearch' },
-    { id: 'dabs', name: 'DABS', url: 'https://www.skybriefing.com/o/dabs?today', label: 'Open today\'s' },
-    { id: 'weather', name: 'Aviation weather (GAFOR, SIGMET)' },
-    { id: 'airfields', name: 'Airfield information (AIP, opening hours, PPR)' }
+    { id: 'notam', name: 'NOTAM', hint: 'Current notices: closed runways, new obstacles, active areas', url: 'https://notams.aim.faa.gov/notamSearch' },
+    { id: 'dabs', name: 'DABS', hint: 'Daily map of the restricted and danger areas in Switzerland', url: 'https://www.skybriefing.com/o/dabs?today', label: 'Open today\'s' },
+    { id: 'weather', name: 'Aviation weather (GAFOR, SIGMET)', hint: 'Official forecast for the flight routes, and weather warnings. Free account at skybriefing.', url: 'https://www.skybriefing.com/' },
+    { id: 'airfields', name: 'Airfield information (AIP, opening hours, PPR)', hint: 'Is it open, and do you have to ask before you come (PPR)? The websites are with the airfields further down.' }
 ];
 
 /**

@@ -7,7 +7,6 @@ import { computePlan } from './calculations.js';
 import { app, events, getAircraft, getFlights, getRouteName, getStage, STAGES } from './context.js';
 import { getCurrentPhase, getPhase } from './phases.js';
 import { options } from './../options.js';
-import { createDataCard } from './plan.js';
 import { renderLogbook } from './log.js';
 import { getDebriefTasks, getPoints } from './tasks.js';
 import { formatClock, formatDuration } from './nav.js';
@@ -25,7 +24,8 @@ export async function renderFlights(root, signal) {
     const content = h('div', { class: `stack ${tab === 'flights' ? 'flight-list' : ''}` });
     const tabs = h('div', { class: 'segmented', role: 'group' }, [['flights', 'Flights'], ['logbook', 'Logbook']].map(([id, name]) =>
         h('button', { type: 'button', 'aria-pressed': String(tab === id), onclick: () => { tab = id; app.showList(); } }, name)));
-    root.append(h('div', { class: 'list-tools' }, tabs, button('New flight', { className: 'primary', iconName: 'plus', onClick: () => app.newFlight() })), content);
+    const create = button('New flight', { className: 'primary', iconName: 'plus', onClick: () => app.newFlight() });
+    root.append(h('div', { class: 'list-tools' }, tabs, create), content);
     if (tab === 'logbook') return renderLogbook(content, signal);
 
     const flights = await getFlights();
@@ -36,13 +36,35 @@ export async function renderFlights(root, signal) {
         list.length ? h('div', { class: 'flight-rows' }, list.map(createRow)) : h('p', { class: 'secondary-text' }, hint));
     // The download card goes away once the data is there
     if (app.fields.isEmpty) events.addEventListener('data', () => app.showList(), { signal, once: true });
+    const isNew = app.fields.isEmpty || !app.aircraft.length || !(flights.length || app.logbook.length);
+    create.hidden = isNew && !flights.length; // The first steps have this button too
     content.append(...[
-        app.fields.isEmpty && createDataCard(),
+        isNew && createStartCard(flights),
         createBackupReminder(flights),
         group('Flying now', at(['fly'])),
         group('To debrief', at(['log']).sort((a, b) => b.created.localeCompare(a.created))),
-        group('Planned', planned, 'No planned flights. Tap New flight, or an airfield on the map.')
+        group('Planned', planned, !isNew && 'No planned flights. Tap New flight, or an airfield on the map.')
     ].filter(Boolean));
+}
+
+// The first steps, until there is data, an aircraft and a flight
+function createStartCard(flights) {
+    const goToSetup = (step) => () => {
+        localStorage.setItem('flighttrack_setup_step', step);
+        window.location.href = './setup/';
+    };
+    const steps = [
+        ['Airfields and airspaces', 'Download them once, about 35 MB', !app.fields.isEmpty, 'Download', goToSetup(1)],
+        ['Your aircraft', 'Registration, speed and fuel are enough to begin', app.aircraft.length > 0, 'Add', goToSetup(4)],
+        ['Your first flight', 'Plan any route. You can fly it in the simulator before a real one', flights.length > 0, 'New flight', () => app.newFlight()]
+    ];
+    const next = steps.findIndex(([, , isDone]) => !isDone);
+    return h('div', { class: 'card start-card' }, h('h3', {}, 'First steps'),
+        h('ol', {}, steps.map(([name, text, isDone, label, onClick], i) => h('li', { class: isDone ? 'done' : '' },
+            h('i', { 'aria-hidden': 'true' }, isDone ? '✓' : String(i + 1)),
+            h('span', { class: 'grow' }, h('b', {}, name), h('small', { class: 'secondary-text' }, isDone ? 'Done' : text)),
+            !isDone && button(label, { className: i === next ? 'primary' : '', onClick })))),
+        h('a', { class: 'btn quiet', href: './tutorial/' }, 'How the app works'));
 }
 
 // Only when there is something to lose

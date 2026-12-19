@@ -14,14 +14,14 @@ import { format, formatNumber, toUnit, unitField, unitOf } from './../units.js';
 export function renderPreflight(root, signal) {
     const { flight } = app;
     const aircraft = getAircraft();
-    const balance = h('div');
-    const runways = h('div');
+    const balance = h('div', { 'data-place': 'balance' });
+    const runways = h('div', { 'data-place': 'runways' });
 
-    const loading = h('div', { class: 'card', id: 'loading' });
+    const loading = h('div', { class: 'card', id: 'loading', 'data-place': 'load' });
     const renderLoading = () => loading.replaceChildren(
         h('h3', {}, 'Fuel and load'),
         h('div', { class: 'fields' },
-            unitField('Fuel on board', 'fuel', flight.fuelOnBoard, v => updateFlight({ fuelOnBoard: v })),
+            unitField('Fuel on board', 'fuel', flight.fuelOnBoard, v => updateFlight({ fuelOnBoard: v }), { 'data-place': 'fuel' }),
             field('Persons on board', flight.persons, v => updateFlight({ persons: Math.max(1, v || 1) }), { type: 'number', step: 1, min: 1 }),
             (aircraft?.stations || []).map((station, i) => unitField(station.name, 'mass', flight.loads[i],
                 v => updateFlight({ loads: { ...flight.loads, [i]: v } }), { note: station.max ? `, max. ${formatNumber('mass', station.max, { round: Math.floor })}` : '' }))),
@@ -35,7 +35,7 @@ export function renderPreflight(root, signal) {
             h('h3', {}, 'Pilot'),
             h('p', { class: 'secondary-text' }, 'Illness, medication, stress, alcohol, fatigue, eating: is everything fine?'),
             h('label', { class: 'check-line' }, h('input', {
-                type: 'checkbox', class: 'tick', checked: Boolean(flight.checks.fit),
+                type: 'checkbox', class: 'tick', 'data-place': 'fit', checked: Boolean(flight.checks.fit),
                 onchange: e => updateFlight({ checks: { ...flight.checks, fit: e.target.checked ? new Date().toISOString() : null } })
             }), h('span', {}, 'I am fit to fly'))),
         createChecklists(getGroundChecklists(flight).map(list => list.index))
@@ -108,7 +108,7 @@ function createRunwayCard() {
             h('p', {}, r.densityAltitude === null ? 'Load the weather to get the density altitude.'
                 : `Density altitude ${format('altitude', r.densityAltitude, { step: 10 })} (${r.temperature} °C, QNH ${r.qnh})`),
             h('p', { class: r.headwind < -0.5 ? 'caution-text' : '' }, describeWind()),
-            h('p', { class: isShort ? 'error-text' : '' }, r.needed ? `Needed about ${format('length', r.needed)}` : 'Enter the AFM distances of the aircraft.',
+            h('p', { class: isShort ? 'error-text' : '' }, r.needed ? `Needed about ${format('length', r.needed)}` : 'The distance you need is unknown, enter the take-off and landing distances of the aircraft',
                 available && `, available ${format('length', available.length)} ${available.isDeclared ? `(${name})` : '(whole runway)'}`),
             available && !available.isDeclared && h('p', { class: 'small secondary-text' }, `The ${name} isn't known, it can be shorter. Check the AIP.${app.fields.distances.length ? '' : ' Many are in the areas and points of the settings, update them there.'}`)));
     }
@@ -150,7 +150,7 @@ export function createChecklists(only = null, isOpen = false) {
             }
         });
         update();
-        card.append(h('details', { open: isOpen }, h('summary', {}, list.name, count), boxes, reset));
+        card.append(h('details', { open: isOpen, 'data-place': `checklist-${l}` }, h('summary', {}, list.name, count), boxes, reset));
     });
     return card;
 }

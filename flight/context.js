@@ -47,7 +47,8 @@ export const app = {
 };
 
 export const STAGES = [
-    { id: 'plan', name: 'Plan' }, { id: 'brief', name: 'Brief' }, { id: 'preflight', name: 'Preflight' }, { id: 'fly', name: 'Fly' }, { id: 'log', name: 'Debrief' }
+    { id: 'plan', name: 'Plan', about: 'route, altitude and fuel' }, { id: 'brief', name: 'Brief', about: 'weather and official information' },
+    { id: 'preflight', name: 'Preflight', about: 'aircraft, load and you' }, { id: 'fly', name: 'Fly' }, { id: 'log', name: 'Debrief', about: 'times, review and logbook' }
 ];
 
 // 'flight' after every change of a flight, 'data' after airfields or airspaces were loaded, 'charts' when the list of

@@ -12,6 +12,11 @@
 .save-bar > p { flex: 1 1 100%; }
 .save-bar > p:empty { display: none; }
 
+.more { margin-top: 12px; }
+.more > summary { display: flex; align-items: center; justify-content: space-between; min-height: 56px; font-weight: 600; cursor: pointer; }
+.more > summary::after { content: '+'; color: var(--accent); font-size: 24px; line-height: 1; }
+.more[open] > summary::after { content: '–'; }
+
 .colors { display: flex; flex-wrap: wrap; gap: 4px; }
 .colors button { width: var(--tap); height: var(--tap); padding: 0; border: 8px solid var(--surface); border-radius: 50%; background: var(--color); cursor: pointer; }
 .colors button[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--surface), 0 0 0 2px var(--text); }
