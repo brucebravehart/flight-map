@@ -132,7 +132,7 @@ test('shapes for the 3D view', () => {
     addAirspace(solids, lines, notched, () => 500, () => 1500, [1, 0, 0]);
     const heights = solids.data.filter((_, i) => i % 7 === 2);
     equal([Math.min(...heights), Math.max(...heights)], [500, 1500], 'from the lower to the upper limit');
-    equal([solids.data.length % 21, lines.data.length % 84], [0, 0], 'complete triangles');
+    equal([solids.data.length % 21, lines.data.length % 90], [0, 0], 'complete triangles');
 });
 
 test('runway of an airfield sheet', () => {

@@ -1,5 +1,6 @@
 import { getChartCorners } from './chartGeometry.js';
 import { fillTemplate, getOfficialUrl, getSwissMapUrl, OFFICIAL_CHARTS, SWISS_MAPS } from './flight/tiles.js';
+import { addShade } from './flight/shade.js';
 import { loadPdfJs } from './pdf.js';
 import { chartTitle } from './ui.js';
 
@@ -51,6 +52,7 @@ export class MapManager {
         // The normal map has no charts on it. They are switched on by hand or by the phase of the flight, and never remembered.
         this.extras = { icao: false, glider: false, topo: false, aerial: false };
         for (const [name, isOn] of Object.entries(REMEMBERED)) this.extras[name] = this.layers.extras[name] ?? isOn;
+        this.phaseExtras = new Set(); // Official charts that the phase has switched on
         this.visibleCharts = new Set(chartToShow ? [chartToShow] : []);
         this.data = {}; // Latest data of the flight layers, also before the map is ready
         this.charts = [];
@@ -83,6 +85,7 @@ export class MapManager {
         this.map.once('style.load', () => {
             events.onMapStatus('ready');
             this.isReady = true;
+            addShade(this.map); // Belongs to the base map, so it disappears with it
             this.baseLayers = this.map.getStyle().layers.filter(l => l.layout?.visibility !== 'none').map(l => l.id);
             this._addFlightLayers();
             this._addAccuracyLayer();
@@ -393,6 +396,7 @@ export class MapManager {
     }
 
     setExtra(name, visible) {
+        this.phaseExtras.delete(name);
         this.extras[name] = visible;
         this._saveLayers({ extras: this.extras });
         const show = (id, isShown) => this.map.getLayer(id) && this.map.setLayoutProperty(id, 'visibility', isShown ? 'visible' : 'none');
@@ -546,6 +550,13 @@ export class MapManager {
         });
     }
 
+    // In the 3D view the route is drawn in the air. On the ground only its trace stays, the names are up there too.
+    liftRoute(isLifted) {
+        for (const id of ['route-casing', 'waypoint-labels']) this.map.setLayoutProperty(id, 'visibility', isLifted ? 'none' : 'visible');
+        this.map.setPaintProperty('route', 'line-width', isLifted ? 2 : 4);
+        this.map.setPaintProperty('route', 'line-opacity', isLifted ? 0.45 : 1);
+    }
+
     setAirfields(geoJson) {
         this._setData('airfields', geoJson);
     }
@@ -646,9 +657,15 @@ export class MapManager {
 
     /**
      * Shows exactly these charts, for a phase of the flight. Without them it is the normal map again.
+     * An official chart that the pilot has switched on by hand stays.
      */
     setCharts({ icao = false, glider = false, charts = [] } = {}) {
-        for (const [name, isOn] of Object.entries({ icao, glider })) if (this.extras[name] !== isOn) this.setExtra(name, isOn);
+        for (const [name, isOn] of Object.entries({ icao, glider })) {
+            if (isOn && !this.extras[name]) {
+                this.setExtra(name, true);
+                this.phaseExtras.add(name);
+            } else if (!isOn && this.phaseExtras.has(name)) this.setExtra(name, false);
+        }
         const ids = new Set([...this.visibleCharts, ...charts]);
         for (const id of ids) {
             if (this.isChartVisible(id) !== charts.includes(id)) this.setChartVisible(id, charts.includes(id)).catch(err => console.error(err));

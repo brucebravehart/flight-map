@@ -5,11 +5,12 @@ import { destination, FEET, samplePath } from './nav.js';
 
 const URL_BASE = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium';
 export const TERRAIN_ZOOM = 10; // About 100 m per pixel in the Alps
+export const TERRAIN_MIN_ZOOM = 7; // Only for the shading of the map
 const SIZE = 256;
 const MAX_TILES = 150; // 128 kB each, enough for the surroundings of a long route
 const tiles = new Map(); // "x/y" -> Promise of the heights in feet, null if not available
 
-export const terrainUrl = (x, y) => `${URL_BASE}/${TERRAIN_ZOOM}/${x}/${y}.png`;
+export const terrainUrl = (x, y, zoom = TERRAIN_ZOOM) => `${URL_BASE}/${zoom}/${x}/${y}.png`;
 
 function getTile(x, y) {
     const key = `${x}/${y}`;

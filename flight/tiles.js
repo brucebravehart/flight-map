@@ -1,7 +1,7 @@
 // Addresses of the map tiles, and loading them in advance. The service worker stores every tile it loads.
 
 import { toMercator } from './../chartGeometry.js';
-import { TERRAIN_ZOOM, terrainUrl } from './terrain.js';
+import { TERRAIN_MIN_ZOOM, TERRAIN_ZOOM, terrainUrl } from './terrain.js';
 
 const PARALLEL = 6;
 // Official charts as map tiles, free to use with the source named
@@ -46,7 +46,8 @@ export function getTileUrls({ way, ends, width }, base, charts) {
     for (const chart of charts) {
         for (let zoom = 7; zoom <= 12; zoom++) add(way, zoom, width, chart);
     }
-    add(way, TERRAIN_ZOOM, width, (zoom, x, y) => terrainUrl(x, y));
+    // Heights for the warnings, and for the shading of the map
+    for (let zoom = TERRAIN_MIN_ZOOM; zoom <= TERRAIN_ZOOM; zoom++) add(way, zoom, width, (z, x, y) => terrainUrl(x, y, z));
     return [...urls];
 }
 

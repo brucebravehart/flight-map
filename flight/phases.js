@@ -138,7 +138,7 @@ export function getPhaseSetup(flight, id) {
         waypoint, field,
         frequencies: own.frequencies ?? (field ? suggestFrequencies(field, phase.types) : phase.end ? [] : suggestAlongRoute(flight)),
         charts: own.charts ?? (waypoint ? suggestCharts(waypoint) : []),
-        icao: own.icao ?? true,
+        icao: own.icao ?? false,
         glider: own.glider ?? false,
         notes: own.notes ?? '',
         checklist: own.checklist ?? lists.findIndex(l => phase.checklist.test(l.name))

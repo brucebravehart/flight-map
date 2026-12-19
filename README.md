@@ -21,7 +21,7 @@ This is both a website and Progressive Web-App (PWA) to plan and execute flights
 - Mass and balance, take-off and landing distances with wind, usable runway length (TORA, LDA) and the factors of the flight manual, checklists, list of open points
 - Documents, passengers with a briefing card, reminders for maintenance and insurance
 - Next waypoint, direct-to, nearest airfields, warnings for airspace, terrain, obstacles and runways, also spoken
-- Emergency page, prepared radio calls, traffic circuit, glide range, 3D view that can be turned and moved freely or follows the aircraft from behind, with the route as gates at the planned altitude, and airspaces and obstacles at their real height
+- Emergency page, prepared radio calls, traffic circuit, glide range, 3D view that can be turned and moved freely or follows the aircraft from behind, with the route at the planned altitude, dashed lines from its waypoints to the ground, gates to fly through, and airspaces and obstacles at their real height
 - UTC clock with a stopwatch on the map
 - Night colors, and a simple mode with fewer and larger buttons
 - Guided from the first start: first steps, the five stages of a flight at the top, and a button at every open point that leads to the place to solve it
@@ -51,6 +51,7 @@ In flight the app only works when something changes. Keep it that way when addin
 
 - The map is only drawn again when it has to. The aircraft is a marker on top of it, and the map follows in steps.
 - Below the ICAO chart the base map is switched off while the chart covers it completely.
+- The shading of the mountains is calculated once for each map tile, beside the app, and then drawn as a finished picture.
 - GPS: no permanent timers. On the ground it pauses after two minutes without moving, except during a flight.
 - The screen only stays on during a flight or while the aircraft moves.
 - Use `update()` of `ui.js` for values that are often the same, and `perFrame()` for dragging and writing.

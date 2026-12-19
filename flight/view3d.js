@@ -2,7 +2,7 @@
 // Drawing it needs much more power than the flat map, so it only runs when the pilot switches it on.
 
 import { describeAirspace, isActive, toAltitude } from './airspaces.js';
-import { app, getAircraft, getField } from './context.js';
+import { app, events, getAircraft, getField } from './context.js';
 import { addAirspace, createAircraftMesh, Lines, Solids, toColor } from './mesh.js';
 import { bearing, destination, distance, FEET, isInside, samplePath, turn } from './nav.js';
 import { loadObstacles } from './obstacles.js';
@@ -10,10 +10,13 @@ import { getLimits, getPlannedAltitude } from './performance.js';
 import { Scene3d } from './scene3d.js';
 import { getElevation } from './terrain.js';
 import { AIRSPACE_COLORS } from './../mapManager.js';
+import { toMercator } from './../chartGeometry.js';
 import { h } from './../ui.js';
+import { format, onUnitsChange } from './../units.js';
 
 const TERRAIN = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
 const METERS = 1852; // per NM
+const ROUTE_STEP = 0.5; // NM, short enough for climbs and descents
 const GATE_STEP = 0.5; // NM
 const GATE_RANGE = 10; // NM ahead of the aircraft
 const GATE = { width: 320, height: 110 }; // m
@@ -33,6 +36,8 @@ let labels = null; // Element with the names of the airspaces
 let shown = null; // Position that is drawn now: { lng, lat, altitude (m), direction }
 let movement = null; // Between two positions: { from, to, start, duration }
 let frame = null;
+let way3d = { key: null, labels: [] }; // The route in the air
+let spaceLabels = [];
 let surroundings = null; // { key, position, rings } for obstacles and airspaces
 let isBuilding = false;
 let isHeld = false; // A finger is on the map, the camera has to wait for what it does
@@ -62,14 +67,20 @@ export async function set3d(wanted) {
             });
             map.on('moveend', () => { if (isOn && !app.map.following) timer ??= setTimeout(showPlace, 250); });
             setupGestures(map.getCanvasContainer());
+            const redraw = () => { if (isOn) buildRoute().catch(err => console.error(err)); };
+            for (const name of ['flight', 'data']) events.addEventListener(name, redraw);
+            onUnitsChange(redraw);
         }
         isPlaced = isHeld = false;
         map.setMaxPitch(85);
         map.addLayer(scene);
         map.setTerrain({ source: 'view3d-terrain', exaggeration: 1 });
         surroundings = shown = movement = null;
+        way3d = { key: null, labels: [] };
+        spaceLabels = [];
         const wasFollowing = app.map.following;
         app.map.set3d(true, changeDistance);
+        buildRoute().catch(err => console.error(err));
         if (!wasFollowing || !app.gps?.fix) {
             isPlaced = true;
             map.jumpTo({ pitch: 60, zoom: Math.max(map.getZoom(), 10) });
@@ -83,6 +94,7 @@ export async function set3d(wanted) {
         map.setTerrain(null);
         labels.replaceChildren();
         app.map.set3d(false);
+        app.map.liftRoute(false);
         map.setMaxPitch(60);
     }
 }
@@ -318,10 +330,94 @@ async function showPlace() {
     }
 }
 
+// Meters of the map projection, so that also what is far away stands at its place
 const toLocal = (origin) => {
-    const [x, y] = [METERS * 60 * Math.cos(origin.lat * RAD), METERS * 60];
-    return ({ lng, lat }) => [(lng - origin.lng) * x, (origin.lat - lat) * y];
+    const [x, y] = toMercator([origin.lng, origin.lat]);
+    const meters = 2 * Math.PI * 6371008.8 * Math.cos(origin.lat * RAD);
+    return ({ lng, lat }) => {
+        const p = toMercator([lng, lat]);
+        return [(p[0] - x) * meters, (p[1] - y) * meters];
+    };
 };
+
+/**
+ * Planned altitude on a way of getWay()
+ * @returns {Function} (NM from its beginning) => ft
+ */
+function getWayAltitude(flight, { points, flown, end }) {
+    const total = samplePath(points, 100).at(-1).d;
+    const aircraft = getAircraft(flight);
+    const way = { from: getField(flight.route[0])?.elevation ?? null, to: getField(end)?.elevation ?? null, limits: getLimits(flight.route) };
+    return d => getPlannedAltitude(aircraft, flight.altitude, { ...way, flown: flown + d, left: total - d });
+}
+
+/**
+ * The whole route at its planned altitude, with a dashed line from each waypoint down to the ground. It only changes
+ * with the plan, not while the aircraft moves.
+ */
+async function buildRoute() {
+    const { flight } = app;
+    const route = flight?.route || [];
+    const length = route.slice(1).reduce((sum, w, i) => sum + distance(route[i], w), 0);
+    const isLifted = Boolean(flight?.altitude) && length > 0.5;
+    const isFlown = isLifted && flight === app.active;
+    const { direct = null, activeLeg } = flight || {};
+    const key = JSON.stringify(isLifted && [route, flight.altitude, direct, isFlown && activeLeg, getAircraft(flight), [route[0], route.at(-1), direct?.to].map(w => w && getField(w)?.elevation), format('altitude', 1000)]);
+    if (key === way3d.key) return;
+    const current = way3d = { key, labels: way3d.labels };
+    app.map.liftRoute(isLifted);
+    const lines = new Lines();
+    const places = [];
+    if (isLifted) {
+        const blue = toColor('#1466c9');
+        const magenta = toColor('#c2187a');
+        const white = toColor('#ffffff', 0.85);
+        const local = toLocal(route[0]);
+        const getColor = (leg) => (isFlown && !direct && leg === activeLeg ? magenta : blue);
+        const draw = (points, altitude, color) => {
+            const corners = samplePath(points, ROUTE_STEP).map(p => ({ ...p, at: [...local(p), altitude(p.d) / FEET] }));
+            // The light edge first, so it never covers the line
+            for (const [getLine, width] of [[() => white, 7], [color, 4]]) corners.slice(1).forEach((p, i) => lines.add(corners[i].at, p.at, getLine(corners[i].leg + 1), width));
+        };
+        const whole = { points: route, flown: 0, end: route.at(-1) };
+        const altitude = getWayAltitude(flight, whole);
+        draw(route, altitude, getColor);
+        let d = 0;
+        route.forEach((w, i) => {
+            if (i) d += distance(route[i - 1], w);
+            places.push({ ...w, feet: altitude(d), color: getColor(i) });
+        });
+        if (direct) {
+            const way = getWay(flight);
+            const onWay = getWayAltitude(flight, way);
+            draw([direct.from, direct.to], onWay, () => magenta);
+            places.unshift({ ...direct.to, feet: onWay(distance(direct.from, direct.to)), color: magenta });
+        }
+        const grounds = await Promise.all(places.map(getElevation));
+        if (!isOn || current !== way3d) return; // The plan has changed meanwhile
+        places.forEach((place, i) => {
+            const [x, y] = local(place);
+            // Without the height of the ground it ends at sea level, the terrain covers the rest
+            const ground = grounds[i] === null ? 0 : grounds[i] / FEET - 20;
+            const top = place.feet / FEET;
+            if (top <= ground) return;
+            lines.add([x, y, ground], [x, y, top], white, 5, 0, true);
+            lines.add([x, y, ground], [x, y, top], place.color, 2.5, 0, true);
+        });
+    }
+    scene.set('route', lines.data, route[0] || { lng: 0, lat: 0 }, { isLine: true, isTransparent: true });
+    current.labels = places.map((place) => {
+        const element = h('span', { class: 'space-label way-label', hidden: true }, `${place.label || place.name}\n${format('altitude', Math.round(place.feet / 10) * 10)}`);
+        element.place = { lng: place.lng, lat: place.lat, altitude: place.feet / FEET };
+        return element;
+    });
+    showLabels();
+}
+
+function showLabels() {
+    labels.replaceChildren(...way3d.labels, ...spaceLabels);
+    app.map.map.triggerRepaint();
+}
 
 // Frames to fly through at the planned altitude. They stand still at fixed places of the route.
 function buildGates(fix) {
@@ -333,14 +429,14 @@ function buildGates(fix) {
         const color = toColor('#d81b80');
         const white = toColor('#ffffff', 0.75);
         const local = toLocal(fix);
-        const { points, flown, end } = way;
+        const { points } = way;
+        const getAltitude = getWayAltitude(current, way);
         const total = samplePath(points, 100).at(-1).d;
         // How far the aircraft is along the current leg
         const along = Math.max(0, distance(points[0], fix) * Math.cos(turn(bearing(points[0], points[1]), bearing(points[0], fix)) * RAD));
-        const elevations = { from: getField(current.route[0])?.elevation ?? null, to: getField(end)?.elevation ?? null, limits: getLimits(current.route) };
         for (let d = Math.max(GATE_STEP, Math.ceil((along - 0.3) / GATE_STEP) * GATE_STEP); d < Math.min(total, along + GATE_RANGE); d += GATE_STEP) {
             const p = pointOn(points, d);
-            const altitude = getPlannedAltitude(getAircraft(current), current.altitude, { ...elevations, flown: flown + d, left: total - d }) / FEET;
+            const altitude = getAltitude(d) / FEET;
             const [x, y] = local(p);
             const [dx, dy] = [(Math.cos(p.direction * RAD) * GATE.width) / 2, (Math.sin(p.direction * RAD) * GATE.width) / 2];
             const corner = (side, up) => [x + side * dx, y + side * dy, altitude + (up * GATE.height) / 2];
@@ -458,22 +554,31 @@ function chooseLabels(fix, { altitude, direction }, level = altitude) {
         const corner = Math.min(ring.length - 1, best.leg);
         return [{ space, color, ...best, altitude: Math.min(upper(corner), Math.max(lower(corner), level)) }];
     }).sort((a, b) => a.away - b.away);
-    labels.replaceChildren(...found.slice(0, MAX_LABELS * 2).map((place) => {
+    spaceLabels = found.slice(0, MAX_LABELS * 2).map((place) => {
         const element = h('span', { class: 'space-label', hidden: true }, describeAirspace(place.space));
         element.style.color = `rgb(${place.color.slice(0, 3).map(c => Math.round(c * 170)).join(' ')})`;
         element.place = place;
         return element;
-    }));
-    app.map.map.triggerRepaint();
+    });
+    showLabels();
 }
 
 function placeLabels() {
     const taken = [];
     const { clientWidth, clientHeight } = labels;
-    for (const element of labels.children) {
+    // The waypoints come first, the closest ones before those behind them
+    const ways = way3d.labels.map(element => ({ element, p: scene.project(element.place) })).sort((a, b) => (a.p?.distance ?? Infinity) - (b.p?.distance ?? Infinity));
+    for (const { element, p } of ways) {
+        element.hidden = !p || p.x < 0 || p.x > clientWidth || p.y < 40 || p.y > clientHeight || taken.some(q => Math.abs(q.x - p.x) < 90 && Math.abs(q.y - p.y + 26) < 40);
+        if (element.hidden) continue;
+        taken.push({ x: p.x, y: p.y - 26 });
+        element.style.transform = `translate(-50%, -100%) translate(${Math.round(p.x)}px, ${Math.round(p.y - 8)}px)`;
+    }
+    const most = taken.length + MAX_LABELS;
+    for (const element of spaceLabels) {
         const p = scene.project(element.place);
         const isFree = p && p.x > 60 && p.x < clientWidth - 60 && p.y > 20 && p.y < clientHeight - 20 &&
-            taken.length < MAX_LABELS && !taken.some(q => Math.abs(q.x - p.x) < 170 && Math.abs(q.y - p.y) < 44);
+            taken.length < most && !taken.some(q => Math.abs(q.x - p.x) < 170 && Math.abs(q.y - p.y) < 44);
         element.hidden = !isFree;
         if (!isFree) continue;
         taken.push(p);

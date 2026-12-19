@@ -86,8 +86,8 @@ function shade([a, b, c], middle, [r, g, bl, alpha]) {
 export class Lines {
     data = [];
 
-    add(a, b, color, pixels, meters = 0) {
-        const corner = (end, side) => this.data.push(...a, ...b, end, side, ...color, pixels, meters);
+    add(a, b, color, pixels, meters = 0, isDashed = false) {
+        const corner = (end, side) => this.data.push(...a, ...b, end, side, ...color, pixels, meters, isDashed ? 1 : 0);
         corner(0, -1); corner(0, 1); corner(1, 1);
         corner(0, -1); corner(1, 1); corner(1, -1);
     }

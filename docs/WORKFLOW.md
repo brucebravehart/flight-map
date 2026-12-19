@@ -176,7 +176,7 @@ that carry the ICAO code in their name or cover the airfield, and from the check
 what doesn't fit and confirms the phases. The distances can be changed there too.
 
 When a phase begins, its frequencies and notes appear below the next waypoint and its charts are switched on, all others
-off. The pilot can choose another phase by hand, it stays until the next one begins.
+off. The ICAO chart is only shown in the phases where the pilot has chosen it, or after switching it on by hand. The pilot can choose another phase by hand, it stays until the next one begins.
 
 ### Rules for every screen
 

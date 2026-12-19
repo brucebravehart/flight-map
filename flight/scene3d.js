@@ -12,13 +12,17 @@ const SOLID = {
         void main() {
             v_color = a_color;
             gl_Position = u_matrix * vec4(a_position, 1.0);
-        }`
+        }`,
+    fragment: `
+        precision mediump float;
+        varying vec4 v_color;
+        void main() { gl_FragColor = vec4(v_color.rgb * v_color.a, v_color.a); }`
 };
 
-// Two triangles for each line, as wide on the screen as wanted
+// Two triangles for each line, as wide on the screen as wanted. Dashes have the same length on the screen at every distance.
 const LINE = {
-    stride: 14,
-    attributes: [['a_from', 3], ['a_to', 3], ['a_corner', 2], ['a_color', 4], ['a_width', 2]],
+    stride: 15,
+    attributes: [['a_from', 3], ['a_to', 3], ['a_corner', 2], ['a_color', 4], ['a_width', 2], ['a_dashed', 1]],
     vertex: `
         uniform mat4 u_matrix;
         uniform vec2 u_size;
@@ -28,7 +32,9 @@ const LINE = {
         attribute vec2 a_corner;
         attribute vec4 a_color;
         attribute vec2 a_width;
+        attribute float a_dashed;
         varying vec4 v_color;
+        varying vec3 v_dash;
         void main() {
             v_color = a_color;
             vec4 a = u_matrix * vec4(a_from, 1.0);
@@ -45,13 +51,19 @@ const LINE = {
             vec2 side = length(way) > 0.0 ? normalize(vec2(-way.y, way.x)) : vec2(1.0, 0.0);
             float width = max(a_width.x, a_width.y * u_scale / p.w);
             p.xy += side * a_corner.y * width / u_size * p.w;
+            // Pixels along the line. Times w and divided by it again, or the perspective would stretch the dashes.
+            v_dash = vec3(a_corner.x * length(way) * 0.5 * p.w, p.w, a_dashed);
             gl_Position = p;
+        }`,
+    fragment: `
+        precision highp float;
+        varying vec4 v_color;
+        varying vec3 v_dash;
+        void main() {
+            if (v_dash.z > 0.5 && mod(v_dash.x / v_dash.y, 13.0) > 8.0) discard;
+            gl_FragColor = vec4(v_color.rgb * v_color.a, v_color.a);
         }`
 };
-const FRAGMENT = `
-    precision mediump float;
-    varying vec4 v_color;
-    void main() { gl_FragColor = vec4(v_color.rgb * v_color.a, v_color.a); }`;
 
 // Column by column, like WebGL
 function multiply(a, b) {
@@ -84,10 +96,10 @@ export class Scene3d {
             gl.compileShader(shader);
             return shader;
         };
-        this.programs = [SOLID, LINE].map(({ vertex, attributes, stride }) => {
+        this.programs = [SOLID, LINE].map(({ vertex, fragment, attributes, stride }) => {
             const program = gl.createProgram();
             gl.attachShader(program, compile(gl.VERTEX_SHADER, vertex));
-            gl.attachShader(program, compile(gl.FRAGMENT_SHADER, FRAGMENT));
+            gl.attachShader(program, compile(gl.FRAGMENT_SHADER, fragment));
             gl.linkProgram(program);
             if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(`3D view: ${gl.getProgramInfoLog(program)}`);
             const uniform = (name) => gl.getUniformLocation(program, name);
