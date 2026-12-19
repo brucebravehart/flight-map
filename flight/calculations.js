@@ -1,13 +1,13 @@
 // Flight plan, fuel, mass and balance, runway distances and the list of open points.
 // Missing input gives null, never a guess.
 
-import { app, getAircraft, getField, getPilot } from './context.js';
-import { getAvailable } from './airfields.js';
+import { app, getAircraft, getField, getLabel, getPilot } from './context.js';
+import { estimateVariation, getAvailable } from './airfields.js';
 import {
     bearing, densityAltitude, distance, formatClock, formatIcaoPosition, isInside, isNight, isaTemperature, normalize, sunTimes, windComponents, windTriangle
 } from './nav.js';
 import { findUnknownLeg, hasNeighbours } from './neighbours.js';
-import { getClimb, getCruise } from './performance.js';
+import { getClimb, getCruise, getLimits, getPlannedAltitude } from './performance.js';
 import { describeWeatherIssues } from './weather.js';
 import { format } from './../units.js';
 
@@ -34,6 +34,51 @@ export const getRouteKey = (f) => JSON.stringify(f.route.map(w => [w.lng, w.lat]
 // Winds belong to a certain route, altitude and time
 export const getWindKey = (f) => JSON.stringify([f.route.map(w => [w.lng, w.lat]), f.altitude, f.offBlock]);
 
+const USUAL_VARIATION = 3; // About right for Switzerland, if the data isn't loaded
+
+// Entered by the pilot, or the one of the place: { value, isKnown }
+export function getVariation(flight, position) {
+    const value = flight.variation ?? estimateVariation(app.fields.variations, position);
+    return { value: value ?? USUAL_VARIATION, isKnown: value !== null };
+}
+
+/**
+ * Altitude of the plan along the route, with climb, descent and the limits of the waypoints
+ * @returns {{ at: Function, limits: Array, total: number }} at(NM) gives ft
+ */
+export function getAltitudeProfile(flight) {
+    const { route } = flight;
+    const aircraft = getAircraft(flight);
+    const limits = getLimits(route);
+    const total = route.slice(1).reduce((sum, w, i) => sum + distance(route[i], w), 0);
+    const elevation = (waypoint) => getField(waypoint)?.elevation ?? null;
+    const way = { from: elevation(route[0]), to: elevation(route.at(-1)), limits };
+    return { limits, total, at: (d) => getPlannedAltitude(aircraft, flight.altitude, { ...way, flown: d, left: total - d }) };
+}
+
+// The clearance above the ground belongs to all of this
+export const getProfileKey = (f) => JSON.stringify([getRouteKey(f), f.altitude, f.aircraftId, getLimits(f.route).map(l => [l.d, l.min, l.max])]);
+
+// Climbs after a maximum altitude, in ft for each leg. The first climb to the cruising altitude doesn't count.
+function getExtraClimb(flight, legs, included) {
+    const { at, limits } = getAltitudeProfile(flight);
+    const extra = legs.map(() => 0);
+    if (!limits.length) return extra;
+    let [climbed, start, last] = [0, 0, at(0)];
+    legs.forEach((leg, i) => {
+        const steps = Math.max(1, Math.ceil(leg.distance / 0.5));
+        for (let k = 1; k <= steps; k++) {
+            const altitude = at(start + (leg.distance * k) / steps);
+            const rise = Math.max(0, altitude - last);
+            climbed += rise;
+            extra[i] += Math.max(0, Math.min(rise, climbed - included));
+            last = altitude;
+        }
+        start += leg.distance;
+    });
+    return extra;
+}
+
 export function computePlan(flight = app.flight) {
     const aircraft = getAircraft(flight);
     const { tas, flow } = getCruise(aircraft, flight.altitude);
@@ -48,7 +93,7 @@ export function computePlan(flight = app.flight) {
         const isLocal = leg.distance < 0.1;
         const solution = tas && windTriangle(leg.course, tas, leg.wind || { dir: 0, speed: 0 });
         if (solution) {
-            leg.magneticHeading = normalize(solution.heading - flight.variation);
+            leg.magneticHeading = normalize(solution.heading - getVariation(flight, { lng: (from.lng + to.lng) / 2, lat: (from.lat + to.lat) / 2 }).value);
             leg.groundSpeed = solution.groundSpeed;
             leg.minutes = isLocal ? flight.localMinutes : (leg.distance / solution.groundSpeed) * 60;
         }
@@ -60,13 +105,16 @@ export function computePlan(flight = app.flight) {
     const climb = isComplete && total > 1 ? getClimb(aircraft, flight.altitude, { from: elevation(flight.route[0]), to: elevation(flight.route.at(-1)) }, legs.at(-1).groundSpeed, total) : null;
     // The climb is slower than the cruise. The difference is added where it happens.
     let climbLeft = climb?.distance || 0;
-    for (const leg of legs) {
+    const extraClimb = climb ? getExtraClimb(flight, legs, climb.minutes * aircraft.climbRate) : [];
+    const extraMinutes = extraClimb.reduce((sum, feet) => sum + feet, 0) / (aircraft?.climbRate || 1);
+    for (const [i, leg] of legs.entries()) {
         if (!leg.groundSpeed) continue;
         if (climbLeft > 0) {
             const part = Math.min(climbLeft, leg.distance);
             leg.minutes += Math.max(0, climb.minutes * (part / climb.distance) - (part / tas) * 60);
             climbLeft -= part;
         }
+        if (extraClimb[i]) leg.minutes += (extraClimb[i] / aircraft.climbRate) * Math.max(0, 1 - aircraft.climbSpeed / tas);
         elapsed += leg.minutes;
         leg.eta = new Date(Date.parse(flight.offBlock) + elapsed * 60000);
     }
@@ -76,7 +124,7 @@ export function computePlan(flight = app.flight) {
 
     let fuel = null;
     if (isComplete && flow) {
-        const climbFuel = climb ? (climb.minutes / 60) * Math.max(0, (climb.flow || flow) - flow) : 0;
+        const climbFuel = climb ? ((climb.minutes + extraMinutes) / 60) * Math.max(0, (climb.flow || flow) - flow) : 0;
         const trip = (minutes / 60) * flow + climbFuel;
         const reserveMinutes = isNight(arrival, destination) ? 45 : 30;
         fuel = {
@@ -244,6 +292,18 @@ export function findOpenPoints(flight = app.flight) {
     if (ground !== null && flight.altitude < ground + 1000) {
         const height = flight.altitude - ground;
         add('plan', height < 0 ? `Planned altitude is below the terrain (${format('altitude', ground, { step: 100, round: Math.ceil })})` : `Only ${format('altitude', height, { step: 100, round: Math.floor })} above the highest ground`, true);
+    }
+    if (flight.route.length > 2) {
+        const { at, limits } = getAltitudeProfile(flight);
+        for (const { d, min, max, waypoint } of limits) {
+            const planned = at(d);
+            if (min !== null && planned < min - 50) add('plan', `${getLabel(waypoint)}: the minimum altitude of ${format('altitude', min)} is not reached`, true);
+            else if (max !== null && planned > max + 50) add('plan', `${getLabel(waypoint)}: the plan is above the maximum altitude of ${format('altitude', max)}`, true);
+        }
+        const clearance = flight.leastClearance?.key === getProfileKey(flight) ? flight.leastClearance.value : null;
+        if (limits.length && clearance !== null && clearance < 1000 && !(ground !== null && flight.altitude < ground + 1000)) {
+            add('plan', clearance < 0 ? 'The altitudes of the waypoints lead below the terrain' : `The altitudes of the waypoints leave only ${format('altitude', clearance, { step: 100, round: Math.floor })} above the ground`, true);
+        }
     }
     const day = new Date(flight.offBlock);
     if (plan.arrival) {

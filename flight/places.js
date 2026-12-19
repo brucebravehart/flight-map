@@ -1,6 +1,7 @@
-// What belongs to a place: own notes about airfields, the circuit, webcams, reporting points
+// What belongs to a place: own notes about airfields, own points, the circuit, webcams, reporting points, search for towns
 
-import { button, field, h, selectField, toast } from './../ui.js';
+import { button, confirmDialog, field, h, selectField, toast } from './../ui.js';
+import { options } from './../options.js';
 import { app, emit, events, getAircraft, getField } from './context.js';
 import { loadPointNames } from './neighbours.js';
 import { distance, formatDirection, samplePath } from './nav.js';
@@ -41,6 +42,80 @@ export function createNoteForm(airfield) {
             field('Landing fee', note.fee, v => save({ fee: v }), { type: 'number' }),
             selectField('Circuit', note.circuitSide || '', [['', 'Left, not checked'], ['left', 'Left'], ['right', 'Right']], v => save({ circuitSide: v || null })),
             unitField('Circuit altitude', 'altitude', note.circuitAltitude ?? null, v => save({ circuitAltitude: v }))));
+}
+
+// --- Own points ---
+
+// { id, name, remark, lng, lat }
+export async function loadOwnPoints() {
+    app.ownPoints = await app.storage.getAll('own_points');
+    app.map.setOwnPoints(app.ownPoints);
+}
+
+export const ownToWaypoint = ({ name, remark, lng, lat }) => ({ name, lng, lat, ...(remark && { remark }) });
+
+/**
+ * Saves a place, or changes a saved one
+ * @param {object} place - { lng, lat } and what is already known
+ */
+export function openOwnPoint(place) {
+    const point = { id: `own-${Date.now()}`, name: '', remark: '', ...place };
+    const error = h('p', { class: 'error-text', role: 'alert' });
+    const run = async (action, text) => {
+        try {
+            await action();
+            await loadOwnPoints();
+            dialog.close();
+            toast(text);
+        } catch (err) {
+            console.error(err);
+            toast('Not saved.', { type: 'error' });
+        }
+    };
+    const save = () => {
+        if (!point.name) error.textContent = 'Enter a name.';
+        else run(() => app.storage.put('own_points', { id: point.id, name: point.name, remark: point.remark, lng: point.lng, lat: point.lat }), 'Place saved');
+    };
+    const remove = async () => {
+        if (await confirmDialog({ title: 'Delete this place?', text: point.name, confirm: 'Delete', danger: true })) run(() => app.storage.remove('own_points', point.id), 'Place deleted');
+    };
+    const dialog = h('dialog', { class: 'confirm' },
+        h('h2', {}, place.id ? 'Change this place' : 'Save this place'),
+        h('div', { class: 'stack' },
+            field('Name', point.name, (v) => { point.name = v.trim(); }, { maxLength: 24 }),
+            field('Remark', point.remark, (v) => { point.remark = v.trim(); }, { maxLength: 200 })), error,
+        h('div', { class: 'button-row' }, place.id && button('Delete', { className: 'danger', onClick: remove }),
+            button('Cancel', { onClick: () => dialog.close() }), button('Save', { className: 'primary', onClick: save })));
+    dialog.addEventListener('close', () => dialog.remove());
+    document.body.append(dialog);
+    dialog.showModal();
+}
+
+// --- Towns, mountains and other places ---
+
+const PLACES = 'https://api3.geo.admin.ch/rest/services/api/SearchServer';
+
+/**
+ * @param {object} answer - Of the search of swisstopo: "<i>Summit</i> <b>Rigi Kulm</b> (SZ) - Arth"
+ * @returns {Array} { ident, name, place: { name, lng, lat } }
+ */
+export function parsePlaces({ results = [] }) {
+    return results.flatMap(({ attrs }) => {
+        const label = new DOMParser().parseFromString(attrs.label, 'text/html').body;
+        const text = (selector) => label.querySelector(selector)?.textContent.trim() || '';
+        const name = text('b') || label.textContent.trim();
+        const rest = label.textContent.replace(text('i'), '').replace(name, '').replace(/^\s*(\([A-Z]{2}\))?[\s-]*(.*)$/s, '$2 $1').trim();
+        if (!name || !Number.isFinite(attrs.lon) || !Number.isFinite(attrs.lat)) return [];
+        return [{ ident: name, name: [text('i'), rest].filter(Boolean).join(', '), place: { name: name.slice(0, 24), lng: attrs.lon, lat: attrs.lat } }];
+    });
+}
+
+// Only Switzerland, needs a connection
+export async function searchPlaces(text, signal) {
+    const params = new URLSearchParams({ searchText: text, type: 'locations', origins: 'gazetteer,gg25,zipcode', sr: 4326, limit: 6, lang: options.language });
+    const response = await fetch(`${PLACES}?${params}`, { signal });
+    if (!response.ok) throw new Error(`swisstopo: ${response.status}`);
+    return parsePlaces(await response.json());
 }
 
 // --- Circuit ---
@@ -149,8 +224,10 @@ export const pointToWaypoint = (p) => ({ name: p.label, lng: p.lng, lat: p.lat }
 export function searchPoints(text, limit = 4) {
     const query = text.trim().toLowerCase();
     if (query.length < 2) return [];
-    return (app.points || []).filter(p => p.label.toLowerCase().startsWith(query) || p.name.toLowerCase().startsWith(query)).slice(0, limit)
-        .map(p => ({ ...pointToWaypoint(p), ident: p.label, name: p.isMandatory ? 'Compulsory reporting point' : 'Reporting point', point: p }));
+    const own = app.ownPoints.filter(p => p.name.toLowerCase().includes(query)).slice(0, limit)
+        .map(p => ({ ident: p.name, name: p.remark || 'My place', place: ownToWaypoint(p) }));
+    return own.concat((app.points || []).filter(p => p.label.toLowerCase().startsWith(query) || p.name.toLowerCase().startsWith(query)).slice(0, limit)
+        .map(p => ({ ...pointToWaypoint(p), ident: p.label, name: p.isMandatory ? 'Compulsory reporting point' : 'Reporting point', point: p })));
 }
 
 // "2 NM north of LSZB", for the radio and emergencies

@@ -2,7 +2,6 @@
 
 import { perFrame } from './../ui.js';
 
-const WIDTH = 340;
 const MARGIN = { left: 44, right: 10, top: 10, bottom: 22 };
 const svg = (tag, attributes = {}, text) => {
     const element = document.createElementNS('http://www.w3.org/2000/svg', tag);
@@ -22,11 +21,13 @@ function getTicks(min, max, count) {
 
 /**
  * @param {object} options
- *   series: [{ points: [[x, y|null], ...], kind: 'line'|'area'|'envelope' }]
+ *   series: [{ points: [[x, y|null], ...], kind: 'line'|'area'|'envelope', className }]
+ *   bands: [{ points: [[x, lower, upper], ...], color, label }], lines: upright ones [{ x, label }]
+ *   width: of the drawing, ticksX: instead of the automatic ones
  *   markers: [{ x, y, label }]
  *   describe(x): text for the spot under the finger, hint: text before that
  */
-export function createChart({ title, series, markers = [], height = 150, yMin, describe, hint = '', formatX = String, formatY = String, onSelect }) {
+export function createChart({ title, series, markers = [], bands = [], lines = [], width: WIDTH = 340, height = 150, yMin, yMax, ticksX, describe, hint = '', formatX = String, formatY = String, onSelect }) {
     const all = [...series.flatMap(s => s.points), ...markers.map(m => [m.x, m.y])].filter(([, y]) => y !== null);
     const xs = all.map(p => p[0]);
     const ys = all.map(p => p[1]);
@@ -38,21 +39,26 @@ export function createChart({ title, series, markers = [], height = 150, yMin, d
         return [low ?? min - space, max + space];
     };
     const [x0, x1] = range(xs, isEnvelope ? 0.1 : 0);
-    const [y0, y1] = range(ys, 0.1, yMin);
+    const [y0, y1] = yMax === undefined ? range(ys, 0.1, yMin) : [yMin ?? 0, yMax];
     const px = (x) => MARGIN.left + ((x - x0) / (x1 - x0)) * (WIDTH - MARGIN.left - MARGIN.right);
     const py = (y) => height - MARGIN.bottom - ((y - y0) / (y1 - y0)) * (height - MARGIN.top - MARGIN.bottom);
 
     const root = svg('svg', { viewBox: `0 0 ${WIDTH} ${height}`, role: 'img', 'aria-label': title });
-    for (const y of getTicks(y0, y1, 3)) {
+    for (const y of getTicks(y0, y1, height > 200 ? 5 : 3)) {
         root.append(
             svg('line', { class: 'grid', x1: MARGIN.left, x2: WIDTH - MARGIN.right, y1: py(y), y2: py(y) }),
             svg('text', { x: MARGIN.left - 6, y: py(y) + 4, 'text-anchor': 'end' }, formatY(y))
         );
     }
-    for (const x of getTicks(x0, x1, 4)) {
+    for (const x of ticksX || getTicks(x0, x1, 4)) {
         root.append(svg('text', { x: Math.min(px(x), WIDTH - 16), y: height - 5, 'text-anchor': 'middle' }, formatX(x)));
     }
-    for (const { points, kind = 'line' } of series) {
+    const clamp = (y) => py(Math.min(y1, Math.max(y0, y)));
+    for (const { points, color } of bands) {
+        const edge = [...points.map(([x, , upper]) => [x, upper]), ...points.toReversed().map(([x, lower]) => [x, lower])];
+        root.append(svg('path', { class: 'band', fill: color, stroke: color, d: `M${edge.map(([x, y]) => `${px(x).toFixed(1)} ${clamp(y).toFixed(1)}`).join('L')}Z` }));
+    }
+    for (const { points, kind = 'line', className = '' } of series) {
         // Unknown values leave a gap
         const runs = points.reduce((list, p) => {
             if (p[1] === null) list.push([]);
@@ -62,8 +68,29 @@ export function createChart({ title, series, markers = [], height = 150, yMin, d
         for (const run of runs) {
             const path = `M${run.map(([x, y]) => `${px(x).toFixed(1)} ${py(y).toFixed(1)}`).join('L')}`;
             const end = kind === 'envelope' ? 'Z' : kind === 'area' ? `L${px(run.at(-1)[0])} ${py(y0)}L${px(run[0][0])} ${py(y0)}Z` : '';
-            root.append(svg('path', { class: kind, d: path + end }));
+            root.append(svg('path', { class: `${kind} ${className}`.trim(), d: path + end }));
         }
+    }
+    // Names only where there is space for them
+    const taken = [];
+    const place = (x, y, text, anchor) => {
+        const size = text.length * 7;
+        const left = anchor === 'end' ? x - size : anchor === 'middle' ? x - size / 2 : x;
+        const box = [left, y - 11, left + size, y + 3];
+        if (left < MARGIN.left || box[2] > WIDTH || taken.some(b => b[0] < box[2] && b[2] > box[0] && b[1] < box[3] && b[3] > box[1])) return;
+        taken.push(box);
+        root.append(svg('text', { class: 'label', x, y, 'text-anchor': anchor }, text));
+    };
+    for (const { x, label } of lines) {
+        const isRight = px(x) > WIDTH * 0.8;
+        root.append(svg('line', { class: 'upright', x1: px(x), x2: px(x), y1: MARGIN.top, y2: height - MARGIN.bottom }));
+        place(px(x) + (isRight ? -4 : 4), MARGIN.top + 10, label, isRight ? 'end' : 'start');
+    }
+    for (const { points, label } of bands) {
+        const [left, right] = [px(points[0][0]), px(points.at(-1)[0])];
+        const middle = points[Math.floor(points.length / 2)];
+        const [top, bottom] = [clamp(middle[2]), clamp(middle[1])];
+        if (label && right - left > label.length * 7 && bottom - top > 14) place((left + right) / 2, Math.min(bottom - 4, (top + bottom) / 2 + 4), label, 'middle');
     }
     for (const { x, y, label } of markers) {
         const isRight = px(x) > WIDTH * 0.6;

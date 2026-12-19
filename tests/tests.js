@@ -4,20 +4,24 @@
 import { matchRunway, mergeRunways } from './../settings/overlays/edit/chartDetection.js';
 import { readPhotoTime } from './../flight/papers.js';
 import { describeFoehn, findMinimumIssues } from './../flight/advice.js';
-import { AirfieldDirectory, getAvailable, getRunwayKey, parseCsv } from './../flight/airfields.js';
+import { AirfieldDirectory, estimateVariation, getAvailable, getRunwayKey, parseCsv, toMorse } from './../flight/airfields.js';
 import { checkRunway } from './../flight/assist.js';
-import { findCrossings, parseLimit, parseOpenAir } from './../flight/airspaces.js';
+import { findCrossings, findSections, parseLimit, parseOpenAir } from './../flight/airspaces.js';
 import { computeBalance, computePlan, computeRunway, findMaintenance } from './../flight/calculations.js';
 import { app, createFlight } from './../flight/context.js';
-import { parseTraffic } from './../flight/live.js';
+import { fitScaledChart, toSwissGrid } from './../chartGeometry.js';
+import { formatElapsed, getElapsed } from './../flight/clock.js';
+import { createGrid, interpolate } from './../flight/forecastMap.js';
+import { parsePlaces } from './../flight/places.js';
+import { parseStations, parseTraffic } from './../flight/live.js';
 import { bearing, destination, distance, isNight, parsePosition, sunTimes, turn, windComponents, windTriangle } from './../flight/nav.js';
-import { findUnknownLeg, getCycle, mergeSpaces, parseDistances, parsePoints, selectAirspaces, unzip } from './../flight/neighbours.js';
+import { findUnknownLeg, getCycle, mergeSpaces, parseDistances, parsePoints, parseVariations, selectAirspaces, unzip } from './../flight/neighbours.js';
 import { parseDabs, parseNotams, toAirspace } from './../flight/notam.js';
 import { distanceToLine, findObstacle, loadObstacles } from './../flight/obstacles.js';
 import { addAirspace, Lines, Solids, triangulate } from './../flight/mesh.js';
-import { chooseRunway, getCircuit, getClimb, getCruise, getGlideRing, getPlannedAltitude, getPointOfReturn, rateApproach } from './../flight/performance.js';
+import { chooseRunway, getCircuit, getClimb, getCruise, getGlideRing, getLimits, getPlannedAltitude, getPointOfReturn, rateApproach } from './../flight/performance.js';
 import { detectPhase } from './../flight/phases.js';
-import { parseRouteFile, parseRouteLink, simplify, toFpl, toGpx, toRouteLink } from './../flight/routes.js';
+import { toForeFlight, toKml, parseRouteFile, parseRouteLink, simplify, toFpl, toGpx, toRouteLink } from './../flight/routes.js';
 import { checkRevalidation, computeCost, parseDate, parseLogbook, parseMinutes } from './../flight/statistics.js';
 import { parseMetar, parseTafs, splitTaf } from './../flight/weather.js';
 import { options } from './../options.js';
@@ -165,6 +169,88 @@ const FIELD = {
         return [{ ident: '09', heading: 90, ...a }, { ident: '27', heading: 270, ...b }];
     })() }]
 };
+
+test('KML and Morse code', () => {
+    equal(toMorse('KLO'), '–·–  ·–··  –––', 'Morse');
+    const doc = new DOMParser().parseFromString(toKml('A & B', [ZURICH, BERN].map((w, n) => ({ ...w, name: `<${n}>` })), [[0, 8, 47, 3281], [1, 8.1, 47, 3281]]), 'application/xml');
+    ok(!doc.querySelector('parsererror'), 'valid XML');
+    const lines = [...doc.getElementsByTagName('LineString')];
+    equal(lines.length, 2, 'route and track');
+    ok(lines[1].textContent.includes('8,47,1000'), 'altitude in meters');
+});
+
+test('altitude limits of waypoints', () => {
+    const route = [ZURICH, { lng: 8.1, lat: 47.2, name: 'A', maxAltitude: 3000 }, { lng: 7.9, lat: 47.1, name: 'B' }, BERN];
+    const limits = getLimits(route);
+    equal(limits.map(l => [l.min, l.max]), [[null, 3000]], 'only the waypoints between with an altitude');
+    const at = (flown, list = limits) => getPlannedAltitude(null, 5500, { from: 1400, to: 1700, flown, left: 54 - flown, limits: list });
+    near(at(limits[0].d), 3000, 1, 'at the waypoint');
+    near(at(limits[0].d - 5), 4500, 1, 'descends before it');
+    near(at(limits[0].d + 9), 5500, 1, 'climbs again');
+    const higher = [{ d: 27, min: 7000, max: null }];
+    near(at(27, higher), 7000, 1, 'minimum above the cruising altitude');
+    near(at(17, higher), 5500, 1, 'before the climb');
+    near(at(2, [{ d: 2, min: 7000, max: null }]), 2000, 1, 'never faster than the aircraft climbs');
+});
+
+test('magnetic variation', () => {
+    const record = (id, value, year, change) => `<Ahp><AhpUid><codeId>${id}</codeId></AhpUid><geoLat>47.0N</geoLat><geoLong>007.5E</geoLong><valMagVar>${value}</valMagVar>${year ? `<dateMagVar>${year}</dateMagVar>` : ''}<valMagVarChg>${change}</valMagVarChg></Ahp>`;
+    const values = parseVariations(record('AAAA', 3, 2024, 12) + record('BBBB', 0, '', 0) + record('CCCC', 1, 2005, 6), 2026);
+    equal(values.map(v => v.id), ['AAAA'], 'without old values and those without a year');
+    near(estimateVariation(values, { lng: 7.6, lat: 47 }, 2026), 3.4, 0.01, 'with the change since then');
+    equal(estimateVariation(values, { lng: 20, lat: 60 }, 2026), null, 'too far away');
+});
+
+test('link to ForeFlight', () => {
+    const route = [ZURICH, { name: 'E', lng: 7.5, lat: 46.99999 }, { name: 'W', lng: -75.5011, lat: 36.0143 }];
+    equal(toForeFlight(route, 5500, w => w === ZURICH), 'foreflightmobile://maps/search?q=LSZH+4700.00N/00730.00E+3600.86N/07530.07W+5500ft', 'airfields by name, the rest as coordinates');
+});
+
+test('measured wind', () => {
+    const station = (id, value, time = '2026-12-19T11:00:00Z') => ({ id, geometry: { coordinates: [2600072.37, 1200147.07] }, properties: { value, wind_direction: 270, reference_ts: time, station_name: id, altitude: '500' } });
+    const [a, b, ...rest] = parseStations({ features: [station('A', 18.52), station('B', 10), station('C', null)] }, { features: [station('A', 37.04), station('B', 30, '2026-12-19T10:00:00Z')] });
+    near(a.speed, 10, 0.001, 'in knots');
+    near(a.gust, 20, 0.001, 'gusts in knots');
+    near(a.lng, 7.44, 0.01, 'longitude');
+    equal(b.gust, null, 'gusts of another time');
+    equal(rest.length, 0, 'without a value');
+});
+
+test('search for places', () => {
+    const [place] = parsePlaces({ results: [{ attrs: { label: '<i>Populated Place</i> <b>Rigi Kaltbad</b> (LU) - Weggis', lat: 47.04, lon: 8.46 } }, { attrs: { label: '<b>X</b>' } }] });
+    equal(place, { ident: 'Rigi Kaltbad', name: 'Populated Place, Weggis (LU)', place: { name: 'Rigi Kaltbad', lng: 8.46, lat: 47.04 } }, 'name and kind');
+});
+
+test('forecast map', () => {
+    const grid = createGrid({ west: 6, east: 10, south: 45, north: 48 }, [3, 2]);
+    equal(grid.points.length, 6, 'points');
+    near(grid.points[0].lat, 48, 0.0001, 'begins in the north-west');
+    near(grid.corners[2][0], 10, 0.0001, 'south-east corner');
+    near(interpolate([0, 10, 20, 40, 50, 60], grid, 0.25, 0.5), 25, 0.001, 'between four points');
+    equal(interpolate([0, 10, 20, null, 50, 60], grid, 0.25, 0.5), null, 'next to a missing value');
+});
+
+test('stopwatch', () => {
+    equal(getElapsed({ started: null, elapsed: 5000 }, 9000), 5000, 'stopped');
+    equal(getElapsed({ started: 4000, elapsed: 5000 }, 9000), 10000, 'running');
+    equal([formatElapsed(65000), formatElapsed(3845900)], ['1:05', '1:04:05'], 'text');
+});
+
+test('chart with one landmark and its scale', () => {
+    const { corners } = fitScaledChart({ page: [0.5, 0.5], map: [7.5, 47] }, [10000, 20000]);
+    const [a, b, , d] = corners.map(toSwissGrid);
+    near(Math.hypot(a[0] - b[0], a[1] - b[1]), 10000, 25, 'width in meters');
+    near(Math.hypot(a[0] - d[0], a[1] - d[1]), 20000, 50, 'height in meters');
+});
+
+test('side view', () => {
+    const square = (west, east) => [[west, 46], [east, 46], [east, 48], [west, 48], [west, 46]];
+    const space = { type: 'TMA', name: 'A', lower: { value: 1000, unit: 'AGL' }, upper: { value: 100, unit: 'FL' }, polygons: [square(8, 8.2), square(8.5, 8.7)] };
+    const samples = Array.from({ length: 11 }, (_, i) => ({ lng: 7.95 + i / 10, lat: 47, d: i * 4, ground: 2000 }));
+    const [{ runs }] = findSections([space], samples, 1013);
+    equal(runs.map(run => run.map(p => p.d)), [[4, 8], [24, 28]], 'both parts of the route');
+    equal([runs[0][0].lower, runs[0][0].upper], [3000, 10000], 'limits in ft');
+});
 
 test('declared distances', () => {
     const record = (end, type, length, unit = 'M') => `<Rdd><RddUid><codeId>LSTT</codeId><txtDesig>09/27</txtDesig><txtDesig>${end}</txtDesig><codeType>${type}</codeType></RddUid><valDist>${length}</valDist><uomDist>${unit}</uomDist></Rdd>`;

@@ -5,11 +5,12 @@
 //
 // Flight record:
 // { id, status: 'planned'|'flying'|'done', stage: the stage reached while planned, closed: true after the debriefing, created,
-//   offBlock: ISO time, aircraftId, altitude (ft), variation (deg, east positive),
-//   route: [{ name, lng, lat, fieldId? }], localMinutes: time in the air if it starts and ends at the same place, alternate: waypoint|null,
+//   offBlock: ISO time, aircraftId, altitude (ft), variation (deg, east positive)|null for the one of the place,
+//   route: [{ name, lng, lat, fieldId?, label?, remark?, frequency? (MHz), minAltitude?, maxAltitude? (ft) }], localMinutes: time in the air if it starts and ends at the same place, alternate: waypoint|null,
 //   manualWind: { dir, speed }|null, legWinds: { key, winds, loaded }, highestGround: { key, value (ft) }, fuelOnBoard (l),
 //   loads: { station index: kg }, persons, surface and runwayEnds: { departure, destination }, briefing, checks: { name: ISO time }, accepted: { point: ISO time },
 //   checklists: { list index: [item index] }, activeLeg, direct: { from, to }|null,
+//   leastClearance: { key, value (ft) } above the ground,
 //   phases: see flight/phases.js, radii: { departure, arrival, approach } (NM), phase: detected in flight, chosenPhase: { id, during },
 //   turnBack: ISO time|null, cost: { fees, other, sharing }, previous: id of the flight before, expectedFuel (l), isSimulation,
 //   times: { offBlock, takeoff, landing, onBlock }, landings, fuelUsed, notes, lessons }
@@ -26,6 +27,7 @@ export const app = {
     airspaces: [], // With the active areas of NOTAM and the DABS
     notices: [], // See flight/notam.js
     points: [], // Reporting points
+    ownPoints: [], // Places saved by the pilot, see flight/places.js
     fieldNotes: new Map(),
     circuit: null, // Shown while arriving, see flight/places.js
     aircraft: [],
@@ -76,6 +78,12 @@ export async function loadContext() {
     emit('flight');
 }
 
+// Only if the pilot has entered one
+function readVariation() {
+    const saved = localStorage.getItem('flighttrack_variation');
+    return saved === null || saved === '' ? null : Number(saved);
+}
+
 export function createFlight() {
     const offBlock = new Date(Math.ceil((Date.now() + 1800000) / 1800000) * 1800000); // Next half hour
     return {
@@ -86,7 +94,7 @@ export function createFlight() {
         offBlock: offBlock.toISOString(),
         aircraftId: localStorage.getItem('flighttrack_last_aircraft') || app.aircraft[0]?.id || null,
         altitude: 5500,
-        variation: Number(localStorage.getItem('flighttrack_variation') ?? 3), // About right for Switzerland
+        variation: readVariation(),
         route: [],
         localMinutes: null,
         alternate: null,
@@ -176,6 +184,8 @@ export function addToRoute(waypoint, distance) {
 export const toWaypoint = (record) => ({
     name: record.ident, lng: record.lng, lat: record.lat, ...(record.kind === 'airfield' && { fieldId: record.id })
 });
+// "name" finds the airfield, "label" is the pilot's own name
+export const getLabel = (waypoint) => waypoint.label || waypoint.name;
 export const getField = (waypoint) => (waypoint?.fieldId && app.fields.byIdent.get(waypoint.name)) || null;
 export const getRouteName = ({ route }) => (route.length ? [...new Set([route[0].name, route.at(-1).name])].join(' – ') : 'New flight');
 

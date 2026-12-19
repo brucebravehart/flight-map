@@ -52,11 +52,14 @@ The installed app starts with a guided setup through these steps. Each one can b
 | Draw the route on the chart (official Swiss ICAO chart, glider chart or base map) | App |
 | Choose the cruising altitude, compared by wind, time and fuel | App |
 | Reuse, reverse, import or share a route | App |
-| Check terrain clearance along the route | App |
+| Give waypoints an own name, remark, frequency and altitude limits | App |
+| Save own places, search for towns and mountains | App, towns and mountains only in Switzerland and with a connection |
+| Check terrain clearance along the route, in a side view with the airspaces | App |
 | Check which airspaces the route crosses | App |
 | Get the wind and calculate heading, ground speed and time for every leg | App |
 | Calculate fuel: taxi, trip, contingency, alternate, final reserve | App |
-| Print the operational flight plan | App |
+| Print the operational flight plan, or save it as a spreadsheet | App |
+| Continue in ForeFlight or Garmin Pilot | App, Garmin Pilot gets the route as a file |
 | Check opening hours, PPR, customs, fuel and fees at the airfields | Link, own notes are kept for each airfield |
 | Try the flight in the simulator | App |
 
@@ -69,7 +72,8 @@ The installed app starts with a guided setup through these steps. Each one can b
 | TAF, foehn, own minimums, best departure time | App |
 | GAFOR, SIGMET, low-level charts | Link |
 | NOTAM and DABS | Link. Pasted NOTAM and the DABS PDF are shown on the map and along the route |
-| Rain radar, satellite picture, webcams | App |
+| Rain radar, satellite picture, webcams, measured wind | App |
+| Forecast map, and the next three days at an airfield | App |
 | Daylight: sunset and end of civil twilight at the destination | App |
 | Wind components on every runway | App |
 | Aerodrome information and frequencies | App |
@@ -107,6 +111,7 @@ The installed app starts with a guided setup through these steps. Each one can b
 | Remind to check fuel and switch tanks | App |
 | Write down clearances, typed or by hand with a pen or finger | App |
 | Approach chart on the map | App |
+| Clock and stopwatch | App |
 | Divert: nearest airfields and direct-to | App |
 | See other traffic | App, only gliders and light aircraft, and only with internet |
 | Close the flight plan | App reminds you |

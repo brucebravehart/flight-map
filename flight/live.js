@@ -1,22 +1,25 @@
-// Layers that need a connection: rain radar, satellite picture, gliders and light aircraft from the Open Glider Network.
+// Layers that need a connection: rain radar, satellite picture, measured wind of MeteoSwiss, gliders and light aircraft from the Open Glider Network.
 // They are off until the pilot switches them on, always show how old they are, and stop while nobody sees them.
 
+import { fromSwissGrid } from './../chartGeometry.js';
 import { h, update } from './../ui.js';
 import { app } from './context.js';
-import { FEET, formatClock } from './nav.js';
-import { formatNumber } from './../units.js';
+import { FEET, formatClock, normalize } from './nav.js';
+import { format, formatNumber, unitOf } from './../units.js';
 
 const RADAR = 'https://api.rainviewer.com/public/weather-maps.json';
 const SATELLITE = 'https://maps.dwd.de/geoserver/dwd/wms';
 const SATELLITE_LAYER = 'dwd:Satellite_meteosat_1km_euat_rgb_day_hrv_and_night_ir108_3h';
 const TRAFFIC = 'https://live.glidernet.org/lxml.php';
-const INTERVAL = { radar: 300000, satellite: 1800000, traffic: 10000 };
-const OLD = { radar: 1800000, satellite: 6 * 3600000, traffic: 60000 };
+const STATIONS = (name) => `https://data.geo.admin.ch/ch.meteoschweiz.messwerte-${name}/ch.meteoschweiz.messwerte-${name}_en.json`;
+const MAX_STATION_AGE = 3600000; // ms, stations that stopped sending are left out
+const INTERVAL = { radar: 300000, stations: 600000, satellite: 1800000, traffic: 10000 };
+const OLD = { radar: 1800000, stations: 2400000, satellite: 6 * 3600000, traffic: 60000 };
 const MAX_TRAFFIC_AGE = 60; // s, older positions are left out
-const NAMES = { radar: 'Rain', satellite: 'Satellite', traffic: 'Traffic' };
+const NAMES = { radar: 'Rain', stations: 'Measured wind', satellite: 'Satellite', traffic: 'Traffic' };
 const HOUR = 3600000;
 
-const state = { radar: {}, satellite: {}, traffic: {} }; // { timer, time, hasFailed }
+const state = { radar: {}, stations: {}, satellite: {}, traffic: {} }; // { timer, time, hasFailed }
 let box = null;
 
 async function loadRadar() {
@@ -73,13 +76,44 @@ async function loadTraffic() {
     return Date.now();
 }
 
+/**
+ * Measured wind, mean and highest gust of 10 minutes
+ * @param {object} wind - GeoJSON of MeteoSwiss in km/h, on the Swiss grid
+ * @param {object} gusts - The same for the gusts
+ * @returns {Array} { lng, lat, name, altitude (ft), speed, gust (kt)|null, dir, time (ms) }
+ */
+export function parseStations(wind, gusts) {
+    const knots = (value) => (Number.isFinite(value) && value >= 0 && value < 500 ? value / 1.852 : null);
+    const highest = new Map(gusts.features.map(f => [f.id, f.properties]));
+    return wind.features.flatMap(({ id, geometry, properties: p }) => {
+        const [lng, lat] = fromSwissGrid(geometry.coordinates);
+        const speed = knots(p.value);
+        const gust = highest.get(id)?.reference_ts === p.reference_ts ? knots(highest.get(id).value) : null;
+        const time = Date.parse(p.reference_ts);
+        if (speed === null || !Number.isFinite(p.wind_direction) || !Number.isFinite(time)) return [];
+        return [{ lng, lat, name: p.station_name, altitude: Number(p.altitude) * FEET, speed, gust, dir: p.wind_direction, time }];
+    });
+}
+
+async function loadStations() {
+    const [wind, gusts] = await Promise.all(['windgeschwindigkeit-kmh-10min', 'wind-boeenspitze-kmh-10min'].map(async name => (await get(STATIONS(name))).json()));
+    const stations = parseStations(wind, gusts);
+    if (!stations.length) throw new Error('No measured wind');
+    const latest = Math.max(...stations.map(s => s.time));
+    app.map.setStations(stations.filter(s => latest - s.time < MAX_STATION_AGE).map(s => ({
+        ...s, to: normalize(s.dir + 180), label: `${formatNumber('speed', s.speed)}${s.gust > s.speed + 3 ? `/${formatNumber('speed', s.gust)}` : ''} ${unitOf('speed')}`,
+        details: `\n${s.name}\n${format('altitude', s.altitude, { step: 10 })}`
+    })));
+    return latest;
+}
+
 async function get(url) {
     const response = await fetch(url, { signal: AbortSignal.timeout?.(15000) });
     if (!response.ok) throw new Error(`${new URL(url).hostname}: ${response.status}`);
     return response;
 }
 
-const LOAD = { radar: loadRadar, satellite: loadSatellite, traffic: loadTraffic };
+const LOAD = { radar: loadRadar, satellite: loadSatellite, stations: loadStations, traffic: loadTraffic };
 
 async function refresh(name) {
     const s = state[name];
@@ -92,7 +126,11 @@ async function refresh(name) {
         console.warn(`${name} could not be loaded:`, err);
         s.hasFailed = true;
     }
-    if (!s.isOn) return;
+    if (!s.isOn) {
+        if (name === 'stations') app.map.setStations([]); // Switched off while it was loading
+        return;
+    }
+    if (name === 'stations' && s.hasFailed && !(Date.now() - s.time < 2 * OLD.stations)) app.map.setStations([]);
     // Old traffic would look like aircraft that are still there
     if (name === 'traffic' && s.hasFailed && !(Date.now() - s.time < OLD.traffic)) app.map.setTraffic([]);
     s.timer = setTimeout(() => refresh(name), s.hasFailed ? Math.max(30000, INTERVAL[name]) : INTERVAL[name]);
@@ -109,6 +147,7 @@ export function setLive(name, isOn) {
     } else {
         clearTimeout(s.timer);
         if (name === 'traffic') app.map.setTraffic([]);
+        else if (name === 'stations') app.map.setStations([]);
         else app.map.removeRaster(name);
     }
     render();

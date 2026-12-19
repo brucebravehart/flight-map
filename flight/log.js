@@ -9,6 +9,7 @@ import { formatClock, formatDuration, isNight } from './nav.js';
 import { createPhotosCard } from './papers.js';
 import { rateApproach } from './performance.js';
 import { createCostCard, createImportButton, createRevalidationCard, createStatisticsCard, printLogbook } from './statistics.js';
+import { toKml } from './routes.js';
 import { getDebriefTasks } from './tasks.js';
 import { format, toUnit, unitField, unitOf } from './../units.js';
 
@@ -149,6 +150,7 @@ export async function renderDebrief(root, signal) {
                 }
             }),
             points.length > 1 && button('Export GPX', { iconName: 'download', onClick: () => exportGpx(flight, points) }),
+            points.length > 1 && button('Export KML', { iconName: 'download', onClick: () => downloadFile(`${getRouteName(flight)}.kml`, toKml(getRouteName(flight), flight.route, points), 'application/vnd.google-earth.kml+xml') }),
             button('Delete', {
                 className: 'danger', onClick: async () => {
                     if (!await confirmDialog({ title: 'Delete this flight?', text: 'The track and review are lost. The logbook entry stays.', confirm: 'Delete', danger: true })) return;

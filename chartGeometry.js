@@ -68,6 +68,20 @@ export function fitSwissChart(points, size) {
 }
 
 /**
+ * Places a page with north at the top from one landmark and its size
+ * @param {{ page: number[], map: number[] }} point
+ * @param {number[]} size - Width and height of the page in meters on the ground
+ */
+export function fitScaledChart({ page: [x, y], map }, [width, height]) {
+    const [mx, my] = toMercator(map);
+    const perMeter = 1 / (EARTH_CIRCUMFERENCE * Math.cos(toRad(map[1])));
+    return {
+        corners: [[0, 0], [1, 0], [1, 1], [0, 1]].map(([cx, cy]) => fromMercator([mx + (cx - x) * width * perMeter, my + (cy - y) * height * perMeter])),
+        errors: [0]
+    };
+}
+
+/**
  * Corners (top left, top right, bottom right, bottom left) of a stored chart config
  */
 export function getChartCorners(config, aspect) {

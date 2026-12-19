@@ -1,9 +1,9 @@
 import { StorageManager } from './../../../storageManager.js';
 import {
-    fitChart, fitSwissChart, fromMercator, getGridCorners, getManualCorners, toMercator
+    fitChart, fitScaledChart, fitSwissChart, fromMercator, getGridCorners, getManualCorners, toMercator
 } from './../../../chartGeometry.js';
 import { matchRunway, mergeRunways, readChart } from './chartDetection.js';
-import { button, chartTitle, h, perFrame, toast } from './../../../ui.js';
+import { button, chartTitle, h, parseNumber, perFrame, setFieldError, toast } from './../../../ui.js';
 
 const storage = new StorageManager();
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
@@ -34,6 +34,8 @@ let runwayPoints = null; // Both ends of the runway on an airfield sheet, as lan
 let hasSavedPlacement = false; // Keep the mode of a saved overlay instead of choosing the best one
 let placement = null; // Manual values { center, scale, orientation }, null until the chart is placed
 let points = []; // Matched landmarks: { page: [x, y], map: [lng, lat] }, the last one may miss one side
+let paperScale = null; // 50000 for 1:50 000, entered by the pilot. Then one landmark is enough.
+let paperSize = null; // Width and height of the page in meters
 let pageAspectRatio = 1; // Page width / height
 let pageLoaded = false;
 let markers = [];
@@ -85,6 +87,8 @@ Promise.all([storage.init(), loaded(map), loaded(chart)]).then(async () => {
         targetPdfName = config.pdf_name;
         placement = { center: config.center, scale: config.scale, orientation: config.orientation };
         points = config.points || [];
+        paperScale = config.paperScale || null;
+        $('paper-scale').value = paperScale || '';
         mode = points.length ? 'match' : config.grid ? 'auto' : 'manual';
         hasSavedPlacement = true;
     }
@@ -130,6 +134,7 @@ async function loadChart() {
     const url = canvas.toDataURL('image/png');
     // Must match the main map, which also uses the unrounded page size
     pageAspectRatio = size.width / size.height;
+    paperSize = [size.width, size.height].map(points => (points / 72) * 0.0254);
 
     const pageCorners = [[0, 0], [1, 0], [1, 1], [0, 1]].map(fromPage);
     chart.addSource(CHART_ID, { type: 'image', url, coordinates: pageCorners });
@@ -209,6 +214,7 @@ function getFit() {
     // With a known size one landmark is enough. More landmarks only use the size if the printed
     // coordinates confirm it, otherwise they are the better source.
     if (swissChart && (swissChart.verified || complete.length === 1)) return fitSwissChart(complete, swissChart.size);
+    if (paperScale && paperSize && complete.length === 1) return fitScaledChart(complete[0], paperSize.map(meters => meters * paperScale));
     return fitChart(complete, pageAspectRatio);
 }
 
@@ -367,6 +373,7 @@ function drawOverlay() {
         sliderRotate.value = placement.orientation;
         $('val-rotate').textContent = `${placement.orientation.toFixed(1)}°`;
     }
+    $('scale-row').hidden = Boolean(swissChart) || points.filter(isComplete).length > 1;
     $('match-status').textContent = describeMatch(fit);
     showLandmarks(fit);
     showHints();
@@ -381,11 +388,11 @@ function drawOverlay() {
 function describeMatch(fit) {
     const complete = points.filter(isComplete).length;
     if (!complete) {
-        return swissChart
+        return swissChart || paperScale
             ? 'One landmark is enough for this chart, its scale is known. The best one is the end of a runway.'
             : 'Tap the same spot on the chart and on the map. Runway ends and road crossings are good. Two spots place the chart, choose them far apart.';
     }
-    if (!fit) return complete === 1 ? 'One more landmark places the chart. Choose it far away from the first.' : 'These landmarks are too close together. Add one further away.';
+    if (!fit) return complete === 1 ? 'One more landmark places the chart, far away from the first. Or enter the scale of the chart.' : 'These landmarks are too close together. Add one further away.';
     if (complete < 3 && !fit.grid || complete === 1) return 'Chart placed. Save it, or add another landmark to check how well it fits.';
     const worst = Math.max(...fit.errors);
     const isGood = worst <= getPageHeight(fit.corners) / 150;
@@ -437,6 +444,14 @@ aerialButton.addEventListener('click', () => {
     aerialButton.setAttribute('aria-pressed', String(isAerial));
     map.setLayoutProperty(AERIAL_ID, 'visibility', isAerial ? 'visible' : 'none');
 });
+$('paper-scale').addEventListener('change', ({ target }) => {
+    const value = parseNumber(target.value.replace(/^\s*1\s*:/, ''));
+    const isValid = value === null || (value >= 1000 && value <= 5000000);
+    setFieldError($('scale-row'), isValid ? '' : 'Enter the number after "1:", for example 50000');
+    paperScale = isValid ? value : null;
+    update();
+    if (mode === 'match' && getFit() && points.filter(isComplete).length === 1) showPlacement();
+});
 $('clear-points-btn').addEventListener('click', () => { points = []; update(); });
 sliderScale.addEventListener('input', () => {
     if (!placement) return;
@@ -452,6 +467,7 @@ sliderRotate.addEventListener('input', () => {
 $('save-config-btn').addEventListener('click', async () => {
     const record = { configId: targetConfigId, pdf_name: targetPdfName, ...placement };
     if (mode === 'match') record.points = points.filter(isComplete);
+    if (mode === 'match' && paperScale && record.points.length === 1) record.paperScale = paperScale;
     else if (mode === 'auto' && runwayPoints) record.points = runwayPoints;
     const grid = mode === 'auto' ? swissChart?.grid : mode === 'match' && getFit().grid;
     if (grid) record.grid = grid;

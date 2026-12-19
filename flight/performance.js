@@ -46,13 +46,27 @@ export function getClimb(aircraft, altitude, elevation, groundSpeed, total) {
 
 /**
  * Altitude of the plan at a place of the route: climb, cruise and descent. A short route doesn't reach the cruise.
- * @param {object} way - { from, to: elevation of both airfields in ft|null, flown, left: NM since the departure and to the end }
+ * @param {object} way - { from, to: elevation of both airfields in ft|null, flown, left: NM since the departure and to the end,
+ *   limits: see getLimits() }
  */
-export function getPlannedAltitude(aircraft, altitude, { from, to, flown, left }) {
+export function getPlannedAltitude(aircraft, altitude, { from, to, flown, left, limits = [] }) {
     const up = aircraft?.climbRate && aircraft.climbSpeed ? (aircraft.climbRate * 60) / aircraft.climbSpeed : USUAL_SLOPE;
     const speed = getCruise(aircraft, altitude).tas;
     const down = aircraft?.descentRate && speed ? (aircraft.descentRate * 60) / speed : USUAL_SLOPE;
-    return Math.min(altitude, from === null ? Infinity : from + up * flown, to === null ? Infinity : Math.max(to, to + CIRCUIT_HEIGHT + down * (left - FINAL)));
+    // Descends before a maximum and climbs again after it. A minimum comes last, it is usually there because of the terrain.
+    let wanted = altitude;
+    for (const { d, max } of limits) if (max !== null) wanted = Math.min(wanted, max + (flown < d ? down * (d - flown) : up * (flown - d)));
+    for (const { d, min } of limits) if (min !== null) wanted = Math.max(wanted, min - (flown < d ? up * (d - flown) : down * (flown - d)));
+    return Math.min(wanted, from === null ? Infinity : from + up * flown, to === null ? Infinity : Math.max(to, to + CIRCUIT_HEIGHT + down * (left - FINAL)));
+}
+
+// Minimum and maximum altitudes of the waypoints between departure and destination: [{ d (NM from the start), min, max, waypoint }]
+export function getLimits(route) {
+    let d = 0;
+    return route.slice(1, -1).map((waypoint, i) => {
+        d += distance(route[i], waypoint);
+        return { d, min: waypoint.minAltitude ?? null, max: waypoint.maxAltitude ?? null, waypoint };
+    }).filter(l => l.min !== null || l.max !== null);
 }
 
 // Position "d" NM after the start of the route

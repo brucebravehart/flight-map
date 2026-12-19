@@ -7,6 +7,7 @@ const DEFAULTS = {
     voice: true, // Spoken warnings in flight
     night: false, // Red colors for flights in the dark
     simple: false, // Fewer and larger buttons
+    clock: false, // UTC clock with a stopwatch on the map
     currency: 'CHF',
     backupDays: 30, // Reminder to save a backup, 0 for never
     lastBackup: null,

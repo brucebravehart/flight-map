@@ -11,7 +11,7 @@ import { button, confirmDialog, createProgressBar, downloadFile, field, h, selec
 import { createUnitsForm, getUnits, onUnitsChange, setUnits, unitField } from './../units.js';
 
 const $ = (id) => document.getElementById(id);
-const BACKUP_STORES = ['aircraft', 'flights', 'tracks', 'logbook', 'chart_configs', 'ink', 'routes', 'passengers', 'field_notes'];
+const BACKUP_STORES = ['aircraft', 'flights', 'tracks', 'logbook', 'chart_configs', 'ink', 'routes', 'passengers', 'field_notes', 'own_points'];
 const storage = new StorageManager();
 
 renderPilot();
@@ -59,7 +59,7 @@ function renderDisplay() {
 }
 
 async function renderData() {
-    const [airfields, airspaces, points, distances] = await Promise.all(['airfields', 'airspaces', 'points', 'distances'].map(s => storage.getAll(s)));
+    const [airfields, airspaces, points, distances, variations] = await Promise.all(['airfields', 'airspaces', 'points', 'distances', 'variations'].map(s => storage.getAll(s)));
     const date = (key) => localStorage.getItem(key)?.slice(0, 10) || 'unknown date';
     const sources = [...new Set(airspaces.filter(s => s.source !== 'swiss').map(s => s.source))];
     const bar = createProgressBar();
@@ -106,7 +106,7 @@ async function renderData() {
         h('h3', {}, 'Restricted areas, neighbouring countries, reporting points'),
         h('p', {}, hasAreas ? `${points.length} reporting points, usable runway lengths of ${distances.length} airfields, ${date('flighttrack_neighbours_date')}` : 'Not loaded'),
         hasAreas && !hasNeighbours(airspaces) && h('p', { class: 'error-text' }, 'Update them: Austria and parts of Germany and Italy are missing.') || '',
-        hasAreas && hasNeighbours(airspaces) && !distances.length && h('p', { class: 'error-text' }, 'Update them: the usable runway lengths (TORA, LDA) are missing.') || '',
+        hasAreas && hasNeighbours(airspaces) && !(distances.length && variations.length) && h('p', { class: 'error-text' }, distances.length ? 'Update them: the magnetic variation is missing.' : 'Update them: the usable runway lengths (TORA, LDA) and the magnetic variation are missing.') || '',
         h('div', { class: 'button-row' }, neighbours, h('a', { class: 'btn quiet', href: OFM_URL, target: '_blank', rel: 'noopener noreferrer' }, 'Report an error')),
         h('p', { class: 'secondary-text small' }, 'Covers Austria, Czechia, Slovenia, northern Italy, Germany without the north, and the east of France around Basel, Strasbourg and Lyon. From open flightmaps, made by volunteers. Not certified and no primary source for navigation: check the official publication. If you find a mistake, please report it there. Update every 28 days.'),
         h('p', { class: 'secondary-text small' }, 'Obstacles: Federal Office of Civil Aviation, part of the app. Webcams: © OpenStreetMap contributors.'));
@@ -115,7 +115,7 @@ async function renderData() {
 function renderBackup() {
     const input = h('input', { type: 'file', accept: '.json,.txt,application/json,text/plain', hidden: true, onchange: () => { restore(input.files[0]); input.value = ''; } });
     $('backup').append(
-        h('p', { class: 'secondary-text' }, 'Aircraft, flights, tracks, logbook, routes, people, your notes and pilot data in one file. PDF charts, documents and photos are not included. Keep a copy outside this device.'),
+        h('p', { class: 'secondary-text' }, 'Aircraft, flights, tracks, logbook, routes, people, your notes, your places and pilot data in one file. PDF charts, documents and photos are not included. Keep a copy outside this device.'),
         h('div', { class: 'button-row' },
             button('Save backup', {
                 iconName: 'download', onClick: async () => {

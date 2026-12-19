@@ -10,6 +10,9 @@ export const OFFICIAL_CHARTS = {
     glider: 'ch.bazl.segelflugkarte'
 };
 export const getOfficialUrl = (layer) => `https://wmts.geo.admin.ch/1.0.0/${layer}/default/current/3857/{z}/{x}/{y}.png`;
+// Other maps of swisstopo for the main map, the upper one last
+export const SWISS_MAPS = { topo: 'ch.swisstopo.pixelkarte-farbe', aerial: 'ch.swisstopo.swissimage' };
+export const getSwissMapUrl = (layer) => getOfficialUrl(layer).replace(/png$/, 'jpeg');
 export const fillTemplate = (template) => (z, x, y) => template.replace('{z}', z).replace('{x}', x).replace('{y}', y);
 
 // width: NM around the points

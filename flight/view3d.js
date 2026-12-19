@@ -6,7 +6,7 @@ import { app, getAircraft, getField } from './context.js';
 import { addAirspace, createAircraftMesh, Lines, Solids, toColor } from './mesh.js';
 import { bearing, destination, distance, FEET, isInside, samplePath, turn } from './nav.js';
 import { loadObstacles } from './obstacles.js';
-import { getPlannedAltitude } from './performance.js';
+import { getLimits, getPlannedAltitude } from './performance.js';
 import { Scene3d } from './scene3d.js';
 import { getElevation } from './terrain.js';
 import { AIRSPACE_COLORS } from './../mapManager.js';
@@ -337,7 +337,7 @@ function buildGates(fix) {
         const total = samplePath(points, 100).at(-1).d;
         // How far the aircraft is along the current leg
         const along = Math.max(0, distance(points[0], fix) * Math.cos(turn(bearing(points[0], points[1]), bearing(points[0], fix)) * RAD));
-        const elevations = { from: getField(current.route[0])?.elevation ?? null, to: getField(end)?.elevation ?? null };
+        const elevations = { from: getField(current.route[0])?.elevation ?? null, to: getField(end)?.elevation ?? null, limits: getLimits(current.route) };
         for (let d = Math.max(GATE_STEP, Math.ceil((along - 0.3) / GATE_STEP) * GATE_STEP); d < Math.min(total, along + GATE_RANGE); d += GATE_STEP) {
             const p = pointOn(points, d);
             const altitude = getPlannedAltitude(getAircraft(current), current.altitude, { ...elevations, flown: flown + d, left: total - d }) / FEET;

@@ -143,16 +143,41 @@ export function findCrossings(spaces, samples, qnh, time = Date.now()) {
     const way = getBounds(samples.map(s => [s.lng, s.lat]));
     return spaces.flatMap((space) => {
         if (!isActive(space, time)) return [];
-        // Most airspaces are far away, comparing the bounds is enough for them
-        if (!bounds.has(space)) bounds.set(space, getBounds(space.polygons.flat()));
-        const box = bounds.get(space);
-        if (box[0] > way[2] || box[2] < way[0] || box[1] > way[3] || box[3] < way[1]) return [];
+        if (!isNear(space, way)) return [];
         const sample = samples.find(s => isInAirspace(space, s, s.altitude, { ground: s.ground, qnh }));
         return sample ? [{ space, sample }] : [];
     }).sort((a, b) => a.sample.d - b.sample.d);
 }
 
 export const isActive = ({ from, to }, time) => !(from && Date.parse(from) > time) && !(to && Date.parse(to) < time);
+
+/**
+ * Airspaces above and below a route, for the side view
+ * @param {Array} samples - { lng, lat, d, ground } along the way
+ * @returns {Array} [{ space, runs: [[{ d, lower, upper (ft) }, ...], ...] }], a run is a part of the route inside it
+ */
+export function findSections(spaces, samples, qnh, time = Date.now()) {
+    const way = getBounds(samples.map(s => [s.lng, s.lat]));
+    return spaces.flatMap((space) => {
+        if (!isActive(space, time) || !isNear(space, way)) return [];
+        const runs = [[]];
+        for (const s of samples) {
+            if (space.polygons.some(polygon => isInside(s, polygon))) {
+                const conditions = { ground: s.ground, qnh };
+                runs.at(-1).push({ d: s.d, lower: toAltitude(space.lower, conditions, false), upper: toAltitude(space.upper, conditions, true) });
+            } else if (runs.at(-1).length) runs.push([]);
+        }
+        const found = runs.filter(run => run.length);
+        return found.length ? [{ space, runs: found }] : [];
+    });
+}
+
+// Most airspaces are far away, comparing the bounds is enough for them
+function isNear(space, way) {
+    if (!bounds.has(space)) bounds.set(space, getBounds(space.polygons.flat()));
+    const box = bounds.get(space);
+    return !(box[0] > way[2] || box[2] < way[0] || box[1] > way[3] || box[3] < way[1]);
+}
 
 const bounds = new WeakMap(); // Airspace -> [west, south, east, north]
 

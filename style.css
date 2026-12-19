@@ -295,6 +295,7 @@ body { display: flex; flex-direction: column; }
 .aircraft-choice .field { flex: 1; }
 .value-row { display: flex; justify-content: space-between; gap: 12px; }
 .value-row > span { color: var(--text-2); }
+.leg-details { display: block; color: var(--text-2); font-weight: 400; white-space: normal; }
 .value-row b { font-variant-numeric: tabular-nums; text-align: right; }
 .side-panel .card > .value-row + .value-row { margin-top: 4px; }
 .side-panel .card > .value-row.total { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--divider); }
@@ -375,6 +376,9 @@ body { display: flex; flex-direction: column; }
 .search-results button { padding: 4px 8px; border-bottom: 1px solid var(--divider); }
 .search-results button:active { background: var(--raised); }
 .search-results b { flex: 0 0 64px; }
+.search-results .place { flex-direction: column; align-items: flex-start; justify-content: center; gap: 0; }
+.search-results .place b { flex: none; }
+.search-results .place span { color: var(--text-2); font-size: 14px; }
 
 .side-panel summary { display: flex; align-items: center; min-height: var(--tap); cursor: pointer; font-weight: 600; list-style: none; }
 .side-panel summary::-webkit-details-marker { display: none; }
@@ -519,6 +523,38 @@ body { display: flex; flex-direction: column; }
 .accent-text { color: var(--accent); }
 
 /* Layers from the internet, with their age */
+/* Clock and stopwatch */
+.clock { align-items: center; align-self: flex-start; gap: 4px; padding: 4px 6px 4px 14px; pointer-events: auto; }
+.clock[hidden] { display: none; }
+.clock > span { display: flex; flex-direction: column; min-width: 64px; }
+.clock small { color: var(--text-2); font-size: 13px; line-height: 16px; }
+.clock-time { font-size: 20px; line-height: 26px; font-variant-numeric: tabular-nums; }
+
+/* Forecast on the map, with the time below the finger */
+.forecast-bar {
+  position: absolute;
+  right: calc(var(--edge) + 96px);
+  bottom: calc(var(--edge) + 56px + 12px + var(--safe-bottom));
+  left: calc(var(--edge) + var(--safe-left));
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 560px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-card);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.forecast-bar[hidden] { display: none; }
+.forecast-bar .btn { white-space: nowrap; }
+/* Phones: the whole width, above the button to follow */
+@media (max-width: 599px) {
+  .forecast-bar { right: var(--edge); bottom: calc(var(--edge) + 2 * (56px + 12px) + var(--safe-bottom)); }
+}
+.forecast-bar b { font-variant-numeric: tabular-nums; }
+.cloud-scale { width: 60px !important; background: linear-gradient(90deg, #eef2f5, #525e68); }
+
 .live-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .live-chips[hidden] { display: none; }
 .live-chip { padding: 4px 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text); box-shadow: var(--shadow); font-size: 13px; line-height: 18px; }

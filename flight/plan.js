@@ -1,29 +1,30 @@
 // Stage 1: route, times, fuel, terrain and airspaces
 
 import { createAircraftPicture } from './../aircraftPicture.js';
-import { button, confirmDialog, createProgressBar, field, h, selectField, setCodeInput, toast } from './../ui.js';
+import { button, confirmDialog, createProgressBar, downloadFile, field, h, selectField, setCodeInput, toast } from './../ui.js';
 import { findCrossings, formatLimits } from './airspaces.js';
-import { longestRunway } from './airfields.js';
-import { computePlan, describeUnknownAirspaces, getRouteKey, getWindKey } from './calculations.js';
+import { describeNavaid, longestRunway } from './airfields.js';
+import { computePlan, describeUnknownAirspaces, getAltitudeProfile, getProfileKey, getRouteKey, getVariation, getWindKey } from './calculations.js';
 import { createAltitudeCard, createReturnCard } from './advice.js';
-import { createChart } from './charts.js';
 import {
-    addToRoute, app, createFlight, deleteFlight, emitData, events, getAircraft, getField, getRouteName, setRoute, toWaypoint, updateFlight
+    addToRoute, app, createFlight, deleteFlight, emitData, events, getAircraft, getField, getLabel, getRouteName, setRoute, toWaypoint, updateFlight
 } from './context.js';
 import { downloadFlightData, isDownloading } from './flightData.js';
 import { hasNeighbours } from './neighbours.js';
 import { joinNotices } from './notam.js';
 import { findOnRoute, loadObstacles, OBSTACLE_NAMES } from './obstacles.js';
-import { searchPoints } from './places.js';
+import { searchPlaces, searchPoints } from './places.js';
 import { createRoutesCard } from './routes.js';
 import { distance, formatClock, formatDirection, formatDuration, parsePosition } from './nav.js';
 import { createPhaseEditor } from './phaseEditor.js';
+import { createSideViewCard, findLeastClearance } from './sideView.js';
 import { createReadyCard } from './prepare.js';
 import { createTasksCard } from './tasks.js';
 import { getProfile } from './terrain.js';
 import { format, formatNumber, toUnit, unitField, unitOf } from './../units.js';
 import { fetchForecast, formatWind } from './weather.js';
 
+const AIRSPACE_MARGIN = 300; // ft
 let profile = { key: null, samples: null }; // Also "loading", the promise of the samples
 
 /**
@@ -59,6 +60,7 @@ export function renderPlan(root, signal) {
     const results = h('div', { class: 'stack' });
     const alternate = h('div', { class: 'wide' });
     const picture = h('div');
+    const variation = h('p', { class: 'secondary-text small' });
     const { flight } = app;
 
     const wind = flight.manualWind || {};
@@ -90,10 +92,11 @@ export function renderPlan(root, signal) {
                     field('Wind from', wind.dir, dir => setWind({ dir }), { type: 'number', unit: '°T', max: 360 }),
                     unitField('Wind speed', 'speed', wind.speed, speed => setWind({ speed })),
                     field('Variation, east positive', flight.variation, (v) => {
-                        localStorage.setItem('flighttrack_variation', v ?? 0);
-                        updateFlight({ variation: v ?? 0 });
-                    }, { type: 'number', unit: '°', min: -180 })
-                ))),
+                        if (v === null) localStorage.removeItem('flighttrack_variation');
+                        else localStorage.setItem('flighttrack_variation', v);
+                        updateFlight({ variation: v });
+                    }, { type: 'number', unit: '°', min: -180, max: 180, placeholder: 'Automatic' })
+                ), variation)),
         createPhaseEditor(signal), createAltitudeCard(), results, createReadyCard(signal, false),
         h('div', { class: 'button-row' }, button('Plan the next leg', { iconName: 'plus', onClick: planNextLeg }), button('Try in the simulator', { iconName: 'plane', onClick: () => app.simulate() })),
         button('Delete this flight', {
@@ -107,6 +110,7 @@ export function renderPlan(root, signal) {
 
     const refresh = () => {
         renderAlternate(alternate);
+        variation.textContent = describeVariation(flight);
         picture.replaceChildren(...(getAircraft() ? [createAircraftPicture(getAircraft())] : []));
         renderResults(results);
         loadWinds();
@@ -116,6 +120,15 @@ export function renderPlan(root, signal) {
     refresh();
     events.addEventListener('flight', refresh, { signal });
     events.addEventListener('data', refresh, { signal });
+}
+
+function describeVariation(flight) {
+    if (flight.variation !== null) return 'Your variation is used for every leg. Leave the field empty to use the one of the place.';
+    const [first] = flight.route;
+    if (!first) return '';
+    const { value, isKnown } = getVariation(flight, first);
+    return isKnown ? `Variation by itself: ${value.toFixed(1)}° at ${getLabel(first)}, from the airfields around it. About half a degree accurate.`
+        : `The variation of this place isn't known, ${value}° is used. Load or update the areas and points in the settings under Flight data.`;
 }
 
 // A flight with several legs is a chain of flights. Each has its own fuel, load, weather and logbook entry.
@@ -173,7 +186,8 @@ function renderRoute(root) {
     };
     const search = root.querySelector('.search') || createSearch();
     const rows = route.map((waypoint, i) => h('li', {},
-        h('span', { class: 'grow' }, h('b', {}, waypoint.name), h('small', { class: 'secondary-text' }, getField(waypoint)?.name || '')),
+        h('span', { class: 'grow' }, h('b', {}, getLabel(waypoint)), h('small', { class: 'secondary-text' }, [waypoint.label && waypoint.name, getField(waypoint)?.name || describeWaypoint(waypoint), describeDetails(waypoint)].filter(Boolean).join(', '))),
+        button(`Details of ${getLabel(waypoint)}`, { className: 'quiet', iconName: 'notes', iconOnly: true, onClick: () => openWaypoint(i) }),
         i > 0 && button(`Move ${waypoint.name} up`, { className: 'quiet', iconName: 'up', iconOnly: true, onClick: () => move(i, i - 1) }),
         button(`Remove ${waypoint.name}`, { className: 'quiet', iconName: 'close', iconOnly: true, onClick: () => setRoute(route.toSpliced(i, 1)) })
     ));
@@ -189,26 +203,92 @@ function renderRoute(root) {
     root.append(...[list, local, tools].filter(Boolean));
 }
 
+function describeWaypoint({ name, lng, lat }) {
+    const navaid = app.fields.all.find(f => f.kind === 'navaid' && f.ident === name && f.lng === lng && f.lat === lat);
+    return navaid ? describeNavaid(navaid) : '';
+}
+
+export const describeDetails = (w) => [
+    w.frequency && w.frequency.toFixed(3), w.minAltitude != null && `at least ${format('altitude', w.minAltitude)}`,
+    w.maxAltitude != null && `at most ${format('altitude', w.maxAltitude)}`, w.remark
+].filter(Boolean).join(', ');
+
+// Own name, remark, frequency and altitude limits of a waypoint
+function openWaypoint(index) {
+    const { flight } = app;
+    const waypoint = flight.route[index];
+    const { label, remark, frequency, minAltitude, maxAltitude, ...base } = waypoint;
+    const change = { label, remark, frequency, minAltitude, maxAltitude };
+    const isBetween = index > 0 && index < flight.route.length - 1;
+    const step = unitOf('altitude') === 'm' ? 50 : 100;
+    const error = h('p', { class: 'error-text', role: 'alert' });
+    const save = () => {
+        if (dialog.querySelector('.field-error')) return;
+        if (change.minAltitude != null && change.maxAltitude != null && change.minAltitude > change.maxAltitude) {
+            error.textContent = 'The minimum is above the maximum.';
+            return;
+        }
+        dialog.close();
+        const kept = Object.fromEntries(Object.entries(change).filter(([, v]) => v !== undefined && v !== null && v !== ''));
+        updateFlight({ route: flight.route.with(index, { ...base, ...kept }) }, flight);
+    };
+    const dialog = h('dialog', { class: 'confirm' },
+        h('h2', {}, getLabel(waypoint)),
+        h('div', { class: 'fields' },
+            field('Own name', label, (v) => { change.label = v.trim(); }, { maxLength: 24, placeholder: waypoint.name }),
+            field('Frequency', frequency, (v) => { change.frequency = v; }, { type: 'number', unit: 'MHz', min: 108, max: 137 }),
+            isBetween && unitField('Minimum altitude', 'altitude', minAltitude, (v) => { change.minAltitude = v; }, { step }),
+            isBetween && unitField('Maximum altitude', 'altitude', maxAltitude, (v) => { change.maxAltitude = v; }, { step })),
+        field('Remark', remark, (v) => { change.remark = v.trim(); }, { maxLength: 200 }),
+        isBetween && h('p', { class: 'small secondary-text' }, 'Climb and descent are planned so that these altitudes fit.'), error,
+        h('div', { class: 'button-row' }, button('Cancel', { onClick: () => dialog.close() }), button('Save', { className: 'primary', onClick: save })));
+    dialog.addEventListener('close', () => dialog.remove());
+    document.body.append(dialog);
+    dialog.showModal();
+}
+
 function createSearch() {
     const results = h('ul', { class: 'search-results' });
     const choose = (waypoint) => {
         input.value = '';
         results.replaceChildren();
+        stopSearch();
         addToRoute(waypoint, distance);
         app.map.showPoints(app.flight.route);
     };
+    // Towns and mountains come from the internet, so only after a pause in typing
+    let timer = null;
+    let search = null;
+    const stopSearch = () => {
+        clearTimeout(timer);
+        search?.abort();
+    };
+    const findPlaces = (text) => {
+        timer = setTimeout(async () => {
+            search = new AbortController();
+            const { signal } = search;
+            const places = await searchPlaces(text, signal).catch(() => []);
+            if (signal.aborted || !places.length) return;
+            results.querySelector('.nothing')?.remove();
+            results.append(...places.map(toRow));
+        }, 400);
+    };
+    const toRow = (match, isPosition) => h('li', {}, h('button', {
+        type: 'button', class: match.place ? 'place' : '', onclick: () => choose(isPosition === true ? { name: 'WPT', lng: match.lng, lat: match.lat } : match.place ? match.place : match.point ? { name: match.point.label, lng: match.lng, lat: match.lat } : toWaypoint(match))
+    }, h('b', {}, match.ident), h('span', {}, match.kind === 'navaid' ? describeNavaid(match) : match.name)));
     const update = () => {
+        stopSearch();
+        const text = input.value.trim();
         const position = parsePosition(input.value);
         const matches = position
             ? [{ ident: 'Position', name: input.value.trim(), ...position }]
             : [...app.fields.search(input.value), ...searchPoints(input.value)];
-        results.replaceChildren(...matches.map(match => h('li', {}, h('button', {
-            type: 'button', onclick: () => choose(position ? { name: 'WPT', ...position } : match.point ? { name: match.point.label, lng: match.lng, lat: match.lat } : toWaypoint(match))
-        }, h('b', {}, match.ident), h('span', {}, match.name)))));
-        if (!matches.length && input.value.trim().length > 1) results.replaceChildren(h('li', { class: 'secondary-text' }, 'Nothing found'));
+        results.replaceChildren(...matches.map(match => toRow(match, Boolean(position))));
+        if (!matches.length && text.length > 1) results.replaceChildren(h('li', { class: 'secondary-text nothing' }, 'Nothing found'));
+        if (!position && text.length > 2 && navigator.onLine) findPlaces(text);
     };
     const input = h('input', {
-        type: 'search', placeholder: 'Airfield, navaid or coordinates', autocomplete: 'off', oninput: update,
+        type: 'search', placeholder: 'Airfield, place or coordinates', autocomplete: 'off', oninput: update,
         onkeydown: (e) => { if (e.key === 'Enter') results.querySelector('button')?.click(); }
     });
     input.setAttribute('aria-label', 'Add to route');
@@ -256,7 +336,7 @@ async function loadProfile(onReady) {
     const { flight } = app;
     const { route } = flight;
     const key = getRouteKey(flight);
-    if (profile.key === key && profile.samples) return;
+    if (profile.key === key && profile.samples) return storeClearance(flight);
     if (profile.key !== key) profile = { key, samples: null, loading: route.length > 1 ? getProfile(route) : null };
     if (!profile.loading) return;
     // Every open view waits for the same download
@@ -267,8 +347,16 @@ async function loadProfile(onReady) {
     const highest = Math.round(Math.max(...known.map(s => s.ground)));
     // Kept with the flight for the open points
     if (known.length && (flight.highestGround?.value !== highest || flight.highestGround.key !== key)) updateFlight({ highestGround: { key, value: highest } }, flight);
+    storeClearance(flight);
     onReady();
     if (samples.every(s => s.ground === null)) profile = { key: null, samples: null }; // Offline, try again later
+}
+
+// For the open points, which don't know the terrain
+function storeClearance(flight) {
+    const key = getProfileKey(flight);
+    if (flight.leastClearance?.key === key || !profile.samples?.some(s => s.ground !== null)) return;
+    updateFlight({ leastClearance: { key, value: findLeastClearance(flight, profile.samples)?.value ?? null } }, flight);
 }
 
 function renderResults(root) {
@@ -298,10 +386,22 @@ function renderResults(root) {
     }
     if (plan.minutes) cards.push(createNavLog(plan));
     if (plan.minutes) cards.push(createReturnCard(plan));
-    cards.push(createTerrainCard(), createObstacleCard(), createAirspaceCard());
+    cards.push(createSideViewCard(profile.samples), createObstacleCard(), createAirspaceCard());
     cards.push(h('div', { class: 'button-row' },
         button('Print', { onClick: () => window.print() })));
     root.replaceChildren(...cards);
+}
+
+// The navigation log for a spreadsheet, in the units of the screen
+export function toNavLogCsv(plan, flight = app.flight) {
+    const { at } = getAltitudeProfile(flight);
+    let flown = 0;
+    const quote = (value) => `"${String(value).replaceAll('"', '""')}"`;
+    const rows = [['From', 'To', 'Course °T', 'Heading °M', `Distance ${unitOf('distance')}`, 'Wind', `GS ${unitOf('speed')}`, 'Time', 'ETA UTC', `Altitude ${unitOf('altitude')}`, 'Frequency', 'Remark'],
+        ...plan.legs.map(leg => [getLabel(leg.from), getLabel(leg.to), formatDirection(leg.course), formatDirection(leg.magneticHeading), toUnit('distance', leg.distance).toFixed(1),
+            leg.wind ? formatWind(leg.wind) : '', Math.round(toUnit('speed', leg.groundSpeed)), formatDuration(leg.minutes), formatClock(leg.eta),
+            formatNumber('altitude', at(flown += leg.distance), { step: 100 }), leg.to.frequency?.toFixed(3) ?? '', leg.to.remark ?? ''])];
+    return `\ufeff${rows.map(row => row.map(quote).join(',')).join('\r\n')}`;
 }
 
 function createNavLog(plan) {
@@ -311,47 +411,10 @@ function createNavLog(plan) {
         h('table', {},
             h('thead', {}, h('tr', {}, ['To', 'MH', unitOf('distance'), `GS ${unitOf('speed')}`, 'Time', 'ETA'].map(t => h('th', { scope: 'col' }, t)))),
             h('tbody', {}, plan.legs.map(leg => h('tr', {},
-                h('th', { scope: 'row' }, leg.to.name),
+                h('th', { scope: 'row' }, getLabel(leg.to), describeDetails(leg.to) && h('small', { class: 'leg-details' }, describeDetails(leg.to))),
                 cell(`${formatDirection(leg.magneticHeading)}°`), cell(formatNumber('distance', leg.distance)),
-                cell(formatNumber('speed', leg.groundSpeed)), cell(formatDuration(leg.minutes)), cell(formatClock(leg.eta)))))));
-}
-
-function createTerrainCard() {
-    const { altitude } = app.flight;
-    const { samples } = profile;
-    const card = h('div', { class: 'card' }, h('h3', {}, 'Terrain'));
-    const known = samples?.filter(s => s.ground !== null) || [];
-    if (!known.length) {
-        card.append(h('p', { class: 'secondary-text' }, samples ? 'Terrain could not be loaded.' : 'Loading terrain…'));
-        if (!samples) card.append(createProgressBar());
-        return card;
-    }
-    const highest = known.reduce((a, b) => (b.ground > a.ground ? b : a));
-    const clearance = altitude - highest.ground;
-    const height = (value) => format('altitude', value, { step: 100 });
-    card.append(
-        h('p', { class: clearance < 1000 ? 'error-text' : '' }, clearance < 0
-            ? `The planned altitude is below the highest ground (${height(highest.ground)}).`
-            : `Highest ground ${height(highest.ground)}, clearance ${height(clearance)} at ${format('distance', highest.d)}.`),
-        createChart({
-            title: `Highest ground within 0.5 NM of the route and planned altitude in ${unitOf('altitude')}`,
-            series: [
-                { kind: 'area', points: samples.map(s => [toUnit('distance', s.d), s.ground === null ? null : toUnit('altitude', s.ground)]) },
-                { points: [0, samples.at(-1).d].map(d => [toUnit('distance', d), toUnit('altitude', altitude)]) }
-            ],
-            yMin: 0,
-            describe: (position) => {
-                const x = position / toUnit('distance', 1);
-                const s = samples.reduce((a, b) => (Math.abs(b.d - x) < Math.abs(a.d - x) ? b : a));
-                return `${toUnit('distance', s.d).toFixed(1)} ${unitOf('distance')}: ground ${s.ground === null ? 'unknown' : `${height(s.ground)}, clearance ${height(altitude - s.ground)}`}`;
-            },
-            hint: 'Line: planned altitude. Area: ground. Tap for values.',
-            formatX: x => `${x} ${unitOf('distance')}`
-        }),
-        known.length < samples.length && h('p', { class: 'error-text small' }, 'Parts of the terrain are unknown.') || '',
-        h('p', { class: 'small secondary-text' }, 'Ground without obstacles and trees. Peaks can be higher than shown.')
-    );
-    return card;
+                cell(formatNumber('speed', leg.groundSpeed)), cell(formatDuration(leg.minutes)), cell(formatClock(leg.eta)))))),
+        button('Spreadsheet (CSV)', { iconName: 'download', onClick: () => downloadFile(`${getRouteName(app.flight)}.csv`, toNavLogCsv(plan), 'text/csv') }));
 }
 
 function createObstacleCard() {
@@ -371,9 +434,11 @@ function createAirspaceCard() {
         return card;
     }
     if (!profile.samples) return card;
-    const samples = profile.samples.map(s => ({ ...s, altitude: app.flight.altitude }));
-    const crossings = findCrossings(app.airspaces, samples, app.flight.briefing?.qnh, Date.parse(app.flight.offBlock));
-    // Climb and descent pass below the planned altitude, so the zones at both ends always count
+    const { at } = getAltitudeProfile(app.flight);
+    const samples = profile.samples.map(s => ({ ...s, altitude: at(s.d) }));
+    // Nobody flies exactly at the planned altitude, so what is just above or below counts as well
+    const crossings = [0, -AIRSPACE_MARGIN, AIRSPACE_MARGIN].flatMap(m => findCrossings(app.airspaces, samples.map(s => ({ ...s, altitude: s.altitude + m })), app.flight.briefing?.qnh, Date.parse(app.flight.offBlock)));
+    // Climb and descent are only estimates, so the zones at both ends always count
     const ends = [samples[0], samples.at(-1)].flatMap(s => findCrossings(app.airspaces, [{ ...s, altitude: (s.ground ?? 0) + 500 }], app.flight.briefing?.qnh, Date.parse(app.flight.offBlock)));
     const spaces = [...new Map([...ends, ...crossings].map(c => [c.space.id, c.space])).values()];
     const unknown = describeUnknownAirspaces(app.flight);
@@ -381,7 +446,7 @@ function createAirspaceCard() {
         unknown && h('p', { class: 'error-text' }, `${unknown}. ${hasNeighbours(app.airspaces) ? 'There are no warnings for them. Use the official chart, or import an OpenAir file in the settings.' : 'There are no warnings for them. Load them in the settings under Flight data.'}`),
         spaces.length
             ? h('ul', { class: 'plain-list' }, spaces.map(s => h('li', {}, h('b', {}, s.name), h('span', { class: 'secondary-text' }, formatLimits(s)))))
-            : h('p', {}, 'None of the loaded airspaces at this altitude.'),
+            : h('p', {}, 'None of the loaded airspaces at the planned altitudes.'),
         h('p', { class: 'small secondary-text' }, hasNeighbours(app.airspaces) ? 'CTR, TMA and FIZ of Switzerland, areas and nearby parts of the neighbouring countries from open flightmaps (not certified), and what you imported. Class C above is not included. Check the ICAO chart and the DABS.' : 'CTR, TMA and FIZ of Switzerland and imported files. Restricted areas and neighbouring countries can be loaded in the settings. Check the ICAO chart and the DABS.')
     );
     return card;

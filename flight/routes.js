@@ -1,8 +1,8 @@
 // Saved routes, and routes as files, links and QR codes
 
 import { button, confirmDialog, downloadFile, field, h, toast } from './../ui.js';
-import { app, getRouteName, setRoute, toWaypoint } from './context.js';
-import { distance } from './nav.js';
+import { app, getField, getRouteName, setRoute, toWaypoint } from './context.js';
+import { distance, FEET } from './nav.js';
 
 const QR_JS = 'https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js';
 const MAX_POINTS = 60;
@@ -14,6 +14,20 @@ const escapeXml = (text) => String(text).replace(/[<>&"']/g, c => ({ '<': '&lt;'
 export function toGpx(route, name) {
     const points = route.map(w => `<rtept lat="${w.lat}" lon="${w.lng}"><name>${escapeXml(w.name)}</name></rtept>`);
     return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="FlightTrack" xmlns="http://www.topografix.com/GPX/1/1"><rte><name>${escapeXml(name)}</name>\n${points.join('\n')}\n</rte></gpx>`;
+}
+
+/**
+ * For Google Earth
+ * @param {Array} points - Recorded positions [time, lng, lat, altitude in ft, ...], see recorder.js
+ */
+export function toKml(name, route, points = []) {
+    const line = (title, color, mode, coordinates) => `<Placemark><name>${title}</name><Style><LineStyle><color>${color}</color><width>4</width></LineStyle></Style><LineString><tessellate>1</tessellate><altitudeMode>${mode}</altitudeMode><coordinates>${coordinates.join(' ')}</coordinates></LineString></Placemark>`;
+    const hasAltitude = points.every(p => p[3] != null);
+    return `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>${escapeXml(name)}</name>
+${route.map(w => `<Placemark><name>${escapeXml(w.name)}</name><Point><coordinates>${w.lng},${w.lat}</coordinates></Point></Placemark>`).join('\n')}
+${route.length > 1 ? line('Route', 'ff7a18c2', 'clampToGround', route.map(w => `${w.lng},${w.lat}`)) : ''}
+${points.length > 1 ? line('Track', 'ff00a5ff', hasAltitude ? 'absolute' : 'clampToGround', points.map(p => `${p[1]},${p[2]}${hasAltitude ? `,${Math.round(p[3] / FEET)}` : ''}`)) : ''}
+</Document></kml>`;
 }
 
 // Flight plan of Garmin devices. Identifiers may only have letters and digits and have to be unique.
@@ -84,6 +98,35 @@ export function simplify(points, tolerance) {
     });
     if (worst.d <= tolerance) return [first, last];
     return [...simplify(points.slice(0, worst.i + 1), tolerance), ...simplify(points.slice(worst.i), tolerance).slice(1)];
+}
+
+/**
+ * Opens the route in ForeFlight: https://foreflight.com/support/app-urls/
+ * Only airfields go by their name. Other names could mean another point there, so they are sent as coordinates.
+ */
+export function toForeFlight(route, altitude, isField = w => Boolean(getField(w))) {
+    const part = (value, digits, letters) => {
+        const total = Math.round(Math.abs(value) * 6000) / 100;
+        const minutes = (total % 60).toFixed(2).padStart(5, '0');
+        return `${String(Math.floor(total / 60)).padStart(digits, '0')}${minutes}${letters[value < 0 ? 1 : 0]}`;
+    };
+    const points = route.map(w => (isField(w) ? w.name : `${part(w.lat, 2, 'NS')}/${part(w.lng, 3, 'EW')}`));
+    return `foreflightmobile://maps/search?q=${[...points, ...(altitude ? [`${Math.round(altitude)}ft`] : [])].join('+')}`;
+}
+
+// Garmin has no link for a route, but Garmin Pilot opens the file from the share menu of the device
+async function sendToGarmin(route, name) {
+    const file = new File([toFpl(route, name)], `${name}.fpl`, { type: 'application/octet-stream' });
+    if (navigator.canShare?.({ files: [file] })) {
+        try {
+            return await navigator.share({ files: [file] });
+        } catch (err) {
+            if (err.name === 'AbortError') return;
+            console.warn(err);
+        }
+    }
+    downloadFile(file.name, await file.text(), 'application/xml');
+    toast('Route saved as a file. Open it with Garmin Pilot from your downloads.', { duration: 7000 });
 }
 
 // Points next to a known airfield become this airfield, with its runways and frequencies
@@ -219,8 +262,12 @@ export function createRoutesCard() {
             h('div', { class: 'button-row' }, button('Import file', { onClick: () => input.click() }),
                 hasRoute && [
                     button('GPX', { iconName: 'download', onClick: () => downloadFile(`${getRouteName(app.flight)}.gpx`, toGpx(app.flight.route, getRouteName(app.flight)), 'application/gpx+xml') }),
+                    button('KML', { iconName: 'download', onClick: () => downloadFile(`${getRouteName(app.flight)}.kml`, toKml(getRouteName(app.flight), app.flight.route), 'application/vnd.google-earth.kml+xml') }),
                     button('Garmin FPL', { iconName: 'download', onClick: () => downloadFile(`${getRouteName(app.flight)}.fpl`, toFpl(app.flight.route, getRouteName(app.flight)), 'application/xml') }),
-                    button('Share', { onClick: () => openShare(app.flight.route) })]), input
+                    button('Share', { onClick: () => openShare(app.flight.route) })]),
+            hasRoute && h('div', { class: 'button-row' }, h('a', { class: 'btn', href: toForeFlight(app.flight.route, app.flight.altitude) }, 'Open in ForeFlight'),
+                button('Send to Garmin Pilot', { onClick: () => sendToGarmin(app.flight.route, getRouteName(app.flight)) })),
+            hasRoute && h('p', { class: 'small secondary-text' }, 'The other app has to be installed on this device. For Garmin Pilot, choose it in the share menu.'), input
         ].filter(Boolean));
     };
     card.append(h('summary', {}, 'Saved routes, import and share'), content);

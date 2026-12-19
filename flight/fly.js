@@ -6,13 +6,14 @@ import { describeSurface, longestRunway } from './airfields.js';
 import { findAirspacesAt, findCrossings, formatLimits, isInAirspace, samplesAhead } from './airspaces.js';
 import { createEmergencyView, createRadioCard, checkRunway } from './assist.js';
 import { computePlan } from './calculations.js';
-import { app, events, getAircraft, getField, updateFlight } from './context.js';
+import { app, events, getAircraft, getField, getLabel, updateFlight } from './context.js';
 import { bearing, distance, FEET, formatClock, formatDirection, formatDuration, turn } from './nav.js';
 import { finishNotes } from './notes.js';
 import { findObstacle, loadObstacles, OBSTACLE_NAMES } from './obstacles.js';
 import { getCruise, getGlideRing } from './performance.js';
 import { detectPhase, FLIGHT_PHASES, getCurrentPhase, getEnd, getPhase, getPhaseSetup } from './phases.js';
 import { followCircuit } from './places.js';
+import { describeDetails } from './plan.js';
 import { createChecklists } from './preflight.js';
 import { FlightRecorder } from './recorder.js';
 import { loadTerrain } from './prepare.js';
@@ -117,7 +118,7 @@ export function flyDirect(waypoint) {
     const index = findOnRoute(waypoint);
     updateFlight({ direct: { from: { lng, lat }, to: waypoint }, ...(index > 0 && { activeLeg: index }) }, app.active);
     app.map.centerOnAircraft();
-    toast(`Direct to ${waypoint.name}`);
+    toast(`Direct to ${getLabel(waypoint)}`);
 }
 
 // --- Phases ---
@@ -194,9 +195,11 @@ export function renderStrip() {
     const { name, end } = getPhase(setup.id);
     set('phase-name', end && setup.waypoint ? `${name} ${setup.waypoint.name}` : name);
     set('phase-frequencies', setup.frequencies.slice(0, 2).map(f => `${f.name.replace(`${setup.waypoint?.name} `, '')} ${f.mhz.toFixed(3)}`.replaceAll(' ', '\u00a0')).join(' \u2002'));
-    set('phase-notes', setup.notes);
     const guidance = getGuidance();
-    set('nav-next', guidance?.target.to.name);
+    const next = guidance?.target.to;
+    const details = next && [next.frequency?.toFixed(3), next.remark].filter(Boolean).join(', ');
+    set('phase-notes', [details && `${getLabel(next)}: ${details}`, setup.notes].filter(Boolean).join('. '));
+    set('nav-next', next && getLabel(next));
     set('nav-bearing', guidance?.left !== undefined ? `${formatDirection(guidance.bearing)}°` : null);
     set('nav-distance', guidance?.left !== undefined ? formatNumber('distance', guidance.left) : null);
     set('nav-time', guidance?.minutes != null ? formatDuration(guidance.minutes) : null);
@@ -445,10 +448,10 @@ function createRouteView() {
             const leg = plan.legs[i];
             const field = getField(waypoint);
             return h('li', { class: isActive ? 'active' : '' },
-                h('span', { class: 'grow' }, h('b', {}, waypoint.name),
+                h('span', { class: 'grow' }, h('b', {}, getLabel(waypoint)),
                     h('small', { class: 'secondary-text' }, [
                         format('distance', leg.distance), leg.magneticHeading !== undefined && `MH ${formatDirection(leg.magneticHeading)}°`,
-                        leg.minutes && formatDuration(leg.minutes), field?.frequencies.slice(0, 2).map(f => f.mhz.toFixed(3)).join(' / ')
+                        leg.minutes && formatDuration(leg.minutes), field?.frequencies.slice(0, 2).map(f => f.mhz.toFixed(3)).join(' / '), describeDetails(waypoint)
                     ].filter(Boolean).join(', '))),
                 button('Direct', { onClick: () => flyDirect(waypoint) }));
         })));

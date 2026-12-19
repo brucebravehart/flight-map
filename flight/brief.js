@@ -7,6 +7,7 @@ import { buildFlightPlanText, computePlan, OFFICIAL_CHECKS } from './calculation
 import { app, emit, events, getField, updateFlight } from './context.js';
 import { formatClock, sunTimes, windComponents } from './nav.js';
 import { createNoticesCard } from './notam.js';
+import { openForecast } from './placeForecast.js';
 import { createWebcamCard, getNote } from './places.js';
 import { format, formatNumber } from './../units.js';
 import { createTasksCard } from './tasks.js';
@@ -160,7 +161,8 @@ function createAirfieldCards() {
         const airfield = getField(waypoint);
         const report = briefing?.metars.find(m => m.ident === airfield.ident);
         const wind = report?.wind?.dir != null ? report.wind : briefing?.places?.[which]?.surfaceWind;
-        return h('div', { class: 'card' }, h('h3', {}, `${airfield.ident} ${airfield.name}`), createFieldDetails(airfield, wind), getNote(airfield.ident)?.text && h('p', { class: 'phase-notes' }, getNote(airfield.ident).text));
+        return h('div', { class: 'card' }, h('h3', {}, `${airfield.ident} ${airfield.name}`), createFieldDetails(airfield, wind), getNote(airfield.ident)?.text && h('p', { class: 'phase-notes' }, getNote(airfield.ident).text),
+            button('Forecast of the next days', { iconName: 'brief', onClick: () => openForecast(airfield, airfield.ident) }));
     });
 }
 

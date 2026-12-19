@@ -1,4 +1,6 @@
 import { airspacesToGeoJson } from './flight/airspaces.js';
+import { setupClock, showClock } from './flight/clock.js';
+import { isForecastMap, setForecastMap, setupForecastMap } from './flight/forecastMap.js';
 import { computePlan } from './flight/calculations.js';
 import { renderBrief } from './flight/brief.js';
 import {
@@ -14,7 +16,7 @@ import { pointsToGeoJson } from './flight/neighbours.js';
 import { joinNotices } from './flight/notam.js';
 import { loadObstacles, obstaclesToGeoJson } from './flight/obstacles.js';
 import { pointAt } from './flight/performance.js';
-import { loadNotes, loadPoints, loadWebcams, webcamsToGeoJson } from './flight/places.js';
+import { loadNotes, loadOwnPoints, loadPoints, loadWebcams, webcamsToGeoJson } from './flight/places.js';
 import { renderPlan, renderRouteEditor } from './flight/plan.js';
 import { renderPreflight } from './flight/preflight.js';
 import { matchFields, parseRouteLink } from './flight/routes.js';
@@ -76,6 +78,8 @@ showFollowing(mapUI.following);
 renderLayers();
 renderExtraLayers();
 setupLive($('live-chips'));
+setupClock($('clock'));
+setupForecastMap($('forecast-bar'), renderExtraLayers);
 for (const name of ['obstacles', 'webcams']) if (mapUI.extras[name]) loadExtra(name);
 
 Object.assign(app, { storage, map: mapUI, showList, showFlight, showStage, newFlight, closePanel, simulate });
@@ -106,7 +110,7 @@ events.addEventListener('flight', () => {
 });
 try {
     await loadContext();
-    await Promise.all([loadPoints(), loadNotes(), joinNotices()]);
+    await Promise.all([loadPoints(), loadNotes(), loadOwnPoints(), joinNotices()]);
     emit('data');
     await loadInk(storage);
     await setupFly();
@@ -497,8 +501,8 @@ function closeSheets() {
 
 function renderExtraLayers() {
     const names = {
-        icao: 'ICAO chart of Switzerland', glider: 'Glider chart of Switzerland', airspaces: 'Airspaces', airfields: 'Airfields',
-        points: 'Reporting points', obstacles: 'Obstacles', webcams: 'Webcams', glide: 'Glide range'
+        icao: 'ICAO chart of Switzerland', glider: 'Glider chart of Switzerland', topo: 'Topographic map of Switzerland', aerial: 'Aerial photo of Switzerland', airspaces: 'Airspaces', airfields: 'Airfields',
+        points: 'Reporting points', obstacles: 'Obstacles', webcams: 'Webcams', own: 'My places', glide: 'Glide range'
     };
     const row = (name, isOn, onchange) => h('li', {}, h('label', {}, h('input', { type: 'checkbox', class: 'switch', checked: isOn, onchange: e => onchange(e.target.checked) }), h('span', {}, name)));
     $('extra-layers').replaceChildren(...Object.entries(names).map(([id, name]) => row(name, mapUI.extras[id], (isOn) => {
@@ -506,10 +510,14 @@ function renderExtraLayers() {
         if (isOn) loadExtra(id);
         if (is3d()) update3d().catch(err => console.error(err));
     })));
-    $('live-layers').replaceChildren(...Object.entries({ radar: 'Rain radar', satellite: 'Satellite picture', traffic: 'Gliders and light aircraft' })
-        .map(([id, name]) => row(name, isLive(id), isOn => setLive(id, isOn))));
+    $('live-layers').replaceChildren(...Object.entries({ radar: 'Rain radar', satellite: 'Satellite picture', stations: 'Measured wind in Switzerland', traffic: 'Gliders and light aircraft' })
+        .map(([id, name]) => row(name, isLive(id), isOn => setLive(id, isOn))), row('Forecast map: clouds, rain, wind', isForecastMap(), (isOn) => {
+        setForecastMap(isOn);
+        if (isOn) closeSheets();
+    }));
     $('display-layers').replaceChildren(
         row('3D view', is3d(), isOn => set3d(isOn).catch(err => console.error(err))),
+        row('Clock and stopwatch', options.clock, showClock),
         row('Spoken warnings', options.voice, isOn => setOptions({ voice: isOn })),
         row('Night colors', options.night, isOn => setOptions({ night: isOn })),
         row('Simple mode', options.simple, isOn => setOptions({ simple: isOn })));

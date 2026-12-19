@@ -1,5 +1,5 @@
 // Restricted, danger and prohibited areas, airspaces of the neighbouring countries and VFR reporting points and the
-// declared distances of the runways, from open flightmaps. Made by volunteers and free to use: https://www.openflightmaps.org/about/
+// declared distances of the runways and the magnetic variation, from open flightmaps. Made by volunteers and free to use: https://www.openflightmaps.org/about/
 // Its license asks for two things: a way to report errors, and a notice that the data isn't certified.
 
 import { getRunwayKey } from './airfields.js';
@@ -135,6 +135,26 @@ export function parseDistances(text) {
     return [...fields.values()];
 }
 
+const MAX_VARIATION_AGE = 7; // Years, older values are too inaccurate
+
+/**
+ * Magnetic variation that was measured at airfields, also from the OFMX file. Many have a 0 without a year, which means
+ * that nobody entered it.
+ * @returns {Array} [{ id: 'LSZB', lng, lat, value (deg, east positive), year, change (deg per year)|null }]
+ */
+export function parseVariations(text, now = new Date().getFullYear()) {
+    const value = (record, tag) => record.match(new RegExp(`<${tag}>([^<]*)</${tag}>`))?.[1] ?? '';
+    const degrees = (t) => parseFloat(t) * (/[SW]$/.test(t) ? -1 : 1);
+    return [...text.matchAll(/<Ahp>[\s\S]*?<\/Ahp>/g)].flatMap(([record]) => {
+        const year = parseInt(value(record, 'dateMagVar'), 10);
+        const found = {
+            id: value(record, 'codeId'), lng: degrees(value(record, 'geoLong')), lat: degrees(value(record, 'geoLat')),
+            value: parseFloat(value(record, 'valMagVar')), year, change: parseFloat(value(record, 'valMagVarChg')) / 60 || null // Minutes per year, 0 is unknown
+        };
+        return year >= now - MAX_VARIATION_AGE && year <= now && [found.lng, found.lat, found.value].every(Number.isFinite) ? [found] : [];
+    });
+}
+
 /**
  * The files overlap. An airspace with the same name and limits in another file is the same one.
  * @param {Array[]} lists - The airspaces of each file
@@ -168,6 +188,7 @@ export async function downloadNeighbours(storage, onProgress = () => { }) {
     const lists = [];
     const points = new Map();
     const distances = new Map();
+    const variations = new Map();
     // One after the other, the files are large once they are unpacked
     for (const file of FILES) {
         const spaces = parseOpenAir(await load('openair', file, name => /embedded\/.*winpilot.*\.txt$/.test(name)), OFM_SOURCE);
@@ -177,6 +198,7 @@ export async function downloadNeighbours(storage, onProgress = () => { }) {
         lists.push(spaces);
         found.forEach(p => points.set(p.id, p));
         parseDistances(text).forEach(d => distances.set(d.id, d));
+        parseVariations(text).forEach(v => variations.set(v.id, v));
     }
     // The Swiss airspaces come first, so they have to be there to compare
     if (isDownloading()) await downloadFlightData(storage).catch(() => { });
@@ -188,6 +210,7 @@ export async function downloadNeighbours(storage, onProgress = () => { }) {
     });
     await storage.replaceAll('points', [...points.values()]);
     await storage.replaceAll('distances', [...distances.values()]);
+    await storage.replaceAll('variations', [...variations.values()]);
     localStorage.setItem('flighttrack_neighbours_date', new Date().toISOString());
     localStorage.setItem(FILES_KEY, FILES.join());
     onProgress(100);

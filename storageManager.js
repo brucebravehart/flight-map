@@ -11,6 +11,8 @@ const RECORD_STORES = {
     routes: 'id', // Saved routes, see flight/routes.js
     points: 'id', // VFR reporting points, see flight/neighbours.js
     distances: 'id', // Declared distances of the runways, the id is the ICAO code of the airfield
+    variations: 'id', // Magnetic variation at airfields, see flight/neighbours.js
+    own_points: 'id', // Places saved by the pilot, see flight/places.js
     notices: 'id', // NOTAM and DABS, see flight/notam.js
     field_notes: 'id', // Own notes about airfields, see flight/places.js
     papers: 'id', // Documents of pilot and aircraft, see flight/papers.js
@@ -21,7 +23,7 @@ const RECORD_STORES = {
 export class StorageManager {
     constructor() {
         this.dbName = 'AviationPWA_Storage';
-        this.dbVersion = 6;
+        this.dbVersion = 7;
         this.db = null;
     }
 

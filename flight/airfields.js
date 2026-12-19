@@ -14,11 +14,12 @@ export class AirfieldDirectory {
         this.landable = []; // Airfields for aeroplanes
         this.byIdent = new Map();
         this.distances = []; // See parseDistances() in neighbours.js
+        this.variations = []; // See parseVariations()
     }
 
     async load(storage) {
-        const [records, distances] = await Promise.all(['airfields', 'distances'].map(s => storage.getAll(s)));
-        this.distances = distances;
+        const [records, distances, variations] = await Promise.all(['airfields', 'distances', 'variations'].map(s => storage.getAll(s)));
+        Object.assign(this, { distances, variations });
         this._use(records);
     }
 
@@ -153,6 +154,28 @@ export class AirfieldDirectory {
         };
     }
 }
+
+const VARIATION_RANGE = 150; // NM
+const VARIATION_CHANGE = 0.15; // Degrees per year, about right for central Europe
+
+/**
+ * Magnetic variation at a place, from the airfields around it. They are rounded to full degrees, so several are mixed.
+ * @param {Array} values - See parseVariations() in neighbours.js
+ * @returns {number|null} Degrees, east positive. Good to about half a degree, null if no airfield is near.
+ */
+export function estimateVariation(values, position, year = new Date().getFullYear()) {
+    const near = values.map(v => ({ ...v, d: distance(position, v) })).filter(v => v.d < VARIATION_RANGE).sort((a, b) => a.d - b.d).slice(0, 8);
+    if (!near.length) return null;
+    const weights = near.map(v => 1 / (v.d + 20));
+    const sum = near.reduce((total, v, i) => total + weights[i] * (v.value + (year - v.year) * (v.change ?? VARIATION_CHANGE)), 0);
+    return Math.round((sum / weights.reduce((a, b) => a + b)) * 10) / 10;
+}
+
+const MORSE = Object.fromEntries('A.- B-... C-.-. D-.. E. F..-. G--. H.... I.. J.--- K-.- L.-.. M-- N-. O--- P.--. Q--.- R.-. S... T- U..- V...- W.-- X-..- Y-.-- Z--.. 0----- 1.---- 2..--- 3...-- 4....- 5..... 6-.... 7--... 8---.. 9----.'
+    .split(' ').map(s => [s[0], s.slice(1).replaceAll('.', '·').replaceAll('-', '–')]));
+// What a navaid sends, to check that the right one is tuned
+export const toMorse = (ident) => [...ident.toUpperCase()].map(c => MORSE[c]).filter(Boolean).join('  ');
+export const describeNavaid = (n) => [n.name, n.frequency, toMorse(n.ident)].filter(Boolean).join(', ');
 
 // "6L" and "06L" are the same
 export const getRunwayKey = (ident) => ident.trim().toUpperCase().replace(/^\d(?!\d)/, '0$&');

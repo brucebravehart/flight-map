@@ -6,18 +6,23 @@ This is both a website and Progressive Web-App (PWA) to plan and execute flights
 
 - Plan several flights. Each one goes through Plan, Brief, Preflight, Fly and Debrief, and only moves on when everything is done (see [docs/WORKFLOW.md](docs/WORKFLOW.md))
 - In flight, the app follows the phases (departure, en route, arrival, landing) by itself and shows the prepared frequencies, charts, notes and checklist
-- Official ICAO and glider chart of Switzerland, airspaces, airfields and navaids
-- Route with wind, times, fuel, terrain profile and airspaces
+- Official ICAO and glider chart, topographic map and aerial photo of Switzerland, airspaces, airfields, navaids with their Morse code
+- Route with wind, times and fuel, and a side view with the ground, the airspaces, the climb and the descent
+- Waypoints with an own name, remark, frequency and a minimum or maximum altitude that the climb and descent take into account
+- Own places with a name and a remark, and a search for towns and mountains in Switzerland
+- Magnetic variation of the place by itself, from the airfields and navaids around it
 - Cruising altitudes and departure times compared, climb and descent, turn-back point, power settings
-- Routes: save, reverse, GPX and Garmin FPL, share by link or QR code
+- Routes: save, reverse, GPX, KML and Garmin FPL, navigation log as a spreadsheet, share by link or QR code, open in ForeFlight, send to Garmin Pilot
 - METAR, TAF, forecast, foehn, personal minimums, daylight, runway wind and ICAO flight plan text
 - NOTAM (pasted) and DABS (as PDF) on the map, in the list along the route and in the warnings
-- Rain radar, satellite picture, webcams, gliders and light aircraft, each with its age
+- Rain radar, satellite picture, webcams, measured wind of the Swiss weather stations, gliders and light aircraft, each with its age
+- Forecast map of clouds, rain and wind with a time slider, and the next three days as charts for any airfield or place
 - Restricted areas, airspaces of the neighbouring countries and reporting points
 - Mass and balance, take-off and landing distances with wind, usable runway length (TORA, LDA) and the factors of the flight manual, checklists, list of open points
 - Documents, passengers with a briefing card, reminders for maintenance and insurance
 - Next waypoint, direct-to, nearest airfields, warnings for airspace, terrain, obstacles and runways, also spoken
 - Emergency page, prepared radio calls, traffic circuit, glide range, 3D view that can be turned and moved freely or follows the aircraft from behind, with the route as gates at the planned altitude, and airspaces and obstacles at their real height
+- UTC clock with a stopwatch on the map
 - Night colors, and a simple mode with fewer and larger buttons
 - Simulator that flies the planned route, and a tutorial
 - Typed and handwritten notes, with finger, Apple Pencil or any other pen
@@ -30,7 +35,7 @@ This is both a website and Progressive Web-App (PWA) to plan and execute flights
 - Reset that deletes all data on the device
 - Open Source Vector Map
 - GPS Tracking
-- Adding Charts to the app in PDF Format. Swiss approach, area and airfield charts are placed on the map automatically, others with two landmarks
+- Adding Charts to the app in PDF Format. Swiss approach, area and airfield charts are placed on the map automatically, others with two landmarks, or with one landmark and the scale
 - Offline Capability
 - Automatic Update System
 - No Force-Updates
@@ -66,11 +71,14 @@ nothing is published if a test fails.
 
 | Data | Source |
 | --- | --- |
-| ICAO and glider chart, terrain | swisstopo, FOCA |
+| ICAO and glider chart, topographic map, aerial photo, terrain | swisstopo, FOCA |
 | Obstacles in Switzerland from 60 m | FOCA, on opendata.swiss. `python tools/build_obstacles.py` makes a new `data/obstacles.json` |
 | Airfields, runways, frequencies | OurAirports |
 | Restricted areas, neighbouring countries, reporting points, TORA and LDA | [open flightmaps](https://www.openflightmaps.org/), made by volunteers, not certified. Please report errors there. The files of Switzerland and Austria are used, the other neighbours have none of their own. Outside are the north of Germany, most of France and the south of Italy; a route that goes there becomes an open point. |
-| Forecast | Open-Meteo |
+| Magnetic variation | open flightmaps, only values with a year that is not too old |
+| Towns, mountains and other places | swisstopo search, Switzerland only, needs a connection |
+| Measured wind | MeteoSwiss, every 10 minutes |
+| Forecast | Open-Meteo. The number of requests is limited, so the forecast map is a grid of 9 x 7 points |
 | TAF | MET Norway |
 | Rain radar, satellite | RainViewer, DWD and EUMETSAT |
 | Gliders and light aircraft | Open Glider Network |
@@ -78,35 +86,8 @@ nothing is published if a test fails.
 
 ## Planned features
 
-Not built yet. These are functions of [navplan.ch](https://www.navplan.ch/) and its successor
-[navplan.ch/v2](https://www.navplan.ch/v2/) (compared in December 2026) that are missing here. For the data, a source
-that a web app can read is named.
-
-Planning:
-
-- [ ] Side view of the route with the airspaces, the climb and the descent. The terrain profile only shows the ground and the planned altitude.
-- [ ] For each waypoint: own name, remark, frequency, and a minimum or maximum altitude that the climb and descent take into account
-- [ ] Own points: save places with a name and a remark, show them on the map and find them in the search
-- [ ] Search for towns, mountains and other places, not only airfields, navaids and reporting points (swisstopo search, Switzerland only, needs a connection)
-- [ ] Magnetic variation of the place by itself, instead of one number entered by hand (part of the open flightmaps data for many airfields)
-- [ ] Aerial photo and topographic map as layers of the main map (swisstopo, the aerial photo is already used for placing charts)
-
-Weather:
-
-- [ ] Measured wind of the weather stations on the map (MeteoSwiss)
-- [ ] Forecast map of clouds, rain and wind with a time slider (Open-Meteo, only a coarse grid because the number of requests is limited)
-- [ ] Forecast of the next days as a chart for any airfield or place (Open-Meteo)
-
-Airfields and performance:
-
-- [ ] Morse code of the navaids
-
-In flight and export:
-
-- [ ] Clock with a stopwatch
-- [ ] KML of the route and the track for Google Earth, and the navigation log as a spreadsheet
-- [ ] Open the route directly in ForeFlight or Garmin Pilot
-- [ ] Place a chart with one known point and its scale, as a third way next to automatic and two landmarks
+Nothing is open at the moment. The functions of [navplan.ch](https://www.navplan.ch/) and its successor
+[navplan.ch/v2](https://www.navplan.ch/v2/) (compared in December 2026) are built, except those in the table below.
 
 ### Built only partly, or not possible
 
@@ -120,6 +101,8 @@ Some earlier ideas only work partly, and some can't work in a web app:
 | External GPS, FLARM or ADS-B receiver, attitude and heading from it | These send over the local Wi-Fi, in a way that websites are not allowed to receive. Needs a native app. |
 | Sync between iPad and phone | Needs a server with accounts. Instead, a backup can be sent from one device to the other. |
 | Voice control | Speech recognition doesn't work in apps on the home screen of an iPad, and needs a connection. |
+| Opening a route directly in Garmin Pilot | Garmin describes no link for it. The route is handed over as a file through the share menu of the device. [ForeFlight has such a link](https://foreflight.com/support/app-urls/), it opens the route there. |
+| Search for towns in other countries | The swisstopo search only knows Switzerland. Elsewhere, tap the place on the map or enter coordinates. |
 | Charts of the neighbouring countries | Airspaces and reporting points of the parts near Switzerland and Austria are there. The official charts are not free, they can be added as PDF. |
 | Altitudes of reporting points, reporting sectors | The points are there, but the open flightmaps data has no altitudes or sectors for them. navplan.ch shows them. Check the approach chart. |
 | Approach charts that are already there | navplan.ch has some on its server. Here each pilot adds the PDF, Swiss ones are then placed automatically. |

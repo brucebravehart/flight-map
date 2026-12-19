@@ -4,7 +4,7 @@
 import { button, h, toast } from './../ui.js';
 import { app, getAircraft, getField } from './context.js';
 import { bearing, destination, distance, FEET, normalize, turn } from './nav.js';
-import { getCircuit, getCruise } from './performance.js';
+import { getCircuit, getCruise, getLimits } from './performance.js';
 
 const STEP = 1000; // ms
 const SPEEDS = [1, 5, 20];
@@ -63,7 +63,7 @@ export function startSimulation(flight, onState) {
     const elevation = (w) => getField(w)?.elevation ?? 1500;
     state = {
         way, leg: 1, position: { ...way[0] }, track: bearing(way[0], way[1]), speed: 0, cruise,
-        altitude: elevation(flight.route[0]), from: elevation(flight.route[0]), to: elevation(flight.route.at(-1)), target: flight.altitude,
+        altitude: elevation(flight.route[0]), from: elevation(flight.route[0]), to: elevation(flight.route.at(-1)), target: flight.altitude, limits: getLimits(flight.route),
         factor: 5, time: Date.now(), wait: 4, onState
     };
     emitState();
@@ -93,7 +93,12 @@ function move(s, seconds) {
     const isAirborne = s.altitude > (left < 1 ? s.to : s.from) + 5 || s.hasFlown;
     // Descends at about 5 degrees, so that it arrives at the height of the runway
     const allowed = s.to + Math.max(0, left - 0.15) * 550;
-    const wanted = Math.min(Math.max(s.target, s.from + 800), allowed);
+    const planned = s.limits.reduce((altitude, { min, max, waypoint }) => {
+        const away = distance(s.position, waypoint);
+        const lower = max === null ? altitude : Math.min(altitude, max + away * 400);
+        return min === null ? lower : Math.max(lower, min - away * 300);
+    }, s.target);
+    const wanted = Math.min(Math.max(planned, s.from + 800), allowed);
     const rate = s.speed > 55 ? Math.max(-1000, Math.min(800, (wanted - s.altitude) * 6)) : 0;
     s.altitude += (rate / 60) * seconds;
     if (s.altitude > s.from + 100) s.hasFlown = true;

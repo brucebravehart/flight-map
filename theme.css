@@ -317,6 +317,9 @@ dialog.confirm > .stack { margin-top: 12px; }
 dialog.confirm .stack > * + * { margin-top: 12px; }
 dialog.confirm .stack + .button-row { margin-top: 16px; }
 dialog.confirm .button-row { justify-content: flex-end; }
+dialog.forecast { max-width: 560px; max-height: calc(100% - 32px); padding: 12px 20px 20px; overflow-y: auto; }
+dialog.forecast .chart-legend { margin: 0; }
+dialog.forecast .small { margin-bottom: 0; }
 
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
@@ -368,6 +371,14 @@ button:active { filter: brightness(1.25); }
 .chart .grid { stroke: var(--divider); stroke-width: 1; }
 .chart .line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
 .chart .area { fill: #55616d; }
+.chart .band { fill-opacity: 0.22; stroke-width: 1.5; stroke-opacity: 0.9; }
+.chart .second { stroke: var(--text); stroke-dasharray: 5 4; stroke-opacity: 0.75; }
+.key-line, .key-second { height: 0 !important; border-radius: 0 !important; border-top: 2px solid var(--accent); }
+.key-second { border-top: 2px dashed var(--text); }
+.chart .upright { stroke: var(--text-2); stroke-width: 1; stroke-dasharray: 2 4; }
+.chart-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--text-2); font-size: 14px; }
+.chart-legend span { display: flex; align-items: center; gap: 6px; }
+.chart-legend i { width: 14px; height: 14px; border-radius: 3px; }
 .chart .envelope { fill: rgba(77, 163, 255, 0.12); stroke: var(--accent); stroke-width: 2; }
 .chart .marker { fill: var(--text); stroke: var(--surface); stroke-width: 2; }
 .chart .cursor { stroke: var(--text-2); stroke-width: 1; }

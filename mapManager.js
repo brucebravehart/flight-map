@@ -1,5 +1,5 @@
 import { getChartCorners } from './chartGeometry.js';
-import { fillTemplate, getOfficialUrl, OFFICIAL_CHARTS } from './flight/tiles.js';
+import { fillTemplate, getOfficialUrl, getSwissMapUrl, OFFICIAL_CHARTS, SWISS_MAPS } from './flight/tiles.js';
 import { loadPdfJs } from './pdf.js';
 import { chartTitle } from './ui.js';
 
@@ -17,9 +17,9 @@ export const AIRSPACE_COLORS = { CTR: '#c93a2e', TMA: '#1466c9', R: '#b3261e', P
 // What can be switched under Layers, and the map layers that belong to it
 const EXTRA_LAYERS = {
     airspaces: [AIRSPACE_ID, 'airspace-lines'], airfields: ['airfields', 'airfield-labels'], points: ['points', 'point-labels'],
-    obstacles: ['obstacle-lines', 'obstacle-points', 'obstacle-labels'], webcams: ['webcams'], glide: ['glide', 'glide-line']
+    obstacles: ['obstacle-lines', 'obstacle-points', 'obstacle-labels'], webcams: ['webcams'], own: ['own', 'own-labels'], glide: ['glide', 'glide-line']
 };
-const REMEMBERED = { airspaces: true, airfields: true, points: false, obstacles: false, webcams: false, glide: true };
+const REMEMBERED = { airspaces: true, airfields: true, points: false, obstacles: false, webcams: false, own: true, glide: true };
 
 function load(key, fallback) {
     try {
@@ -40,7 +40,7 @@ function save(key, value) {
 export class MapManager {
     /**
      * @param {object} events - onFollowChange(following), onChartsChange(), onChartError(title), onMapStatus('ready'|'failed'),
-     *   onMapClick(position, airfieldId|null, { pointId, webcamId })
+     *   onMapClick(position, airfieldId|null, { pointId, webcamId, ownId })
      * @param {string|null} chartToShow - configId of a chart to open the map at, instead of the own position
      */
     constructor(containerId, storage, events, chartToShow = null) {
@@ -49,7 +49,7 @@ export class MapManager {
         this.events = events;
         this.layers = load(LAYERS_KEY, { opacity: 0.7, extras: {} });
         // The normal map has no charts on it. They are switched on by hand or by the phase of the flight, and never remembered.
-        this.extras = { icao: false, glider: false };
+        this.extras = { icao: false, glider: false, topo: false, aerial: false };
         for (const [name, isOn] of Object.entries(REMEMBERED)) this.extras[name] = this.layers.extras[name] ?? isOn;
         this.visibleCharts = new Set(chartToShow ? [chartToShow] : []);
         this.data = {}; // Latest data of the flight layers, also before the map is ready
@@ -110,7 +110,7 @@ export class MapManager {
             const field = found.sort((a, b) => offset(a) - offset(b))[0];
             const find = (name) => (this.extras[name] && this.map.getLayer(name)
                 ? this.map.queryRenderedFeatures([[x - r, y - r], [x + r, y + r]], { layers: [name] }).sort((a, b) => offset(a) - offset(b))[0]?.properties.id : undefined);
-            events.onMapClick({ lng: lngLat.lng, lat: lngLat.lat }, field?.properties.id ?? null, field ? {} : { pointId: find('points'), webcamId: find('webcams') });
+            events.onMapClick({ lng: lngLat.lng, lat: lngLat.lat }, field?.properties.id ?? null, field ? {} : { pointId: find('points'), webcamId: find('webcams'), ownId: find('own') });
         });
         this.map.on('dragstart', ({ originalEvent }) => {
             // Zooming with two fingers keeps following
@@ -279,6 +279,10 @@ export class MapManager {
     _addFlightLayers() {
         const { map } = this;
         const visibility = (name) => ({ visibility: this.extras[name] ? 'visible' : 'none' });
+        for (const [name, layer] of Object.entries(SWISS_MAPS)) {
+            map.addSource(name, { type: 'raster', tiles: [getSwissMapUrl(layer)], tileSize: 256, minzoom: 7, maxzoom: 18, bounds: [5.8, 45.7, 10.6, 47.95] });
+            map.addLayer({ id: name, type: 'raster', source: name, minzoom: 7, layout: visibility(name), paint: { 'raster-fade-duration': 0 } });
+        }
         for (const [name, layer] of Object.entries(OFFICIAL_CHARTS)) {
             map.addSource(name, {
                 type: 'raster', tiles: [getOfficialUrl(layer)], tileSize: 256, minzoom: 7, maxzoom: 12,
@@ -286,7 +290,7 @@ export class MapManager {
             });
             map.addLayer({ id: name, type: 'raster', source: name, minzoom: 7, layout: visibility(name), paint: { 'raster-fade-duration': 0 } });
         }
-        for (const name of [AIRSPACE_ID, 'airfields', 'route', 'track', 'selection', 'points', 'obstacles', 'webcams', 'glide', 'circuit', 'marks', 'traffic', 'photos']) {
+        for (const name of [AIRSPACE_ID, 'airfields', 'route', 'track', 'selection', 'points', 'obstacles', 'webcams', 'glide', 'circuit', 'marks', 'traffic', 'photos', 'own', 'stations', 'forecast-wind']) {
             map.addSource(name, { type: 'geojson', data: this.data[name] || EMPTY });
         }
 
@@ -357,6 +361,19 @@ export class MapManager {
         map.addLayer({ id: 'marks', type: 'circle', source: 'marks', paint: { 'circle-radius': 4, 'circle-color': '#0b1015', 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2 } });
         map.addLayer({ id: 'mark-labels', type: 'symbol', source: 'marks', paint: halo, layout: { ...label, 'text-field': ['get', 'name'], 'text-anchor': 'top', 'text-offset': [0, 0.6] } });
         map.addLayer({ id: 'photos', type: 'circle', source: 'photos', paint: { 'circle-radius': 7, 'circle-color': '#ffb020', 'circle-stroke-color': '#0b1015', 'circle-stroke-width': 2 } });
+        map.addLayer({ ...extra('own'), id: 'own', type: 'circle', minzoom: 6, paint: { 'circle-radius': 7, 'circle-color': '#ffb020', 'circle-stroke-color': '#0b1015', 'circle-stroke-width': 2 } });
+        map.addLayer({ id: 'own-labels', type: 'symbol', source: 'own', minzoom: 8, paint: halo, layout: { ...visibility('own'), ...label, 'text-field': ['get', 'name'], 'text-anchor': 'left', 'text-offset': [0.8, 0] } });
+        // Wind, the arrow points where it blows to
+        if (!map.hasImage('wind-arrow')) map.addImage('wind-arrow', drawWindArrow(), { pixelRatio: 2 });
+        for (const name of ['forecast-wind', 'stations']) {
+            map.addLayer({
+                id: name, type: 'symbol', source: name, paint: { ...halo, 'text-color': name === 'stations' ? '#5a2a8c' : '#0b1015' },
+                layout: {
+                    ...label, 'icon-image': 'wind-arrow', 'icon-rotate': ['get', 'to'], 'icon-rotation-alignment': 'map', 'icon-allow-overlap': name !== 'stations', 'text-optional': name !== 'stations',
+                    'text-field': ['step', ['zoom'], ['get', 'label'], 10, ['concat', ['get', 'label'], ['get', 'details']]], 'text-anchor': 'top', 'text-offset': [0, 1.2]
+                }
+            });
+        }
         const trafficPaint = { 'text-color': ['case', ['get', 'isClose'], '#c93a2e', '#0b1015'], 'text-halo-color': '#ffffff', 'text-halo-width': 2 };
         map.addLayer({
             id: 'traffic', type: 'symbol', source: 'traffic', paint: trafficPaint,
@@ -403,6 +420,39 @@ export class MapManager {
     removeRaster(name) {
         if (this.map.getLayer(`live-${name}`)) this.map.removeLayer(`live-${name}`);
         if (this.map.getSource(`live-${name}`)) this.map.removeSource(`live-${name}`);
+    }
+
+    /**
+     * One picture over a part of the map, null for none
+     * @param {Array} corners - Top left, top right, bottom right, bottom left as [lng, lat]
+     */
+    setOverlay(url, corners) {
+        const source = this.map.getSource('overlay');
+        if (!url) {
+            if (source) {
+                this.map.removeLayer('overlay');
+                this.map.removeSource('overlay');
+            }
+        } else if (source) source.updateImage({ url, coordinates: corners });
+        else if (this.isReady) {
+            this.map.addSource('overlay', { type: 'image', url, coordinates: corners });
+            this.map.addLayer({ id: 'overlay', type: 'raster', source: 'overlay', paint: { 'raster-fade-duration': 0 } }, AIRSPACE_ID);
+        }
+    }
+
+    // [{ lng, lat, to: direction it blows to, label }]
+    setForecastWind(list) {
+        if (!list.length && !this.data['forecast-wind']?.features.length) return;
+        this._setData('forecast-wind', list.map(p => toPoint(p, { to: p.to, label: p.label, details: '' })));
+    }
+
+    // The same with "details" for a closer look
+    setStations(list) {
+        this._setData('stations', list.map(p => toPoint(p, { to: p.to, label: p.label, details: p.details })));
+    }
+
+    setOwnPoints(points) {
+        this._setData('own', points.map(p => toPoint(p, { id: p.id, name: p.name })));
     }
 
     setPoints(geoJson) {
@@ -496,11 +546,11 @@ export class MapManager {
             type: 'Feature', geometry: { type: 'LineString', coordinates: [[a.lng, a.lat], [b.lng, b.lat]] }, properties: { state }
         });
         const getState = (i) => (isFlying && !direct && i === activeLeg ? 'active' : '');
-        const points = route.map((w, i) => toPoint(w, { name: w.name, state: getState(i) }));
+        const points = route.map((w, i) => toPoint(w, { name: w.label || w.name, ident: w.name, state: getState(i) }));
         const lines = route.slice(1).map((w, i) => line(route[i], w, getState(i + 1)));
         if (direct) {
             lines.push(line(direct.from, direct.to, 'active'));
-            points.push(toPoint(direct.to, { name: direct.to.name, state: 'active' }));
+            points.push(toPoint(direct.to, { name: direct.to.label || direct.to.name, ident: direct.to.name, state: 'active' }));
         }
         this._setData('route', [...lines, ...points]);
         this._filterFieldLabels();
@@ -509,7 +559,7 @@ export class MapManager {
     // Airfields on the route already carry the label of their waypoint
     _filterFieldLabels() {
         if (!this.map.getLayer('airfield-labels')) return;
-        const names = (this.data.route?.features || []).map(f => f.properties.name).filter(Boolean);
+        const names = (this.data.route?.features || []).map(f => f.properties.ident).filter(Boolean);
         this.map.setFilter('airfield-labels', ['all', FIELD_FILTER, ['!', ['in', ['get', 'ident'], ['literal', names]]]]);
     }
 
@@ -713,6 +763,23 @@ function createAircraftMarker(shape, isStale) {
 const FIELD_FILTER = ['>=', ['zoom'], ['match', ['get', 'size'], 3, 5, 2, 7, 1, 8, 10]];
 
 const toPoint = ({ lng, lat }, properties = {}) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [lng, lat] }, properties });
+
+function drawWindArrow() {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 48;
+    const context = canvas.getContext('2d');
+    context.lineCap = context.lineJoin = 'round';
+    for (const [color, width] of [['#ffffff', 11], ['#0b1015', 5]]) {
+        context.strokeStyle = color;
+        context.lineWidth = width;
+        context.beginPath();
+        for (const [x, y] of [[24, 41], [24, 8]]) context.lineTo(x, y);
+        context.moveTo(13, 20);
+        for (const [x, y] of [[24, 8], [35, 20]]) context.lineTo(x, y);
+        context.stroke();
+    }
+    return context.getImageData(0, 0, 48, 48);
+}
 
 // Plane when the track is known, round when it isn't. Outdated positions are gray and hollow.
 function drawAircraftIcon(shape, isStale) {
