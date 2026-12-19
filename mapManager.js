@@ -42,9 +42,8 @@ export class MapManager {
     /**
      * @param {object} events - onFollowChange(following), onChartsChange(), onChartError(title), onMapStatus('ready'|'failed'),
      *   onMapClick(position, airfieldId|null, { pointId, webcamId, ownId })
-     * @param {string|null} chartToShow - configId of a chart to open the map at, instead of the own position
      */
-    constructor(containerId, storage, events, chartToShow = null) {
+    constructor(containerId, storage, events) {
         const camera = load(CAMERA_KEY, { center: [8.23, 46.8], zoom: 7 }); // Switzerland
         this.storage = storage;
         this.events = events;
@@ -53,14 +52,13 @@ export class MapManager {
         this.extras = { icao: false, glider: false, topo: false, aerial: false };
         for (const [name, isOn] of Object.entries(REMEMBERED)) this.extras[name] = this.layers.extras[name] ?? isOn;
         this.phaseExtras = new Set(); // Official charts that the phase has switched on
-        this.visibleCharts = new Set(chartToShow ? [chartToShow] : []);
+        this.visibleCharts = new Set();
         this.data = {}; // Latest data of the flight layers, also before the map is ready
         this.charts = [];
         this.aircraft = null;
-        this.following = !chartToShow;
+        this.following = true;
         this.followZoom = this.layers.followZoom ?? FOLLOW_ZOOM.usual; // Chosen by the pilot, for every return to the aircraft
         this.hasCentered = false;
-        this.chartToShow = chartToShow;
 
         this.map = new maplibregl.Map({
             container: containerId,
@@ -698,18 +696,15 @@ export class MapManager {
         let configs = [];
         try {
             const ids = await this.storage.getAllChartConfigNames();
-            configs = await Promise.all(ids.map(id => this.storage.getChartConfig(id)));
+            configs = (await Promise.all(ids.map(id => this.storage.getChartConfig(id)))).filter(c => !c.needsReview); // Nobody has checked their position yet
         } catch (err) {
             console.error('Could not read the saved charts:', err);
         }
-        // The chart the user just placed comes first
-        configs.sort((a, b) => (b.configId === this.chartToShow) - (a.configId === this.chartToShow));
         // "corners" are set once the chart is drawn. Hidden charts wait until they are switched on.
         this.charts = configs.map(config => ({ id: config.configId, title: chartTitle(config.pdf_name), config, corners: null }));
         this.events.onChartsChange();
         for (const chart of [...this.charts]) {
-            if (chart.id === this.chartToShow) await this.showChart(chart.id);
-            else if (this.isChartVisible(chart.id)) await this._drawChart(chart);
+            if (this.isChartVisible(chart.id)) await this._drawChart(chart);
         }
     }
 

@@ -7,6 +7,7 @@ import { downloadFlightData } from './../../flight/flightData.js';
 import { downloadNeighbours, getCycle, hasNeighbours, OFM_SOURCE, OFM_URL } from './../../flight/neighbours.js';
 import { StorageManager } from './../../storageManager.js';
 import { button, confirmDialog, createProgressBar, h, selectField, setCodeInput, toast } from './../../ui.js';
+import { createCoverage } from './coverage.js';
 import { formatSize, measure, measureAll, OWN_DATA, SEEN_CACHES } from './usage.js';
 
 const $ = (id) => document.getElementById(id);
@@ -18,6 +19,8 @@ const AIRFIELDS_DATE = 'flighttrack_airfields_date';
 const NEIGHBOURS_DATE = 'flighttrack_neighbours_date';
 const storage = new StorageManager();
 const fields = new AirfieldDirectory();
+const coverage = createCoverage($('coverage'));
+const showCoverage = () => Promise.resolve(coverage.refresh()).catch(err => console.error(err));
 let usage = null;
 let running = null; // { id, area, isStopped, bar }, one download after the other. Only areas can be stopped.
 let selection = { airfield: null, radius: DEFAULT_RADIUS, charts: ['icao'] }; // Area that can be added
@@ -26,6 +29,7 @@ async function refresh() {
     const [measured, airspaces] = await Promise.all([measureAll(storage, [...DATA_STORES, ...OWN_STORES]), storage.getAll('airspaces'), fields.load(storage)]);
     usage = { ...measured, airspaces };
     render();
+    showCoverage();
 }
 
 function render() {
@@ -215,7 +219,10 @@ async function importOpenAir(file) {
 // --- Areas ---
 
 const loadArea = (area, isUpdate = false) => run(area.id, async (task) => {
-    const missing = await storeArea(area, { isUpdate, isCurrent: () => !task.isStopped, onProgress: task.bar.set });
+    const missing = await storeArea(area, { isUpdate, isCurrent: () => !task.isStopped, onProgress: (progress) => {
+        task.bar.set(progress);
+        if (progress % 10 === 0) showCoverage(); // The map fills while it loads
+    } });
     if (task.isStopped) return 'Stopped. What was loaded is kept.';
     if (missing) throw Object.assign(new Error(`${missing} tiles are missing`), { userMessage: `${missing} parts could not be loaded. Tap Continue to try again.` });
     return `${area.name} is stored`;
@@ -232,7 +239,7 @@ function renderAreas() {
         id: area.id, name: area.name, size: formatSize(usage.areas[area.id] || 0),
         state: [...listMaps(area), !isCountry(area) && `${area.radius} NM around`, area.stored && `Stored ${area.stored.slice(0, 10)}`].filter(Boolean).map(text => [text])
             .concat([area.isComplete ? ['Complete', 'ok-text'] : ['Not complete', 'warn-text']]),
-        actions: [canStore && (area.isComplete ? action('Update', { iconName: 'download', onClick: () => loadArea(area, true) })
+        actions: [button('Show on map', { onClick: () => coverage.show(area) }), canStore && (area.isComplete ? action('Update', { iconName: 'download', onClick: () => loadArea(area, true) })
             : action('Continue', { className: 'primary', iconName: 'download', onClick: () => loadArea(area) })),
         action('Delete', { className: 'danger', onClick: () => deleteArea(area) })]
     }));
@@ -259,6 +266,7 @@ function createAreaForm() {
         load.disabled = Boolean(running) || !selection.airfield;
         size.textContent = selection.airfield ? `${getArea().name}, ${formatSize(estimateArea(getArea()))}` : '';
         size.hidden = !selection.airfield;
+        coverage.setPlan(selection.airfield ? getArea() : null);
     };
     const results = h('ul', { class: 'results' });
     const choose = (airfield) => {

@@ -48,10 +48,8 @@ setupSheets();
 setupUpdates();
 const setScreenOn = keepScreenOn();
 
-// After placing a chart, the editor returns here with its id
-const chartToShow = new URLSearchParams(location.search).get('chart');
 const isAfterSetup = new URLSearchParams(location.search).has('start');
-if (chartToShow || isAfterSetup) history.replaceState(null, '', location.pathname);
+if (isAfterSetup) history.replaceState(null, '', location.pathname);
 
 const storage = new StorageManager();
 try {
@@ -76,7 +74,7 @@ mapUI = new MapManager('map', storage, {
     onMapClick: (position, fieldId, others) => {
         if (hasLoaded) openMapCard(position, fieldId, others).catch(err => console.error(err));
     }
-}, chartToShow);
+});
 showFollowing(mapUI.following);
 renderLayers();
 renderExtraLayers();
@@ -359,7 +357,7 @@ function setupPanel() {
     $('btn-phase-close').addEventListener('click', () => ($('phase-panel').classList.contains('wide') ? explore() : closePanel()));
     $('panel-scrim').addEventListener('click', explore);
     // Coming back from the settings to a flight that is being prepared
-    if (app.flight && !isFlying() && !chartToShow) showFlight(app.flight);
+    if (app.flight && !isFlying()) showFlight(app.flight);
 }
 
 function showPlanButton() {

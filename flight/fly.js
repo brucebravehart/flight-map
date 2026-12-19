@@ -24,7 +24,8 @@ import { format, formatNumber } from './../units.js';
 
 const KNOTS = 1.94384;
 const CHECK_INTERVAL = 4000; // ms between searches for airspaces and terrain
-const AIRSPACE_MINUTES = 3;
+const AIRSPACE_MINUTES = 5; // For every airspace, if the course and the height stay the same
+const AIRSPACE_PAUSE = 120000; // An airspace that was out of the way for longer is said again
 const TERRAIN_MINUTES = 1.5;
 const TERRAIN_MARGIN = 500; // ft
 const SNOOZE = 600000;
@@ -41,6 +42,7 @@ let currentAlert = null;
 let spokenKey = null; // Every warning is said once while it is shown
 let runwayAlert = null; // { key, text, isSerious, until }
 let lastGlide = 0;
+const announced = new Map(); // Airspace -> last time it was in the way
 const snoozed = new Map(); // Alert key -> time until it stays quiet
 let tab = 'now';
 let setup = { key: null }; // What belongs to the current phase
@@ -250,7 +252,7 @@ async function checkAlerts() {
         for (const { space, sample } of findCrossings(app.airspaces, samples, qnh, app.gps.fix.time)) {
             const isInside = isInAirspace(space, fix, altitude, { ground: samples[0].ground, qnh });
             alerts.push({
-                key: space.id, text: isInside ? `Inside ${space.name}` : `${space.name} in ${Math.max(1, Math.round(minutes(sample)))} min`, detail: formatLimits(space)
+                key: space.id, isAirspace: true, text: isInside ? `Inside ${space.name}` : `${space.name} in ${Math.max(1, Math.round(minutes(sample)))} min`, detail: formatLimits(space)
             });
         }
     }
@@ -267,7 +269,17 @@ async function checkAlerts() {
             alerts.push({ key: `fuel-${due}`, text: 'Check fuel and tank selector', onConfirm: () => updateFlight({ fuelChecks: due }, app.active) });
         }
     }
-    showAlert(alerts.find(a => !(snoozed.get(a.key) > Date.now())) || null);
+    const open = alerts.filter(a => !(snoozed.get(a.key) > Date.now()));
+    const spaces = open.filter(a => a.isAirspace);
+    const alert = open.find(a => a.isSerious) || open[0] || null;
+    // Only one fits in the message, but the next airspace must not come as a surprise
+    const next = alert?.isAirspace && spaces.find(a => a !== alert && !a.text.startsWith('Inside'));
+    showAlert(alert && next ? { ...alert, next: next.text } : alert);
+    for (const { key, text } of spaces) {
+        const isNew = !(Date.now() - announced.get(key) < AIRSPACE_PAUSE);
+        announced.set(key, Date.now());
+        if (isNew) speak(text);
+    }
 }
 
 function describeTerrain(ground, seconds) {
@@ -284,11 +296,11 @@ function showAlert(alert) {
     }
     if (spokenKey !== alert.key) {
         spokenKey = alert.key;
-        speak(alert.text, alert);
+        if (!alert.isAirspace) speak(alert.text, alert); // Airspaces are said once each, also those that are not shown
         if (alert.isSerious) navigator.vibrate?.([300, 150, 300]);
     }
     $('flight-alert').classList.toggle('failure', Boolean(alert.isSerious));
-    const text = alert.detail ? `${alert.text} (${alert.detail})` : alert.text;
+    const text = `${alert.text}${alert.detail ? ` (${alert.detail})` : ''}${alert.next ? ` · ${alert.next}` : ''}`;
     if ($('alert-text').textContent !== text) $('alert-text').textContent = text;
 }
 
@@ -381,6 +393,7 @@ export async function startFlight() {
     const { flight } = app;
     recorder = new FlightRecorder();
     snoozed.clear();
+    announced.clear();
     tab = 'now';
     runwayAlert = null;
     unlockSound();

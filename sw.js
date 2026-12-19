@@ -1,4 +1,4 @@
-const VERSION = '0.0.42'
+const VERSION = '0.0.43'
 // One app cache per version, so an update can't overwrite the files of the running version
 const CACHE_PREFIX = 'flight-tracker-';
 const CACHE_NAME = `${CACHE_PREFIX}${VERSION}`;
@@ -97,6 +97,7 @@ const ASSETS_TO_CACHE = [
     `${REPO_NAME}settings/storage/style.css`,
     `${REPO_NAME}settings/storage/app.js`,
     `${REPO_NAME}settings/storage/usage.js`,
+    `${REPO_NAME}settings/storage/coverage.js`,
     `${REPO_NAME}settings/aircraft/index.html`,
     `${REPO_NAME}settings/aircraft/app.js`,
     `${REPO_NAME}settings/aircraft/form.js`,
@@ -113,6 +114,7 @@ const ASSETS_TO_CACHE = [
     `${REPO_NAME}settings/documents/index.html`,
     `${REPO_NAME}settings/documents/style.css`,
     `${REPO_NAME}settings/documents/app.js`,
+    `${REPO_NAME}settings/overlays/queue.js`,
     `${REPO_NAME}settings/overlays/edit/index.html`,
     `${REPO_NAME}settings/overlays/edit/style.css`,
     `${REPO_NAME}settings/overlays/edit/app.js`,

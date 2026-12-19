@@ -1,3 +1,7 @@
+#review-note { margin: 12px 0; }
+#review-note .btn { margin-top: 8px; }
+.page-header + p { margin-bottom: 12px; }
+
 #chart-list .card { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; }
 .chart-info { flex: 1 1 220px; min-width: 0; }
 .chart-info h2 { overflow-wrap: anywhere; }

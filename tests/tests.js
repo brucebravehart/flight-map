@@ -2,6 +2,8 @@
 // before every deployment. They need no connection and don't touch the stored flights.
 
 import { matchRunway, mergeRunways } from './../settings/overlays/edit/chartDetection.js';
+import { getFreeName } from './../settings/overlays/queue.js';
+import { listTiles, toShapes } from './../settings/storage/coverage.js';
 import { readPhotoTime } from './../flight/papers.js';
 import { describeFoehn, findMinimumIssues } from './../flight/advice.js';
 import { AirfieldDirectory, estimateVariation, getAvailable, getRunwayKey, parseCsv, toMorse } from './../flight/airfields.js';
@@ -600,6 +602,22 @@ test('photo as chart', async () => {
     const start = Number(text.match(/startxref\n(\d+)/)[1]);
     equal(text.slice(start, start + 4), 'xref', 'table of contents');
     equal(readPhotoTime(new ArrayBuffer(20)), null, 'photo without data');
+});
+
+test('names of several photos', () => {
+    equal(getFreeName('image.jpg', new Set()), 'image.pdf', 'first');
+    equal(getFreeName('image.jpg', new Set(['image.pdf', 'image 2.pdf'])), 'image 3.pdf', 'third');
+});
+
+test('stored areas', () => {
+    const wmts = 'https://wmts.geo.admin.ch/1.0.0/ch.bazl.luftfahrtkarten-icao/default/current/3857';
+    const found = listTiles(['https://tiles.openfreemap.org/planet/11/1072/716.pbf', 'https://tiles.openfreemap.org/planet/10/536/358.pbf', `${wmts}/11/1072/716.png`]);
+    equal([...found].map(([kind, tiles]) => [kind, [...tiles]]), [['Base map', ['1072/716']], ['ICAO chart', ['1072/716']]], 'only the detailed zoom');
+    // Three in a row and one below
+    const [surface, border] = toShapes(new Set(['5/5', '6/5', '7/5', '5/6']), 11);
+    equal(surface.geometry.coordinates.length, 2, 'one surface for each row');
+    equal(border.geometry.coordinates.length, 10, 'only the outer sides');
+    equal(toShapes(new Set(), 11).length, 0, 'nothing');
 });
 
 test('translations', () => {

@@ -4,7 +4,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-    <title>Place chart – FlightTrack</title>
+    <title>Align chart – FlightTrack</title>
     <meta name="theme-color" content="#1a2129">
     <link href="https://unpkg.com/maplibre-gl@4.5.0/dist/maplibre-gl.css" rel="stylesheet" />
     <link rel="stylesheet" href="../../../theme.css">
@@ -15,8 +15,10 @@
 
 <body>
     <aside class="panel">
-        <h1 id="chart-title">Place chart</h1>
-        <div id="load-status" class="secondary-text" role="status">Loading chart…<div class="progress-bar unknown"><span></span></div></div>
+        <div id="review-head" class="review-head" hidden><span id="review-count" class="secondary-text"></span><button id="later-btn" class="btn quiet" type="button">Finish later</button></div>
+        <h1 id="chart-title">Align chart</h1>
+        <div id="load-status" class="secondary-text" role="status"><span id="load-text">Loading chart…</span><div id="load-bar" class="progress-bar unknown"><span></span></div></div>
+        <p id="review-note" class="review-note" hidden></p>
 
         <div id="controls" class="controls" hidden>
             <div class="segmented" role="group" aria-label="How to place the chart">
@@ -50,11 +52,12 @@
             <div id="compare">
                 <label for="slider-opacity">Chart on the map</label>
                 <input type="range" id="slider-opacity" min="0" max="1" step="0.05" value="0.5">
+                <button id="zoom-btn" class="btn" type="button" hidden>Zoom to the airfield</button>
             </div>
         </div>
 
         <div class="actions">
-            <a class="btn" href="../../documents/">Cancel</a>
+            <a id="cancel-btn" class="btn" href="../../documents/">Cancel</a>
             <button id="save-config-btn" class="btn primary" type="button" disabled>Save</button>
         </div>
     </aside>

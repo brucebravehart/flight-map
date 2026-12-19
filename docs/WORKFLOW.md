@@ -40,7 +40,7 @@ The installed app starts with a guided setup through these steps. Each one can b
 | Set personal minimums, language, spoken warnings and colors | App |
 | Store power settings, climb, glide ratio, maintenance dates and price of the aircraft | App |
 | Choose the home airfield and store the maps around it | App |
-| Add approach charts as PDF and place them on the map | App |
+| Add approach charts, several at once. The app aligns them, the pilot checks the result | App |
 | Back up and restore everything | App |
 
 ## 1. Plan
@@ -105,7 +105,7 @@ The installed app starts with a guided setup through these steps. Each one can b
 | Compare the arrival time with the plan | App |
 | Checklists for each stage | App |
 | Frequencies of the airfields along the route | App |
-| Airspace, terrain, obstacle ahead, wrong or short runway, also spoken | App |
+| Airspace 5 minutes ahead, terrain, obstacle ahead, wrong or short runway, also spoken | App |
 | Emergency: position to read out, frequencies, nearest airfields, checklist | App |
 | Radio calls, traffic circuit, glide range, turn-back reminder | App |
 | Remind to check fuel and switch tanks | App |
@@ -183,7 +183,8 @@ off. The ICAO chart is only shown in the phases where the pilot has chosen it, o
 1. **The map has its space when it is needed.** Route, Fly and Debrief share the screen with it. Everything else uses
    almost the full screen with the map dimmed behind it, and a tap on the map leads back to exploring. While a flight is
    in the air, the map and its warnings always stay visible.
-2. **The normal map is simple:** airfields and airspaces. Charts are added by the phase, or by hand under Layers.
+2. **The normal map is simple:** airfields and airspaces. Charts are added by the phase, or by hand under Layers, also right
+   after they were added to the app. A chart whose position nobody has checked is never used in flight.
    Speed, track, height and GPS messages only appear in flight.
 3. **Flying needs the least.** The panel starts closed. The next waypoint, the phase and warnings sit on the map.
 4. **Say what is missing,** and lead to the place where it is solved.

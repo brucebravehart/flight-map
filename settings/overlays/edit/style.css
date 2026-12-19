@@ -18,6 +18,9 @@ body { display: flex; }
 }
 
 .panel h1 { font-size: 20px; overflow-wrap: anywhere; }
+.review-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.review-head[hidden] { display: none; }
+.review-note { margin: 0; color: var(--warn); }
 .controls { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
 .controls > div + div { margin-top: 16px; }
 .controls .button-row { margin-top: 16px; }
@@ -156,6 +159,7 @@ body { display: flex; }
 .landmark-row b { background: var(--danger-fill); color: #fff; }
 .landmark-list .is-off span { color: var(--warn); font-weight: 600; }
 #compare input { width: 100%; }
+#compare .btn { width: 100%; margin-top: 8px; }
 
 /* Upright: controls below the map, within reach of the thumb */
 @media (orientation: portrait), (max-width: 700px) {

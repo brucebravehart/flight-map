@@ -3,6 +3,17 @@
 export const TEXTS = [
     ['Closer', 'Näher', 'Plus près', 'Più vicino'], ['Further away', 'Weiter weg', 'Plus loin', 'Più lontano'],
     // Placing a chart
+    ['Add charts', 'Karten hinzufügen', 'Ajouter des cartes', 'Aggiungi carte'], ['Align', 'Ausrichten', 'Aligner', 'Allinea'], ['Check', 'Prüfen', 'Vérifier', 'Controlla'],
+    ['Check it now', 'Jetzt prüfen', 'Vérifier maintenant', 'Controlla ora'], ['Check them now', 'Jetzt prüfen', 'Vérifier maintenant', 'Controlla ora'],
+    ['Adjust position', 'Position anpassen', 'Ajuster la position', 'Modifica posizione'], ['Remove position', 'Position entfernen', 'Supprimer la position', 'Rimuovi posizione'],
+    ['Aligning your charts', 'Deine Karten werden ausgerichtet', 'Alignement de vos cartes', 'Allineamento delle carte'], ['Align the charts', 'Karten ausrichten', 'Aligner les cartes', 'Allinea le carte'],
+    ['Fits, continue', 'Passt, weiter', 'Correct, continuer', 'Corretto, continua'], ['Save, continue', 'Speichern, weiter', 'Enregistrer, continuer', 'Salva, continua'],
+    ['Skip', 'Überspringen', 'Passer', 'Salta'], ['Finish later', 'Später beenden', 'Finir plus tard', 'Finisci più tardi'],
+    ['Zoom to the airfield', 'Zum Flugplatz zoomen', 'Zoomer sur l’aérodrome', 'Ingrandisci l’aerodromo'], ['Show the whole chart', 'Ganze Karte zeigen', 'Voir toute la carte', 'Mostra tutta la carta'],
+    ['Where you have maps', 'Wo du Karten hast', 'Où vous avez des cartes', 'Dove hai le mappe'],
+    ['Downloaded, stays until you delete it', 'Heruntergeladen, bleibt bis du sie löschst', 'Téléchargé, reste jusqu’à suppression', 'Scaricato, resta finché non lo elimini'],
+    ['From flights and browsing, replaced over time', 'Von Flügen und vom Ansehen, wird mit der Zeit ersetzt', 'Des vols et de la navigation, remplacé avec le temps', 'Da voli e consultazione, sostituito col tempo'],
+    ['Chosen for the next download', 'Für den nächsten Download gewählt', 'Choisi pour le prochain téléchargement', 'Scelto per il prossimo download'],
     ['Landmarks', 'Punkte', 'Repères', 'Punti'], ['Manual', 'Von Hand', 'Manuel', 'Manuale'],
     ['Tap a spot you also find on the map', 'Tippe auf eine Stelle, die du auch auf der Karte findest', 'Touchez un endroit visible aussi sur la carte', 'Tocca un punto che trovi anche sulla mappa'],
     ['Now tap the same spot here', 'Tippe jetzt hier auf dieselbe Stelle', 'Touchez le même endroit ici', 'Ora tocca qui lo stesso punto'],
@@ -271,6 +282,7 @@ export const TEXTS = [
 
 // $1 is what the brackets have found
 export const PATTERNS = [
+    [/^Chart (\d+) of (\d+)$/, 'Karte $1 von $2', 'Carte $1 sur $2', 'Carta $1 di $2'],
     [/^(\d+) charts$/, '$1 Karten', '$1 cartes', '$1 carte'],
     [/^Last backup (\d{4}-\d\d-\d\d)$/, 'Letzte Sicherung $1', 'Dernière sauvegarde $1', 'Ultimo backup $1'],
     [/^About ([\d.]+ [kMG]B)$/, 'Etwa $1', 'Environ $1', 'Circa $1'],

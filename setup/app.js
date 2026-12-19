@@ -8,6 +8,7 @@ import { downloadFlightData } from './../flight/flightData.js';
 import { downloadNeighbours, hasNeighbours } from './../flight/neighbours.js';
 import { createAircraft, createAircraftForm } from './../settings/aircraft/form.js';
 import { StorageManager } from './../storageManager.js';
+import { addChartFiles, startAligning } from './../settings/overlays/queue.js';
 import { button, chartTitle, createProgressBar, field, h, setCodeInput, setFieldError, toast } from './../ui.js';
 import { createUnitsForm } from './../units.js';
 
@@ -108,10 +109,10 @@ const STEPS = [
     {
         name: 'Approach charts',
         title: 'Approach charts',
-        text: 'Add your visual approach charts as PDF. You place them on the map right after the setup.',
+        text: 'Add your visual approach charts, all at once if you like. After the setup they are aligned by themselves, and you only check the result.',
         getState: () => (charts.length ? [`${charts.length} chart${charts.length > 1 ? 's' : ''}`, 'done'] : ['No charts yet', 'open']),
         render: renderCharts,
-        getAction: () => ({ label: 'Choose PDF files', iconName: 'plus', run: () => $('chart-input').click() })
+        getAction: () => ({ label: 'Choose files', iconName: 'plus', run: () => $('chart-input').click() })
     }
 ];
 let current = Math.min(STEPS.length, Number(localStorage.getItem(STEP_KEY)) || 0); // STEPS.length is the overview
@@ -174,7 +175,7 @@ function refresh() {
     const step = STEPS[current];
     if (!step) {
         const isLoading = [data.state, neighbours.state, maps.state].includes('running');
-        const label = isLoading ? 'Open map without waiting' : addedCharts.length ? 'Place charts on map' : 'Open map';
+        const label = isLoading ? 'Open map without waiting' : addedCharts.length ? 'Align the charts' : 'Open map';
         $('actions').replaceChildren(...[status, back, h('span', { class: 'grow' }), button(label, { className: 'primary', onClick: openMap })].filter(Boolean));
         return;
     }
@@ -214,7 +215,8 @@ function renderOverview() {
 function openMap() {
     localStorage.setItem('flighttrack_setup_complete', 'true');
     localStorage.removeItem(STEP_KEY);
-    window.location.replace(addedCharts.length ? `./../settings/overlays/edit/?pdf=${encodeURIComponent(addedCharts[0])}` : './../?start');
+    if (addedCharts.length) startAligning(addedCharts, 'map');
+    else window.location.replace('./../?start');
 }
 
 // --- Location ---
@@ -429,16 +431,9 @@ function renderCharts() {
 }
 
 async function addCharts(e) {
-    for (const file of [...e.target.files]) {
-        try {
-            await storage.savePDF(file.name, file);
-            if (!charts.includes(file.name)) charts.push(file.name);
-            if (!addedCharts.includes(file.name)) addedCharts.push(file.name);
-        } catch (err) {
-            console.error(err);
-            toast('The chart could not be saved. Check the free storage and try again.', { type: 'error' });
-        }
-    }
+    const { names, problems } = await addChartFiles(storage, [...e.target.files]);
+    for (const list of [charts, addedCharts]) list.push(...names.filter(name => !list.includes(name)));
+    if (problems.length) toast(problems.join(' '), { type: 'error' });
     e.target.value = '';
     refresh();
 }
