@@ -28,6 +28,9 @@ const MAX_LABELS = 5;
 const DISTANCE_KEY = 'flighttrack_3d_distance';
 const DISTANCE = { min: 120, max: 6000, usual: 450 }; // m between the camera and the aircraft
 const TWIST = 10; // Degrees, or pixels up and down, until two fingers mean more than zooming
+const PACE = { min: 10, max: 30, pixels: 2.5 }; // Pictures per second, and how far things may jump between two of them
+const GROUND_PICTURES = 40; // MapLibre 4.5 keeps 30
+const NAMES_INTERVAL = 250; // ms, choosing the names of the map that fit is slow
 const RAD = Math.PI / 180;
 
 let isOn = false;
@@ -36,6 +39,10 @@ let labels = null; // Element with the names of the airspaces
 let shown = null; // Position that is drawn now: { lng, lat, altitude (m), direction }
 let movement = null; // Between two positions: { from, to, start, duration }
 let frame = null;
+let drawn = 0; // Time of the last picture
+let pace = PACE.max;
+let pause = null; // Until the next picture is due
+let away = 450; // m from the camera to the aircraft
 let way3d = { key: null, labels: [] }; // The route in the air
 let spaceLabels = [];
 let surroundings = null; // { key, position, rings } for obstacles and airspaces
@@ -60,6 +67,8 @@ export async function set3d(wanted) {
             // The height of the ground is only known once its tile is there
             map.on('sourcedata', ({ sourceId, tile }) => { if (isOn && tile && sourceId === 'view3d-terrain') requestFrame(); });
             map.on('resize', () => { if (isOn) requestFrame(); });
+            // MapLibre 4.5 draws the ground again when a color or opacity begins to change, but not while it is changing
+            map.on('render', () => { if (isOn && map.style.hasTransitions()) map.terrain?.sourceCache.freeRtt(); });
             map.on('move', () => { if (isOn && !app.map.following) placeAircraft(); });
             map.on('moveend', () => {
                 // MapLibre 4.5 keeps the height of the ground frozen after some movements, the camera would then be at a wrong height
@@ -74,7 +83,12 @@ export async function set3d(wanted) {
         isPlaced = isHeld = false;
         map.setMaxPitch(85);
         map.addLayer(scene);
+        slowDownNames(map.style);
         map.setTerrain({ source: 'view3d-terrain', exaggeration: 1 });
+        // A steep view needs up to 39 pieces of terrain. With fewer pictures than that, all are drawn again every time.
+        // They are only created when they are needed, about 8 MB each.
+        const pictures = map.painter.renderToTexture?.pool;
+        if (pictures?._size < GROUND_PICTURES) pictures._size = GROUND_PICTURES;
         surroundings = shown = movement = null;
         way3d = { key: null, labels: [] };
         spaceLabels = [];
@@ -89,9 +103,11 @@ export async function set3d(wanted) {
     } else {
         cancelAnimationFrame(frame);
         clearTimeout(timer);
-        frame = timer = null;
+        clearTimeout(pause);
+        frame = timer = pause = null;
         map.removeLayer(scene.id);
         map.setTerrain(null);
+        delete map.style._updatePlacement;
         labels.replaceChildren();
         app.map.set3d(false);
         app.map.liftRoute(false);
@@ -194,6 +210,14 @@ function drawFrame(now) {
     if (!isOn || !movement) return;
     const { from, to, start, duration } = movement;
     const share = duration ? Math.min(1, Math.max(0, (now - start) / duration)) : 1;
+    // The last picture is always drawn, at the exact place
+    const wait = 1000 / pace - 4 - (now - drawn);
+    if (share < 1 && wait > 0) {
+        pause ??= setTimeout(() => { pause = null; requestFrame(); }, wait);
+        return;
+    }
+    drawn = now;
+    movement.isDone = share === 1;
     const mix = (name) => from[name] + (to[name] - from[name]) * share;
     shown = { lng: mix('lng'), lat: mix('lat'), altitude: mix('altitude'), ground: to.ground, direction: from.direction + turn(from.direction, to.direction) * share };
     if (!isPlaced) {
@@ -206,10 +230,36 @@ function drawFrame(now) {
     if (share < 1) requestFrame();
 }
 
+/**
+ * Every picture costs battery, so there are only as many as the eye needs: fewer from far away or at low speed
+ * @param {number} speed - m/s
+ * @param {number} turning - Degrees per second
+ * @param {number} camera - m from the aircraft
+ * @returns {number} Pictures per second
+ */
+export function getPace(speed, turning, camera) {
+    const pixels = (speed / camera + turning * RAD) * 1000; // About 1000 pixels for one radian
+    return Math.min(PACE.max, Math.max(PACE.min, pixels / PACE.pixels));
+}
+
+/**
+ * MapLibre 4.5 chooses the names that fit again in every picture. While only the aircraft moves, a few times a second is
+ * enough. Their places are still right in every picture, and the last one is complete.
+ */
+function slowDownNames(style) {
+    const original = style._updatePlacement;
+    if (typeof original !== 'function') return;
+    style._updatePlacement = function (transform, showBoxes, fade, ...rest) {
+        if (!movement || movement.isDone || app.map.map.isMoving()) return original.call(this, transform, showBoxes, fade, ...rest);
+        original.call(this, transform, showBoxes, NAMES_INTERVAL, ...rest);
+        return false; // It must not ask for more pictures
+    };
+}
+
 // Always the same size on the screen, at least its real one
 function placeAircraft() {
     if (!shown) return;
-    let away = chase;
+    away = chase;
     if (!app.map.following) {
         const { lngLat, altitude } = app.map.map.transform.getCameraPosition();
         away = Math.hypot(distance(lngLat, shown) * METERS, altitude - shown.altitude);
@@ -284,7 +334,12 @@ export async function update3d() {
     const to = { lng: fix.lng, lat: fix.lat, altitude, direction: track ?? shown?.direction ?? 0, ground: ground === null ? null : ground / FEET };
     const isNear = shown && distance(shown, to) < 3;
     const now = performance.now();
-    movement = { from: isNear ? shown : to, to, start: now, duration: isNear ? Math.min(1500, Math.max(300, now - (movement?.start ?? now))) : 0 };
+    const turning = isNear ? Math.abs(turn(shown.direction, to.direction)) : 0;
+    const way = isNear ? distance(shown, to) * METERS : 0;
+    const isMoving = way > 1 || turning > 0.3 || (isNear && Math.abs(to.altitude - shown.altitude) > 1);
+    const duration = isMoving ? Math.min(1500, Math.max(300, now - (movement?.start ?? now))) : 0;
+    movement = { from: isNear ? shown : to, to, start: now, duration };
+    if (isMoving) pace = getPace((way / duration) * 1000, (turning / duration) * 1000, away);
     // Without an altitude it isn't known where the aircraft is, so it isn't drawn
     const look = !hasAltitude ? 'none' : isLive ? 'live' : 'old';
     if (look !== scene.look) {

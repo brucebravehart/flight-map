@@ -11,6 +11,7 @@ import { checkRunway } from './../flight/assist.js';
 import { findCrossings, findSections, parseLimit, parseOpenAir } from './../flight/airspaces.js';
 import { computeBalance, computePlan, computeRunway, findMaintenance, findOpenPoints } from './../flight/calculations.js';
 import { app, copyAsNew, createFlight } from './../flight/context.js';
+import { getPace } from './../flight/view3d.js';
 import { fitScaledChart, toSwissGrid } from './../chartGeometry.js';
 import { formatElapsed, getElapsed } from './../flight/clock.js';
 import { createGrid, interpolate } from './../flight/forecastMap.js';
@@ -113,6 +114,12 @@ test('planned altitude at the gates', () => {
     near(at(49.9, 0), 1500, 1, 'at the end');
     ok(at(5, 5) < 3600, 'short route');
     equal(getPlannedAltitude(null, 4500, { from: null, to: null, flown: 1, left: 1 }), 4500, 'without airfields');
+});
+
+test('pictures per second of the 3D view', () => {
+    equal([getPace(50, 0, 450), getPace(50, 0, 6000), getPace(0, 0, 450)], [30, 10, 10], 'near, far, standing');
+    const slow = getPace(25, 0, 600);
+    equal([slow > 10 && slow < 30, getPace(25, 3, 600) > slow], [true, true], 'more in a turn');
 });
 
 test('shapes for the 3D view', () => {

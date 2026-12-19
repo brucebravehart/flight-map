@@ -20,6 +20,8 @@ const EXTRA_LAYERS = {
     airspaces: [AIRSPACE_ID, 'airspace-lines'], airfields: ['airfields', 'airfield-labels'], points: ['points', 'point-labels'],
     obstacles: ['obstacle-lines', 'obstacle-points', 'obstacle-labels'], webcams: ['webcams'], own: ['own', 'own-labels'], glide: ['glide', 'glide-line']
 };
+// Layers that the map library draws on the terrain. All others stand above it.
+const GROUND_TYPES = ['background', 'fill', 'line', 'raster', 'hillshade'];
 const AIRSPACE_MARGIN = 2000; // ft, also covers the difference between flight levels and altitudes
 const REMEMBERED = { airspaces: true, airfields: true, points: false, obstacles: false, webcams: false, own: true, glide: true };
 
@@ -88,6 +90,7 @@ export class MapManager {
             this.baseLayers = this.map.getStyle().layers.filter(l => l.layout?.visibility !== 'none').map(l => l.id);
             this._addFlightLayers();
             this._addAccuracyLayer();
+            this.flightLayers = this.map.getStyle().layers.filter(({ id, type }) => type !== 'raster' && !this.baseLayers.includes(id));
             this._drawAccuracy();
             this._loadCharts();
         });
@@ -247,7 +250,7 @@ export class MapManager {
 
     // Markers are moved by the browser, without drawing the map again
     _drawAircraft() {
-        const { aircraft } = this;
+        const aircraft = this.is3d ? null : this.aircraft; // Even a hidden marker costs time in every picture of the 3D view
         const shape = !aircraft ? null : `${aircraft.track === null ? 'dot' : 'plane'}-${aircraft.isStale}`;
         if (shape !== this.aircraftShape) {
             this.aircraftShape = shape;
@@ -264,7 +267,7 @@ export class MapManager {
         const isInaccurate = Boolean(aircraft && !aircraft.isStale && aircraft.accuracy > 50);
         if (!this.isReady || (!isInaccurate && !this.showsAccuracy)) return;
         this.showsAccuracy = isInaccurate;
-        this.map.getSource(ACCURACY_ID).setData(isInaccurate ? circle(aircraft) : EMPTY);
+        this._setData(ACCURACY_ID, isInaccurate ? circle(aircraft) : EMPTY);
     }
 
     _addAccuracyLayer() {
@@ -410,6 +413,7 @@ export class MapManager {
     _setData(name, features) {
         this.data[name] = Array.isArray(features) ? { type: 'FeatureCollection', features } : features;
         this.map.getSource(name)?.setData(this.data[name]);
+        if (this.is3d) this._skipEmpty(name);
     }
 
     setExtra(name, visible) {
@@ -420,6 +424,7 @@ export class MapManager {
         (EXTRA_LAYERS[name] || [name]).forEach(id => show(id, visible && !(this.is3d && id === AIRSPACE_ID)));
         show('airspace-labels', this._showsAirspaceLabels());
         this._updateBase();
+        this._updateNames();
     }
 
     // The ICAO chart already names them
@@ -529,6 +534,10 @@ export class MapManager {
         this.map.setFilter('airspace-lines', isOn ? ['get', 'isOnGround'] : null);
         this.setExtra('airspaces', this.extras.airspaces);
         this._updateBase();
+        this._groupGround(isOn);
+        this._skipEmpty();
+        this._updateNames();
+        this._drawAircraft();
         if (isOn) {
             this.wasFollowing = this.following;
             this.following = false;
@@ -544,6 +553,53 @@ export class MapManager {
             if (this.following) this.centerOnAircraft();
         }
         this.events.onFollowChange(this.following);
+    }
+
+    /**
+     * The map library draws the layers on the ground into one picture for each piece of terrain and keeps some of them, see GROUND_PICTURES. Each
+     * time another kind of layer comes in between, it needs one more for every piece. Then they don't fit anymore, and the
+     * whole base map is drawn again and again. So in the 3D view all layers on the ground come first, in the same order.
+     */
+    _groupGround(isOn) {
+        const { map } = this;
+        if (!isOn) {
+            for (const [id, next] of (this.movedLayers || []).reverse()) if (map.getLayer(id)) map.moveLayer(id, map.getLayer(next) ? next : undefined);
+            this.movedLayers = null;
+            return;
+        }
+        const layers = map.getStyle().layers;
+        const isGround = ({ type }) => GROUND_TYPES.includes(type);
+        const first = layers.findIndex(layer => !isGround(layer));
+        this.movedLayers = layers.map(({ id }, i) => [id, layers[i + 1]?.id]).filter((_, i) => first >= 0 && i > first && isGround(layers[i]));
+        for (const [id] of this.movedLayers) map.moveLayer(id, layers[first].id);
+    }
+
+    /**
+     * In every picture of the 3D view the map library looks for the visible tiles of each source, also of those without
+     * any data. Layers outside of their zoom range are left out. Their switches under Layers are not touched.
+     * @param {string|null} only - Name of the source that has changed, null for all
+     */
+    _skipEmpty(only = null) {
+        this.skippedLayers ??= new Set();
+        for (const { id, source, minzoom = 0, maxzoom = 24 } of this.flightLayers) {
+            if (only && source !== only) continue;
+            const data = this.data[source];
+            const isEmpty = this.is3d && !(data?.type === 'Feature' || data?.features?.length);
+            if (isEmpty === this.skippedLayers.has(id)) continue;
+            if (isEmpty) this.skippedLayers.add(id);
+            else this.skippedLayers.delete(id);
+            this.map.setLayerZoomRange(id, ...(isEmpty ? [24, 24] : [minzoom, maxzoom]));
+        }
+    }
+
+    // In the 3D view the names of the base map would stand on the charts, which have their own
+    _updateNames() {
+        if (!this.isReady) return;
+        const hasChart = this.visibleCharts.size > 0 || [...Object.keys(OFFICIAL_CHARTS), ...Object.keys(SWISS_MAPS)].some(name => this.extras[name]);
+        const isHidden = Boolean(this.is3d && hasChart);
+        if (isHidden === Boolean(this.areNamesHidden) || this.isBaseHidden) return;
+        this.areNamesHidden = isHidden;
+        for (const id of this.baseLayers) if (!GROUND_TYPES.includes(this.map.getLayer(id).type)) this.map.setLayoutProperty(id, 'visibility', isHidden ? 'none' : 'visible');
     }
 
     /**
@@ -746,6 +802,7 @@ export class MapManager {
     async setChartVisible(id, visible) {
         if (visible) this.visibleCharts.add(id);
         else this.visibleCharts.delete(id);
+        this._updateNames();
         const chart = this.charts.find(other => other.id === id);
         if (visible && chart) await this._drawChart(chart);
         if (chart?.corners) this.map.setLayoutProperty(`lyr-${id}`, 'visibility', this.isChartVisible(id) ? 'visible' : 'none');
