@@ -5,16 +5,15 @@ import { options } from './../options.js';
 import { app, emit, events, getAircraft, getField } from './context.js';
 import { loadPointNames } from './neighbours.js';
 import { distance, formatDirection, samplePath } from './nav.js';
-import { chooseRunway, getCircuit } from './performance.js';
 import { getCurrentPhase, getEnd } from './phases.js';
 import { format, unitField } from './../units.js';
 
 const WEBCAMS = new URL('./../data/webcams.json', import.meta.url);
-const CIRCUIT_HEIGHT = 1000; // ft, the usual height if nothing else is known
+const CIRCUIT_DISTANCE = 1.2; // NM from the airfield to the closest line of its circuit
 
 // --- Own notes ---
 
-// { id: ident, text, fee, fuel, circuitSide, circuitHeight (ft) }
+// { id: ident, text, fee, fuel, circuitSide, circuitAltitude (ft) }
 export const getNote = (ident) => app.fieldNotes?.get(ident) || null;
 
 export async function loadNotes() {
@@ -40,7 +39,7 @@ export function createNoteForm(airfield) {
             h('textarea', { rows: 3, value: note.text || '', onchange: e => save({ text: e.target.value.trim() }) })),
         h('div', { class: 'fields' },
             field('Landing fee', note.fee, v => save({ fee: v }), { type: 'number' }),
-            selectField('Circuit', note.circuitSide || '', [['', 'Left, not checked'], ['left', 'Left'], ['right', 'Right']], v => save({ circuitSide: v || null })),
+            selectField('Circuit', note.circuitSide || '', [['', 'Not entered'], ['left', 'Left'], ['right', 'Right']], v => save({ circuitSide: v || null })),
             unitField('Circuit altitude', 'altitude', note.circuitAltitude ?? null, v => save({ circuitAltitude: v }))));
 }
 
@@ -121,24 +120,18 @@ export async function searchPlaces(text, signal) {
 // --- Circuit ---
 
 /**
- * Circuit at an airfield for the wind, as a suggestion
- * @returns {{ ident, side, altitude, isChecked, line, labels }|null}
+ * The circuits of an airfield as they are printed on its approach chart. Most of them in Switzerland are not standard, so
+ * without a chart there is none.
+ * @returns {{ chart: string, lines: { points: number[][], altitude: number|null }[], arrows }|null}
  */
-export function planCircuit(airfield, wind) {
-    const end = airfield && chooseRunway(airfield, wind);
-    if (!end || !end.runway.length) return null;
-    const note = getNote(airfield.ident) || {};
-    const side = note.circuitSide || 'left';
-    const altitude = note.circuitAltitude ?? (airfield.elevation === null ? null : Math.ceil((airfield.elevation + CIRCUIT_HEIGHT) / 100) * 100);
-    const center = getRunwayCenter(airfield, end.runway);
-    return { ident: end.ident, heading: end.heading, side, altitude, isChecked: Boolean(note.circuitSide && note.circuitAltitude), ...getCircuit(center, end.heading, end.runway.length, side) };
+export function findCircuit(airfield, charts = app.map?.charts || []) {
+    const found = !airfield ? [] : charts.filter(({ circuits }) => circuits?.lines.some(
+        ({ points }) => points.some(([lng, lat]) => distance(airfield, { lng, lat }) < CIRCUIT_DISTANCE)));
+    const chart = found.find(c => c.title.toUpperCase().includes(airfield.ident)) || found[0];
+    return chart ? { chart: chart.title, ...chart.circuits } : null;
 }
 
-// The ends are only known in newer data, otherwise the airfield itself has to do
-function getRunwayCenter(airfield, runway) {
-    const known = runway.ends.filter(e => e.lng !== undefined);
-    return known.length === 2 ? { lng: (known[0].lng + known[1].lng) / 2, lat: (known[0].lat + known[1].lat) / 2 } : { lng: airfield.lng, lat: airfield.lat };
-}
+const withLabels = (circuit) => circuit && { ...circuit, lines: circuit.lines.map(l => ({ ...l, label: l.altitude && format('altitude', l.altitude) })) };
 
 export function findWind(flight, airfield) {
     const report = flight?.briefing?.metars?.find(m => m.ident === airfield.ident);
@@ -147,7 +140,10 @@ export function findWind(flight, airfield) {
     return flight?.briefing?.places?.[which]?.surfaceWind || null;
 }
 
-export const describeCircuit = (c) => `Circuit ${c.side} for runway ${c.ident}${c.altitude ? `, ${format('altitude', c.altitude)}` : ''}`;
+export function describeCircuit({ chart, lines }) {
+    const altitudes = [...new Set(lines.map(l => l.altitude).filter(Boolean))].sort((a, b) => a - b).map(a => format('altitude', a));
+    return `Circuit from the chart ${chart}${altitudes.length ? `, ${altitudes.join(' and ')}` : ''}`;
+}
 
 // Draws the circuit while arriving
 let shown = null;
@@ -155,21 +151,21 @@ export function followCircuit() {
     const flight = app.active;
     const phase = flight && getCurrentPhase(flight);
     const airfield = phase && (['arrival', 'approach'].includes(phase) ? getField(getEnd(flight)) : phase === 'taxi' || phase === 'departure' ? getField(flight.route[0]) : null);
-    const key = airfield ? JSON.stringify([airfield.ident, getNote(airfield.ident), flight.briefing?.loaded]) : null;
+    const key = airfield ? JSON.stringify([airfield.ident, app.map.charts.map(c => [c.id, Boolean(c.circuits)]), format('altitude', 1000)]) : null;
     if (key === shown) return;
     shown = key;
-    app.circuit = airfield ? planCircuit(airfield, findWind(flight, airfield)) : null;
-    app.map.setCircuit(app.circuit);
+    app.circuit = findCircuit(airfield);
+    app.map.setCircuit(withLabels(app.circuit));
 }
 
 // On the ground, from the card of an airfield
 export function showCircuit(airfield) {
-    const circuit = planCircuit(airfield, findWind(app.flight, airfield));
-    if (!circuit) return toast('The runways of this airfield are unknown.', { type: 'error' });
+    const circuit = findCircuit(airfield);
+    if (!circuit) return;
     shown = null;
-    app.map.setCircuit(circuit);
-    app.map.showPoints(circuit.line.map(([lng, lat]) => ({ lng, lat })), 14);
-    toast(`${describeCircuit(circuit)}. ${circuit.isChecked ? 'From your notes.' : 'A standard circuit, check the approach chart.'}`, { duration: 8000 });
+    app.map.setCircuit(withLabels(circuit));
+    app.map.showPoints(circuit.lines.flatMap(l => l.points).map(([lng, lat]) => ({ lng, lat })), 14);
+    toast(`${describeCircuit(circuit)}. Read the chart for its rules.`, { duration: 8000 });
 }
 
 // --- Webcams ---
@@ -243,4 +239,4 @@ export function describePosition(position) {
 
 export const getCallsign = (flight) => getAircraft(flight)?.registration || 'callsign';
 export const headingText = (d) => `${formatDirection(d)}°`;
-for (const name of ['flight', 'notes']) events.addEventListener(name, () => { if (app.map) followCircuit(); });
+for (const name of ['flight', 'charts']) events.addEventListener(name, () => { if (app.map) followCircuit(); });

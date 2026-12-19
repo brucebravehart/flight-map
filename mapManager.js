@@ -1,4 +1,6 @@
+import { placeCircuits, readCircuits } from './chartCircuits.js';
 import { getChartCorners } from './chartGeometry.js';
+import { samplePath } from './flight/nav.js';
 import { fillTemplate, getOfficialUrl, getSwissMapUrl, OFFICIAL_CHARTS, SWISS_MAPS } from './flight/tiles.js';
 import { addShade } from './flight/shade.js';
 import { loadPdfJs } from './pdf.js';
@@ -300,7 +302,8 @@ export class MapManager {
             map.addSource(name, { type: 'geojson', data: this.data[name] || EMPTY });
         }
 
-        const airspaceColor = ['match', ['get', 'type'], ...Object.entries(AIRSPACE_COLORS).filter(([type]) => type !== 'other').flat(), AIRSPACE_COLORS.other];
+        // Gray: the pilot has marked it as not active, see flight/activity.js
+        const airspaceColor = ['case', ['==', ['get', 'isInactive'], true], '#7b858d', ['match', ['get', 'type'], ...Object.entries(AIRSPACE_COLORS).filter(([type]) => type !== 'other').flat(), AIRSPACE_COLORS.other]];
         const airspace = { source: AIRSPACE_ID, minzoom: 6, layout: visibility('airspaces') };
         map.addLayer({ ...airspace, id: AIRSPACE_ID, type: 'fill', paint: { 'fill-color': airspaceColor, 'fill-opacity': 0.05 } });
         map.addLayer({ ...airspace, id: 'airspace-lines', type: 'line', paint: { 'line-color': airspaceColor, 'line-width': 1.5 } });
@@ -364,7 +367,8 @@ export class MapManager {
         });
         map.addLayer({ id: 'point-labels', type: 'symbol', source: 'points', minzoom: 9, paint: halo, layout: { ...visibility('points'), ...label, 'text-field': ['get', 'ident'], 'text-anchor': 'left', 'text-offset': [0.7, 0] } });
         map.addLayer({ ...extra('webcams'), id: 'webcams', type: 'circle', minzoom: 7, paint: { 'circle-radius': 7, 'circle-color': '#6a3fb0', 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2 } });
-        map.addLayer({ id: 'circuit', type: 'line', source: 'circuit', filter: ['==', ['geometry-type'], 'LineString'], layout: round, paint: { 'line-color': '#0c5fa8', 'line-width': 3, 'line-dasharray': [1.5, 1.5] } });
+        map.addLayer({ id: 'circuit', type: 'line', source: 'circuit', filter: ['==', ['geometry-type'], 'LineString'], layout: round, paint: { 'line-color': '#0c5fa8', 'line-width': 3 } });
+        map.addLayer({ id: 'circuit-arrows', type: 'fill', source: 'circuit', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'fill-color': '#0c5fa8' } });
         map.addLayer({ id: 'circuit-labels', type: 'symbol', source: 'circuit', minzoom: 10, filter: ['==', ['geometry-type'], 'Point'], paint: halo, layout: { ...label, 'text-field': ['get', 'name'] } });
         map.addLayer({ id: 'marks', type: 'circle', source: 'marks', paint: { 'circle-radius': 4, 'circle-color': '#0b1015', 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2 } });
         map.addLayer({ id: 'mark-labels', type: 'symbol', source: 'marks', paint: halo, layout: { ...label, 'text-field': ['get', 'name'], 'text-anchor': 'top', 'text-offset': [0, 0.6] } });
@@ -508,9 +512,19 @@ export class MapManager {
         this._setData('glide', ring ? [{ type: 'Feature', geometry: { type: 'Polygon', coordinates: [ring] }, properties: {} }] : []);
     }
 
+    /**
+     * @param {{ lines: { points, label }[], arrows }|null} circuit - From an approach chart, see chartCircuits.js
+     */
     setCircuit(circuit) {
         if (!circuit && !this.data.circuit?.features.length) return;
-        this._setData('circuit', circuit ? [{ type: 'Feature', geometry: { type: 'LineString', coordinates: circuit.line }, properties: {} }, ...circuit.labels.map(l => toPoint(l, { name: l.name }))] : []);
+        const feature = (type, coordinates) => ({ type: 'Feature', geometry: { type, coordinates }, properties: {} });
+        this._setData('circuit', circuit ? [
+            ...circuit.lines.map(l => feature('LineString', l.points)), ...circuit.arrows.map(ring => feature('Polygon', [[...ring, ring[0]]])),
+            ...circuit.lines.filter(l => l.label).map(({ points, label }) => {
+                const [lng, lat] = points[Math.floor(points.length / 2)];
+                return toPoint({ lng, lat }, { name: label });
+            })
+        ] : []);
     }
 
     // Top of climb and top of descent: [{ name, lng, lat }]
@@ -719,8 +733,9 @@ export class MapManager {
         const key = JSON.stringify([route, activeLeg, direct, isFlying]);
         if (key === this.routeKey) return;
         this.routeKey = key;
+        // With places in between: the shortest way is not a straight line on the map, on 30 NM it is 60 m beside it
         const line = (a, b, state, extra) => ({
-            type: 'Feature', geometry: { type: 'LineString', coordinates: [[a.lng, a.lat], [b.lng, b.lat]] }, properties: { state, ...extra }
+            type: 'Feature', geometry: { type: 'LineString', coordinates: samplePath([a, b], 3).map(p => [p.lng, p.lat]) }, properties: { state, ...extra }
         });
         const getState = (i) => (isFlying && !direct && i === activeLeg ? 'active' : '');
         const points = route.map((w, i) => toPoint(w, { name: w.label || w.name, ident: w.name, state: getState(i), index: i }));
@@ -861,6 +876,38 @@ export class MapManager {
         for (const chart of [...this.charts]) {
             if (this.isChartVisible(chart.id)) await this._drawChart(chart);
         }
+        await this._loadCircuits();
+    }
+
+    // The circuits printed on the charts. Reading them takes a moment for each new chart, never in flight.
+    async _loadCircuits() {
+        for (const chart of this.charts) {
+            const name = chart.config.pdf_name;
+            try {
+                let page = await this.storage.get('chart_images', name);
+                if (page?.circuits === undefined && !this.hasDisplays) page = page ? await this._addCircuits(page) : await this._getPage(name);
+                chart.circuits = page?.circuits ? placeCircuits(page.circuits, chart.config, page.aspectRatio) : null;
+            } catch (err) {
+                console.warn(`The circuits of ${chart.title} could not be read:`, err); // Again with the next start
+            }
+        }
+        if (this.charts.some(chart => chart.circuits)) this.events.onChartsChange();
+    }
+
+    // For charts that were converted before the app could read circuits
+    async _addCircuits(record) {
+        const pdf = await this._openPdf(record.id);
+        const complete = { ...record, circuits: await readCircuits(await pdf.getPage(1)) };
+        pdf.destroy();
+        await this.storage.put('chart_images', complete);
+        return complete;
+    }
+
+    async _openPdf(name) {
+        const blob = await this.storage.getPDF(name);
+        if (!blob) throw new Error('The PDF is not stored on this device');
+        await loadPdfJs();
+        return pdfjsLib.getDocument({ data: await blob.arrayBuffer() }).promise;
     }
 
     // Converts the PDFs of hidden charts too, so switching them on in flight is quick
@@ -914,10 +961,7 @@ export class MapManager {
     async _getPage(name) {
         const saved = await this.storage.get('chart_images', name);
         if (saved) return saved;
-        const pdfBlob = await this.storage.getPDF(name);
-        if (!pdfBlob) throw new Error('The PDF is not stored on this device');
-        await loadPdfJs();
-        const pdf = await pdfjsLib.getDocument({ data: await pdfBlob.arrayBuffer() }).promise;
+        const pdf = await this._openPdf(name);
         const page = await pdf.getPage(1);
         const viewport = page.getViewport({ scale: 2.0 });
         const canvas = document.createElement('canvas');
@@ -925,8 +969,9 @@ export class MapManager {
         canvas.height = viewport.height;
         await page.render({ canvasContext: canvas.getContext('2d', { willReadFrequently: true }), viewport }).promise;
         const image = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+        const circuits = await readCircuits(page).catch(err => console.warn('The circuits could not be read:', err));
         pdf.destroy();
-        const record = { id: name, image, aspectRatio: viewport.width / viewport.height };
+        const record = { id: name, image, aspectRatio: viewport.width / viewport.height, circuits };
         await this.storage.put('chart_images', record).catch(err => console.warn('The chart image was not stored:', err));
         return record;
     }

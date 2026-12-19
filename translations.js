@@ -1,6 +1,13 @@
 // English, German, French, Italian. Add a row to translate a text, it has to be exactly the one in the program.
 
 export const TEXTS = [
+    // Areas that are not active
+    ['Active areas', 'Aktive Gebiete', 'Zones actives', 'Zone attive'], ['Restricted and danger areas', 'Flugbeschränkungs- und Gefahrengebiete', 'Zones réglementées et dangereuses', 'Zone regolamentate e pericolose'],
+    ['Not active', 'Nicht aktiv', 'Non active', 'Non attiva'], ['not active', 'nicht aktiv', 'non active', 'non attiva'],
+    ['Mark as not active', 'Als nicht aktiv markieren', 'Marquer comme non active', 'Segna come non attiva'], ['Mark as active', 'Als aktiv markieren', 'Marquer comme active', 'Segna come attiva'],
+    ['Tick all that are not in the DABS', 'Alle ankreuzen, die nicht im DABS sind', 'Cocher toutes celles absentes du DABS', 'Spunta tutte quelle non nel DABS'],
+    ['All are active again', 'Alle sind wieder aktiv', 'Toutes sont de nouveau actives', 'Tutte di nuovo attive'], ['Active in the DABS', 'Im DABS aktiv', 'Active dans le DABS', 'Attiva nel DABS'],
+    ['Tick what is not active at your time. It turns gray on the map and gives no warnings on this flight.', 'Kreuze an, was zu deiner Zeit nicht aktiv ist. Es wird auf der Karte grau und warnt auf diesem Flug nicht.', 'Cochez ce qui n’est pas actif à votre heure. Cela devient gris sur la carte et ne donne pas d’alerte pendant ce vol.', 'Spunta ciò che non è attivo al tuo orario. Diventa grigio sulla mappa e non dà avvisi in questo volo.'],
     ['Closer', 'Näher', 'Plus près', 'Più vicino'], ['Further away', 'Weiter weg', 'Plus loin', 'Più lontano'],
     // Placing a chart
     ['Add charts', 'Karten hinzufügen', 'Ajouter des cartes', 'Aggiungi carte'], ['Align', 'Ausrichten', 'Aligner', 'Allinea'], ['Check', 'Prüfen', 'Vérifier', 'Controlla'],

@@ -3,6 +3,8 @@
 
 import { button, confirmDialog, h, toast, update } from './../ui.js';
 import { describeSurface, longestRunway } from './airfields.js';
+import { t } from './../translate.js';
+import { createInactiveTest, getActiveSpaces } from './activity.js';
 import { findAirspacesAt, findCrossings, formatLimits, isInAirspace, samplesAhead } from './airspaces.js';
 import { createEmergencyView, createRadioCard, checkRunway } from './assist.js';
 import { computePlan } from './calculations.js';
@@ -262,7 +264,7 @@ async function checkAlerts() {
         if (obstacle && !isNearAirfield()) {
             alerts.push({ key: `obstacle-${obstacle.kind}-${obstacle.top}`, isSerious: true, text: `${OBSTACLE_NAMES[obstacle.kind]} ahead, top ${format('altitude', obstacle.top, { step: 10 })}` });
         }
-        for (const { space, sample } of findCrossings(app.airspaces, samples, qnh, app.gps.fix.time)) {
+        for (const { space, sample } of findCrossings(getActiveSpaces(flight), samples, qnh, app.gps.fix.time)) {
             const isInside = isInAirspace(space, fix, altitude, { ground: samples[0].ground, qnh });
             alerts.push({
                 key: space.id, isAirspace: true, text: isInside ? `Inside ${space.name}` : `${space.name} in ${Math.max(1, Math.round(minutes(sample)))} min`, detail: formatLimits(space)
@@ -485,10 +487,11 @@ function createRouteView() {
         })));
     }
     if (isCurrent()) {
+        const isOff = createInactiveTest(flight);
         const here = findAirspacesAt(app.airspaces, app.gps.fix);
         if (here.length) {
             views.push(h('div', { class: 'card' }, h('h3', {}, 'Airspaces above and around you'),
-                h('ul', { class: 'plain-list' }, here.map(s => h('li', {}, h('b', {}, s.name), h('span', { class: 'secondary-text' }, formatLimits(s)))))));
+                h('ul', { class: 'plain-list' }, here.map(s => h('li', {}, h('b', {}, s.name), h('span', { class: 'secondary-text' }, `${formatLimits(s)}${isOff(s) ? `, ${t('not active')}` : ''}`))))));
         }
     }
     return views;

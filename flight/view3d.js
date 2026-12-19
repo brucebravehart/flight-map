@@ -1,6 +1,7 @@
 // View with real terrain, free to move and turn, or from behind the aircraft while it follows. With the route as a row of gates, obstacles and airspaces nearby.
 // Drawing it needs much more power than the flat map, so it only runs when the pilot switches it on.
 
+import { getActiveSpaces } from './activity.js';
 import { describeAirspace, isActive, toAltitude } from './airspaces.js';
 import { app, events, getAircraft, getField } from './context.js';
 import { addAirspace, createAircraftMesh, Lines, Solids, toColor } from './mesh.js';
@@ -531,7 +532,7 @@ async function buildSurroundings(fix) {
     const { obstacles } = await loadObstacles().catch(() => ({ obstacles: [] }));
     const altitude = (fix.altitude ?? 0) * FEET;
     const qnh = (app.active || app.flight)?.briefing?.qnh ?? undefined;
-    const spaces = !app.map.extras.airspaces ? [] : app.airspaces.filter(s => isActive(s, fix.time) && isNearby(s, fix) &&
+    const spaces = !app.map.extras.airspaces ? [] : getActiveSpaces().filter(s => isActive(s, fix.time) && isNearby(s, fix) &&
         toAltitude(s.lower, { ground: 0, qnh }, false) < altitude + AIRSPACE_ABOVE);
     const key = spaces.map(s => s.id).join('|');
     if (surroundings?.key === key && distance(surroundings.position, fix) < MOVED) return;

@@ -15,14 +15,17 @@ import { getPace } from './../flight/view3d.js';
 import { fitScaledChart, toSwissGrid } from './../chartGeometry.js';
 import { formatElapsed, getElapsed } from './../flight/clock.js';
 import { createGrid, interpolate } from './../flight/forecastMap.js';
-import { parsePlaces } from './../flight/places.js';
+import { findCircuit, parsePlaces } from './../flight/places.js';
+import { placeCircuits } from './../chartCircuits.js';
+import { createInactiveTest, findAreas, findMarkable, getActiveSpaces, getDabs, isInDabs, saveDabs } from './../flight/activity.js';
+import { createPath, getPosition, joinCircuit, move } from './../flight/simulator.js';
 import { parseStations, parseTraffic, rateMetar } from './../flight/live.js';
 import { coldAirError, bearing, destination, distance, isNight, parsePosition, sunTimes, turn, windComponents, windTriangle } from './../flight/nav.js';
 import { findUnknownLeg, getCycle, mergeSpaces, parseDistances, parsePoints, parseVariations, selectAirspaces, unzip } from './../flight/neighbours.js';
 import { parseDabs, parseNotams, toAirspace } from './../flight/notam.js';
 import { distanceToLine, findObstacle, loadObstacles } from './../flight/obstacles.js';
 import { addAirspace, Lines, Solids, triangulate } from './../flight/mesh.js';
-import { chooseRunway, getCircuit, getClimb, getCruise, getGlideRing, getLimits, getPlannedAltitude, getPointOfReturn, rateApproach } from './../flight/performance.js';
+import { chooseRunway, getClimb, getCruise, getGlideRing, getLimits, getPlannedAltitude, getPointOfReturn, rateApproach } from './../flight/performance.js';
 import { detectPhase } from './../flight/phases.js';
 import { toForeFlight, toKml, parseRouteFile, parseRouteLink, simplify, toFpl, toGpx, toRouteLink } from './../flight/routes.js';
 import { checkRevalidation, computeCost, parseDate, parseLogbook, parseMinutes } from './../flight/statistics.js';
@@ -334,12 +337,97 @@ test('take-off and landing distance', () => {
     }
 });
 
-test('circuit and choice of the runway', () => {
+test('choice of the runway', () => {
     equal(chooseRunway(FIELD, { dir: 260, speed: 10 }).ident, '27', 'into the wind');
     equal(chooseRunway(FIELD, { dir: 80, speed: 10 }).ident, '09', 'into the wind');
-    const left = getCircuit({ lng: 8, lat: 47 }, 90, 1000, 'left');
-    ok(left.labels.find(l => l.name === 'Downwind').lat > 47, 'left circuit of runway 09 is in the north');
-    ok(getCircuit({ lng: 8, lat: 47 }, 90, 1000, 'right').labels[0].lat < 47, 'right circuit is in the south');
+});
+
+test('circuits of a chart', () => {
+    // A page of 0.2 x 0.1 degrees around the airfield
+    const corners = [[7.9, 47.05], [8.1, 47.05], [8.1, 46.95], [7.9, 46.95]];
+    const points = [[0, 0], [1, 0], [1, 1], [0, 1]].map((page, i) => ({ page, map: corners[i] }));
+    const placed = placeCircuits({ lines: [{ points: [[0, 0], [0.5, 0.5]], altitude: 2500 }], arrows: [] }, { points }, 1.37);
+    near(placed.lines[0].points[0][0], 7.9, 0.003, 'left edge');
+    near(placed.lines[0].points[1][1], 47, 0.001, 'middle');
+    equal(placed.lines[0].altitude, 2500, 'altitude');
+    const charts = [{ title: 'OTHER', circuits: null }, { title: 'LSTT VAC', circuits: placed }];
+    equal(findCircuit(FIELD, charts).chart, 'LSTT VAC', 'chart of the airfield');
+    equal(findCircuit({ ...FIELD, lng: 8.5 }, charts), null, 'airfield without a chart');
+    // Three lines of one circuit: each begins where the one before ends, in any direction
+    const [end, threshold] = FIELD.runways[0].ends.toReversed();
+    const at = (x, y) => destination(destination(threshold, 90, x), 0, y);
+    const [first, downwind, last] = [[at(0.9, 0), at(1.8, 0.1), at(1.7, 0.8)], [at(1.5, 0.9), at(-1.2, 0.9)], [at(-1.4, 0.8), at(-1.5, 0.1), at(-0.3, 0)]].map(list => ({ points: list, altitude: null }));
+    const turned = { ...downwind, points: downwind.points.toReversed() };
+    const way = joinCircuit([last, turned, first], end, threshold);
+    equal(way.map(l => l.points[0]), [first, downwind, last].map(l => l.points[0]), 'order and direction');
+    equal(joinCircuit([last], end, threshold), null, 'a circuit with a gap');
+});
+
+test('areas that are not active', () => {
+    const { fields, airspaces, active, flight } = app;
+    const dabs = getDabs();
+    const around = (p, r) => [[p.lng - r, p.lat - r], [p.lng + r, p.lat - r], [p.lng + r, p.lat + r], [p.lng - r, p.lat + r], [p.lng - r, p.lat - r]];
+    const space = (name, type, p, lower = 0) => ({ id: name, name, type, source: 'swiss', lower: { value: lower, unit: 'AMSL' }, upper: { value: 9000, unit: 'AMSL' }, polygons: [around(p, 0.05)] });
+    const middle = { lng: 8.02, lat: 47.18 };
+    try {
+        app.active = null;
+        app.flight = { ...createFlight(), altitude: 4500, route: [ZURICH, BERN], offBlock: '2026-12-19T10:00:00.000Z' };
+        app.airspaces = [space('LSR83 TEST', 'R', middle), space('TMA TEST', 'TMA', middle), space('CTR TEST', 'CTR', middle), space('LSD12', 'Q', { lng: 9.5, lat: 46 }), space('TMA HIGH', 'TMA', middle, 8000)];
+        equal(findAreas('D-AREA LS-D12 and LSR83A, LSZH'), ['D12', 'R83'], 'names');
+        equal(findMarkable(app.flight).map(s => s.name), ['LSR83 TEST', 'TMA TEST'], 'near the route, without the CTR');
+        saveDabs(null);
+        equal(getActiveSpaces().length, 5, 'without marks');
+        app.flight.inactive = { day: '2026-12-19', keys: ['LSR83 TEST 0 AMSL 9000 AMSL', 'CTR TEST 0 AMSL 9000 AMSL'] };
+        equal(getActiveSpaces().map(s => s.name), ['TMA TEST', 'CTR TEST', 'LSD12', 'TMA HIGH'], 'a CTR can not be marked');
+        saveDabs({ day: '2026-12-19', areas: ['R83'], isComplete: true });
+        ok(isInDabs(app.airspaces[0]) && getActiveSpaces().length === 5, 'the DABS counts more than the mark');
+        saveDabs({ day: '2026-12-18', areas: ['R83'], isComplete: true });
+        equal(getActiveSpaces().length, 4, 'the DABS of another day');
+        app.flight.offBlock = '2026-12-20T10:00:00.000Z';
+        ok(!createInactiveTest()(app.airspaces[0]), 'the marks belong to one day');
+    } finally {
+        Object.assign(app, { fields, airspaces, active, flight });
+        saveDabs(dabs);
+    }
+});
+
+test('simulation on the planned path', async () => {
+    const { fields, aircraft, map } = app;
+    const end = { ...FIELD, ident: 'LSTU', elevation: 1500, ...destination(FIELD, 40, 25) };
+    end.runways = [{ ...FIELD.runways[0], ends: [{ ident: '36', heading: 0, lng: end.lng, lat: end.lat }, { ident: '18', heading: 180, ...destination(end, 0, 0.5) }] }];
+    app.fields = { ...fields, byIdent: new Map([['LSTT', FIELD], ['LSTU', end]]), variations: [] };
+    app.aircraft = [{ ...AIRCRAFT, climbRate: 700, climbSpeed: 75, descentRate: 500 }];
+    const field = (f) => ({ name: f.ident, fieldId: f.ident, lng: f.lng, lat: f.lat });
+    const corner = { name: 'W', ...destination(FIELD, 100, 14) };
+    try {
+        const flight = { ...createFlight(), aircraftId: 'a', altitude: 5500, route: [field(FIELD), corner, field(end)] };
+        const path = await createPath(flight);
+        const total = distance(flight.route[0], corner) + distance(corner, flight.route[2]);
+        const off = (p) => distanceToLine(p, flight.route.map(w => [w.lng, w.lat]));
+        const s = { path, index: 0, s: 0, speed: 0, time: 0, wait: 0 };
+        let [worst, top, jump, closest, last] = [0, 0, 0, Infinity, null];
+        for (let i = 0; i < 4000 && s.s < path.at(-1).s; i++) {
+            move(s, 0.5);
+            const p = getPosition(s);
+            if (distance(p, flight.route[0]) > 3 && distance(p, flight.route[2]) > 3.5) worst = Math.max(worst, off(p));
+            if (last) jump = Math.max(jump, Math.abs(p.altitude - last.altitude), distance(p, last) * 1000);
+            top = Math.max(top, p.altitude);
+            closest = Math.min(closest, distance(p, corner));
+            last = p;
+        }
+        near(worst, 0, 0.02, 'distance from the route');
+        near(closest, 0, 0.0001, 'the waypoint itself');
+        near(top, 5500, 1, 'planned altitude');
+        ok(jump < 40, `no jumps, but ${jump}`);
+        near(last.altitude, 1500, 1, 'on the runway');
+        near(distance(last, end), 0.25, 0.1, 'stands on the runway');
+        near(path.at(-1).s, total, 2, 'length');
+        ok(s.s === path.at(-1).s, 'reaches the end');
+        app.map = { charts: [] };
+        equal(await createPath({ ...flight, route: [field(FIELD), field(FIELD)] }), null, 'around the airfield without a chart');
+    } finally {
+        Object.assign(app, { fields, aircraft, map });
+    }
 });
 
 test('rating of the approach', () => {

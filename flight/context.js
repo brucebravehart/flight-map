@@ -10,6 +10,7 @@
 //   manualWind: { dir, speed }|null, legWinds: { key, winds, loaded }, highestGround: { key, value (ft) }, fuelOnBoard (l),
 //   loads: { station index: kg }, persons, surface and runwayEnds: { departure, destination }, briefing, checks: { name: ISO time }, accepted: { point: ISO time },
 //   checklists: { list index: [item index] }, activeLeg, direct: { from, to }|null,
+//   inactive: { day, keys }|null, areas that the pilot has marked as not active, see flight/activity.js,
 //   leastClearance: { key, value (ft) } above the ground,
 //   phases: see flight/phases.js, radii: { departure, arrival, approach } (NM), phase: detected in flight, chosenPhase: { id, during },
 //   turnBack: ISO time|null, cost: { fees, other, sharing }, previous: id of the flight before, expectedFuel (l), isSimulation,
@@ -29,7 +30,7 @@ export const app = {
     points: [], // Reporting points
     ownPoints: [], // Places saved by the pilot, see flight/places.js
     fieldNotes: new Map(),
-    circuit: null, // Shown while arriving, see flight/places.js
+    circuit: null, // Of the approach chart, shown near the airfield, see flight/places.js
     aircraft: [],
     logbook: [],
     flight: null, // The one shown in the panel and on the map

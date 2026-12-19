@@ -2,6 +2,7 @@
 
 import { createProgressBar, h } from './../ui.js';
 import { AIRSPACE_COLORS } from './../mapManager.js';
+import { getActiveSpaces } from './activity.js';
 import { findSections, formatLimits } from './airspaces.js';
 import { getAltitudeProfile } from './calculations.js';
 import { createChart } from './charts.js';
@@ -39,7 +40,7 @@ export function createSideViewCard(samples) {
     const x = (d) => toUnit('distance', d);
     const y = (feet) => toUnit('altitude', feet);
     const top = Math.max(flight.altitude, highest.ground, ...samples.map(s => at(s.d))) + 2000;
-    const sections = findSections(app.airspaces, samples, flight.briefing?.qnh ?? undefined, Date.parse(flight.offBlock))
+    const sections = findSections(getActiveSpaces(flight), samples, flight.briefing?.qnh ?? undefined, Date.parse(flight.offBlock))
         .map(({ space, runs }) => ({ space, runs: runs.filter(run => run.some(p => p.lower < top)) })).filter(s => s.runs.length);
     const colorOf = (space) => AIRSPACE_COLORS[space.type] || AIRSPACE_COLORS.other;
     const end = samples.at(-1).d;

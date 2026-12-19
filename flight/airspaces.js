@@ -2,6 +2,7 @@
 // { id, name, type, lower, upper, polygons: [[[lng, lat], ...]], source }, limits are { value, unit: 'FL'|'AMSL'|'AGL' }
 
 import { bearing, destination, distance, isInside, samplePath } from './nav.js';
+import { t } from './../translate.js';
 import { format as formatUnit } from './../units.js';
 
 const IDENTIFY = 'https://api3.geo.admin.ch/rest/services/api/MapServer/identify';
@@ -172,6 +173,20 @@ export function findSections(spaces, samples, qnh, time = Date.now()) {
     });
 }
 
+/**
+ * Airspaces over a route or close to it, in the order of the way
+ * @param {number} margin - NM beside the route
+ */
+export function findNear(spaces, route, margin) {
+    const around = [0, 45, 90, 135, 180, 225, 270, 315];
+    const places = samplePath(route, 1).map(p => [p, ...around.map(direction => destination(p, direction, margin))]);
+    const way = getBounds(places.flat().map(p => [p.lng, p.lat]));
+    return spaces.filter(space => isNear(space, way)).map((space) => {
+        const index = places.findIndex(list => list.some(p => space.polygons.some(polygon => isInside(p, polygon))));
+        return { space, index };
+    }).filter(({ index }) => index >= 0).sort((a, b) => a.index - b.index).map(({ space }) => space);
+}
+
 // Most airspaces are far away, comparing the bounds is enough for them
 function isNear(space, way) {
     if (!bounds.has(space)) bounds.set(space, getBounds(space.polygons.flat()));
@@ -213,13 +228,19 @@ export const describeAirspace = (space) => `${space.name}\n${formatLimits(space)
 // ft, about. From the ground up counts as 0, so it is never treated as far away.
 const getFloor = ({ value, unit }) => (unit === 'FL' ? value * 100 : unit === 'AGL' ? 0 : value);
 
-export function airspacesToGeoJson(spaces) {
+/**
+ * @param {Function} isInactive - (space) => true for those that the pilot has marked
+ */
+export function airspacesToGeoJson(spaces, isInactive = () => false) {
     return {
         type: 'FeatureCollection',
-        features: spaces.flatMap(space => space.polygons.map(polygon => ({
-            type: 'Feature',
-            geometry: { type: 'Polygon', coordinates: [polygon] },
-            properties: { type: space.type, floor: getFloor(space.lower), label: describeAirspace(space), isOnGround: space.lower.unit === 'AGL' && !space.lower.value }
-        })))
+        features: spaces.flatMap((space) => {
+            const isOff = isInactive(space);
+            const properties = {
+                type: space.type, floor: getFloor(space.lower), label: describeAirspace(space) + (isOff ? `\n${t('Not active')}` : ''),
+                isOnGround: space.lower.unit === 'AGL' && !space.lower.value, ...(isOff && { isInactive: true })
+            };
+            return space.polygons.map(polygon => ({ type: 'Feature', geometry: { type: 'Polygon', coordinates: [polygon] }, properties }));
+        })
     };
 }

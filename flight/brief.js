@@ -1,6 +1,7 @@
 // Stage 2: weather, official sources, daylight, airfields, ICAO flight plan
 
 import { button, createProgressBar, h, toast } from './../ui.js';
+import { createActivityCard } from './activity.js';
 import { createDepartureCard, describeFoehn, fetchFoehn, findMinimumIssues } from './advice.js';
 import { describeSurface } from './airfields.js';
 import { buildFlightPlanText, computePlan, OFFICIAL_CHECKS } from './calculations.js';
@@ -28,7 +29,7 @@ export function renderBrief(root, signal) {
     const checks = h('div', { class: 'card' });
     const places = h('div', { class: 'stack' });
     const filing = h('div', { class: 'card' });
-    root.append(createTasksCard('brief', signal), weather, createDepartureCard(), checks, createNoticesCard(signal, () => computePlan()), createWebcamCard(), filing, places);
+    root.append(createTasksCard('brief', signal), weather, createDepartureCard(), checks, createActivityCard(signal), createNoticesCard(signal, () => computePlan()), createWebcamCard(), filing, places);
     const refresh = () => {
         renderWeather(weather);
         renderChecks(checks);

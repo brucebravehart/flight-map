@@ -18,14 +18,16 @@ This is both a website and Progressive Web-App (PWA) to plan and execute flights
 - Rain radar, satellite picture, webcams, measured wind of the Swiss weather stations, gliders and light aircraft, each with its age
 - Forecast map of clouds, rain, thunderstorm energy and wind (near the ground, at about 5000 and 10000 ft) with a time slider, and the next six days as charts for any airfield or place
 - Restricted areas, airspaces of the neighbouring countries and reporting points
+- Restricted areas, danger areas and TMA can be marked as not active in the briefing. They turn gray and give no warnings on that flight. The app compares them with the DABS, and what is listed there always stays active
 - Mass and balance, take-off and landing distances with wind, usable runway length (TORA, LDA) and the factors of the flight manual, checklists, list of open points
 - Documents, passengers with a briefing card, reminders for maintenance and insurance
 - Next waypoint, direct-to, nearest airfields, warnings for airspace, terrain, obstacles and runways, also spoken
-- Emergency page, prepared radio calls, traffic circuit, glide range, 3D view that can be turned and moved freely or follows the aircraft from behind, with the route at the planned altitude, dashed lines from its waypoints to the ground, gates to fly through, and airspaces and obstacles at their real height
+- Emergency page, prepared radio calls, glide range, 3D view that can be turned and moved freely or follows the aircraft from behind, with the route at the planned altitude, dashed lines from its waypoints to the ground, gates to fly through, and airspaces and obstacles at their real height
 - UTC clock with a stopwatch on the map
 - Night colors, and a simple mode with fewer and larger buttons
 - Guided from the first start: first steps, the five stages of a flight at the top, and a button at every open point that leads to the place to solve it
-- Simulator that flies the planned route, and a help page with the words used in aviation
+- Circuits read from the Swiss visual approach charts you add, with their altitude. There are no ready-made circuits, because most Swiss ones are not standard. Dashed circuits, photos and charts of other countries can't be read
+- Simulator that follows the planned route exactly and only leaves it for take-off and landing, and a help page with the words used in aviation
 - Typed and handwritten notes, with finger, Apple Pencil or any other pen
 - Flown track on the map during the flight, and airspaces drawn weaker if they begin far above the planned altitude
 - METAR of the airfields as colored dots on the map, with visibility, ceiling and wind

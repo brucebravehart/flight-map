@@ -2,6 +2,7 @@
 
 import { createAircraftPicture } from './../aircraftPicture.js';
 import { button, confirmDialog, createProgressBar, downloadFile, field, h, selectField, setCodeInput, toast } from './../ui.js';
+import { createInactiveTest } from './activity.js';
 import { findCrossings, formatLimits } from './airspaces.js';
 import { describeNavaid, longestRunway } from './airfields.js';
 import { computePlan, describeUnknownAirspaces, getAltitudeProfile, getProfileKey, getRouteKey, getVariation, getWindKey } from './calculations.js';
@@ -457,11 +458,12 @@ function createAirspaceCard() {
     // Climb and descent are only estimates, so the zones at both ends always count
     const ends = [samples[0], samples.at(-1)].flatMap(s => findCrossings(app.airspaces, [{ ...s, altitude: (s.ground ?? 0) + 500 }], app.flight.briefing?.qnh, Date.parse(app.flight.offBlock)));
     const spaces = [...new Map([...ends, ...crossings].map(c => [c.space.id, c.space])).values()];
+    const isOff = createInactiveTest(app.flight);
     const unknown = describeUnknownAirspaces(app.flight);
     card.append(
         unknown && h('p', { class: 'error-text' }, `${unknown}. ${hasNeighbours(app.airspaces) ? 'There are no warnings for them. Use the official chart, or import an OpenAir file in the settings under Storage.' : 'There are no warnings for them. Load them in the settings under Storage.'}`),
         spaces.length
-            ? h('ul', { class: 'plain-list' }, spaces.map(s => h('li', {}, h('b', {}, s.name), h('span', { class: 'secondary-text' }, formatLimits(s)))))
+            ? h('ul', { class: 'plain-list' }, spaces.map(s => h('li', {}, h('b', {}, s.name), h('span', { class: 'secondary-text' }, `${formatLimits(s)}${isOff(s) ? `, ${t('not active')}` : ''}`))))
             : h('p', {}, 'None of the loaded airspaces at the planned altitudes.'),
         h('p', { class: 'small secondary-text' }, hasNeighbours(app.airspaces) ? 'CTR, TMA and FIZ of Switzerland, areas and nearby parts of the neighbouring countries from open flightmaps (not certified), and what you imported. Class C above is not included. Check the ICAO chart and the DABS.' : 'CTR, TMA and FIZ of Switzerland and imported files. Restricted areas and neighbouring countries can be loaded in the settings. Check the ICAO chart and the DABS.')
     );

@@ -1,3 +1,4 @@
+import { createInactiveTest, getDabs, getDay } from './flight/activity.js';
 import { airspacesToGeoJson } from './flight/airspaces.js';
 import { setupClock, showClock } from './flight/clock.js';
 import { isForecastMap, setForecastMap, setupForecastMap } from './flight/forecastMap.js';
@@ -22,7 +23,7 @@ import { loadNotes, loadOwnPoints, loadPoints, loadWebcams, pointToWaypoint, web
 import { renderPlan, renderRouteEditor } from './flight/plan.js';
 import { renderPreflight } from './flight/preflight.js';
 import { matchFields, parseRouteLink } from './flight/routes.js';
-import { canSimulate, createCopy, createSimulationBar, isSimulating, startSimulation, stopSimulation } from './flight/simulator.js';
+import { canSimulate, createCopy, createPath, createSimulationBar, isSimulating, startSimulation, stopSimulation } from './flight/simulator.js';
 import { speak } from './flight/speech.js';
 import { getPoints } from './flight/tasks.js';
 import { is3d, set3d, update3d } from './flight/view3d.js';
@@ -109,9 +110,11 @@ function focusAirspaces() {
     const actual = isInAir && app.gps?.fix?.altitude != null ? Math.ceil((app.gps.fix.altitude * FEET) / 500) * 500 : 0;
     mapUI.setAirspaceFocus(flight?.route.length > 1 && flight.altitude ? Math.max(flight.altitude, actual, ...flight.route.map(w => w.minAltitude || 0)) : null);
 }
+const drawAirspaces = () => mapUI.setAirspaces(airspacesToGeoJson(app.airspaces, createInactiveTest(app.flight)));
+let shownMarks = 'null';
 events.addEventListener('data', () => {
     mapUI.setAirfields(app.fields.toGeoJson());
-    mapUI.setAirspaces(airspacesToGeoJson(app.airspaces));
+    drawAirspaces();
     mapUI.setPoints(pointsToGeoJson(app.points.map(p => ({ ...p, ident: p.label }))));
 });
 // Before all other listeners, the panels already need the units of the aircraft
@@ -125,6 +128,12 @@ events.addEventListener('flight', () => {
 events.addEventListener('flight', () => {
     const { route = [], activeLeg, direct = null } = app.flight || {};
     mapUI.setRoute(route, activeLeg, direct, isFlying() && app.flight === app.active);
+    // Areas that are not active on this flight are gray
+    const marks = JSON.stringify(app.flight?.inactive ? [app.flight.inactive, getDay(app.flight), getDabs()] : null);
+    if (marks !== shownMarks) {
+        shownMarks = marks;
+        drawAirspaces();
+    }
     focusAirspaces();
     showMarks();
     showPlanButton();
@@ -174,7 +183,7 @@ onUnitsChange(() => {
     showUnits();
     if (app.gps) showPosition(app.gps);
     renderStrip();
-    mapUI.setAirspaces(airspacesToGeoJson(app.airspaces));
+    drawAirspaces();
     if (!view) return;
     const { scrollTop } = $('phase-content');
     renderPanel();
@@ -236,12 +245,14 @@ async function simulate() {
     const original = app.flight;
     if (original.route.length < 2) return toast('Add a departure and a destination first.', { type: 'error' });
     const copy = createCopy(original);
+    const path = await createPath(copy);
+    if (!path) return toast('This flight has no way to follow. Add a waypoint, or the approach chart with the circuit of the airfield.', { type: 'error', duration: 8000 });
     closePanel();
     app.flight = copy;
     await startFlight();
     app.stage = 'fly';
     const end = button('End', { onClick: () => endSimulation() });
-    startSimulation(copy, handlePosition);
+    startSimulation(path, handlePosition);
     $('simulation').replaceChildren(createSimulationBar(), end);
     $('simulation').hidden = false;
     mapUI.centerOnAircraft();

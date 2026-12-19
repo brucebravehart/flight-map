@@ -1,15 +1,17 @@
 // What was tapped on the map, and what can be done with it
 
+import { t } from './../translate.js';
 import { button, h, toast } from './../ui.js';
 import { findAirspacesAt, formatLimits } from './airspaces.js';
 import { createFieldDetails } from './brief.js';
+import { canBeInactive, isInactive, isInDabs, setInactive } from './activity.js';
 import { addToRoute, app, getAircraft, toWaypoint, updateFlight } from './context.js';
 import { flyDirect } from './fly.js';
 import { bearing, distance, formatDirection, formatDuration, formatIcaoPosition } from './nav.js';
 import { getCruise } from './performance.js';
 import { suggestCharts } from './phases.js';
 import { openForecast } from './placeForecast.js';
-import { createNoteForm, loadWebcams, openOwnPoint, ownToWaypoint, pointToWaypoint, showCircuit } from './places.js';
+import { createNoteForm, findCircuit, loadWebcams, openOwnPoint, ownToWaypoint, pointToWaypoint, showCircuit } from './places.js';
 import { getElevation } from './terrain.js';
 import { format } from './../units.js';
 
@@ -26,6 +28,20 @@ function describeMeasured(position) {
     const { tas } = getCruise(getAircraft(), app.flight?.altitude ?? 5500);
     const d = distance(measured, position);
     return `${format('distance', d)}, ${formatDirection(bearing(measured, position))}°T${tas ? `, ${formatDuration((d / tas) * 60)} without wind` : ''} from ${measured.name}`;
+}
+
+// Areas can be marked here too, for example when the controller says that one is not active
+function createSpaceRow(space) {
+    const isOff = isInactive(space);
+    const row = h('li', {}, h('b', {}, space.name), h('span', { class: 'secondary-text' }, `${formatLimits(space)}${isOff ? `, ${t('not active')}` : ''}`),
+        app.flight && canBeInactive(space) && h('div', { class: 'button-row' }, button(isOff ? 'Mark as active' : 'Mark as not active', {
+            className: 'quiet', onClick: async () => {
+                if (!isOff && isInDabs(space)) return toast('The DABS says that this area is active.', { type: 'error' });
+                await setInactive([space], !isOff);
+                row.replaceWith(createSpaceRow(space));
+            }
+        })));
+    return row;
 }
 
 /**
@@ -63,9 +79,9 @@ export async function openMapCard({ lng, lat }, fieldId, { pointId, webcamId, ow
             own?.remark && h('p', {}, own.remark),
             airfield && createFieldDetails(airfield), airfield && createNoteForm(airfield),
             charts.length > 0 && h('div', { class: 'button-row' }, charts.map(c => button(c.title, { iconName: 'chart', onClick: act(() => app.map.showChart(c.id)) }))),
-            spaces.length > 0 && h('ul', { class: 'plain-list' }, spaces.map(s => h('li', {}, h('b', {}, s.name), h('span', { class: 'secondary-text' }, formatLimits(s)))))),
+            spaces.length > 0 && h('ul', { class: 'plain-list' }, spaces.map(createSpaceRow))),
         h('div', { class: 'button-row' }, webcam && h('a', { class: 'btn primary', href: webcam.url, target: '_blank', rel: 'noopener noreferrer' }, 'Open webcam'), direct, add, create,
-            airfield && airfield.runways.length > 0 && button('Circuit', { onClick: act(() => showCircuit(airfield)) }),
+            airfield && findCircuit(airfield) && button('Circuit', { onClick: act(() => showCircuit(airfield)) }),
             button('Forecast', { iconName: 'brief', onClick: act(() => openForecast({ lng: position.lng, lat: position.lat, elevation: airfield?.elevation }, airfield ? airfield.ident : point ? point.label : own ? own.name : 'for this place')) }),
             button(measured ? 'Measure on from here' : 'Measure from here', {
                 onClick: act(() => {

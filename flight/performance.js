@@ -143,31 +143,6 @@ export async function getGlideRing({ lng, lat }, altitude, aircraft, wind, getGr
     return [...ring, ring[0]];
 }
 
-/**
- * Standard circuit for a runway direction
- * @param {{ lng, lat }} center - Of the runway
- * @param {number} length - Of the runway in m
- * @param {'left'|'right'} side
- * @returns {{ line: Array, labels: Array }} line as [lng, lat]
- */
-export function getCircuit(center, heading, length, side = 'left') {
-    const half = length / 1852 / 2;
-    const out = normalize(heading + (side === 'left' ? -90 : 90));
-    const threshold = destination(center, heading + 180, half);
-    const end = destination(center, heading, half);
-    const upwind = destination(end, heading, 0.6);
-    const crosswind = destination(upwind, out, 0.9);
-    const base = destination(destination(threshold, heading + 180, 0.8), out, 0.9);
-    const final = destination(threshold, heading + 180, 0.8);
-    const at = ({ lng, lat }) => [lng, lat];
-    const middle = (a, b) => ({ lng: (a.lng + b.lng) / 2, lat: (a.lat + b.lat) / 2 });
-    return {
-        line: [threshold, end, upwind, crosswind, base, final, threshold].map(at),
-        labels: [['Downwind', middle(crosswind, base)], ['Base', middle(base, final)], ['Final', middle(final, threshold)]]
-            .map(([name, position]) => ({ name, ...position }))
-    };
-}
-
 // The end of a runway with the most headwind, the longest runway counts if the wind doesn't decide
 export function chooseRunway(field, wind) {
     const ends = field.runways.flatMap(r => r.ends.filter(e => e.heading !== null).map(end => ({ ...end, runway: r })));

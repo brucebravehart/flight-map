@@ -3,7 +3,8 @@
 // Areas are treated like airspaces while they are active.
 
 import { button, confirmDialog, createProgressBar, h, toast } from './../ui.js';
-import { findCrossings, formatLimits, parseLimit } from './airspaces.js';
+import { findAreas, getDabs, saveDabs } from './activity.js';
+import { formatLimits, parseLimit } from './airspaces.js';
 import { app, emitData, events } from './context.js';
 import { destination, distance, formatClock, parsePosition, samplePath } from './nav.js';
 import { loadPdfJs } from './../pdf.js';
@@ -11,6 +12,8 @@ import { loadPdfJs } from './../pdf.js';
 const DAY = 86400000;
 const MAX_AREA = 30; // NM, larger circles cover a whole country and say nothing about the place
 const CORRIDOR = 10; // NM next to the route that still matter
+
+const POSITION = /(\d{6}N)\s*(\d{7}E)/; // In every row of the DABS
 
 // --- Reading ---
 
@@ -48,7 +51,7 @@ export function parseNotams(text) {
  * @param {string} day - "2026-12-18"
  */
 export function parseDabs(items, day) {
-    const position = /(\d{6}N)\s*(\d{7}E)/;
+    const position = POSITION;
     const rows = items.filter(i => position.test(i.text)).sort((a, b) => b.y - a.y);
     return rows.flatMap((row, r) => {
         const above = r ? Math.min(16, (rows[r - 1].y - row.y) / 2) : 16;
@@ -80,6 +83,8 @@ async function readDabsFile(file) {
     const pdfjs = await loadPdfJs();
     const pdf = await pdfjs.getDocument({ data: await file.arrayBuffer() }).promise;
     const notices = [];
+    const areas = new Set(); // All that are mentioned, also where a row could not be read
+    let rows = 0;
     let day = null;
     let version = '';
     try {
@@ -90,12 +95,14 @@ async function readDabsFile(file) {
             const date = all.match(/DABS Date:\s*(\d{4})\s*([A-Z]{3})\s*(\d{1,2})/);
             if (date) day = new Date(`${date[3]} ${date[2]} ${date[1]} 00:00 UTC`).toISOString().slice(0, 10);
             version = all.match(/Version\s*(\d+)/)?.[1] || version;
+            for (const area of findAreas(all)) areas.add(area);
+            rows += texts.filter(i => POSITION.test(i.text)).length;
             if (day && /Covering\s*Radius/i.test(all)) notices.push(...parseDabs(texts, day));
         }
     } finally {
         pdf.destroy();
     }
-    return { day, version, notices };
+    return { day, version, notices, areas: [...areas], isComplete: rows === notices.length };
 }
 
 // --- As airspaces ---
@@ -155,13 +162,13 @@ export function createNoticesCard(signal, getPlan) {
             if (!file) return;
             bar.hidden = false;
             try {
-                const { day, version, notices } = await readDabsFile(file);
+                const { day, notices, ...rest } = await readDabsFile(file);
                 if (!day) {
                     toast('This is not a DABS. Open today\'s DABS and save the PDF first.', { type: 'error' });
                     return;
                 }
                 await addNotices(notices, 'DABS');
-                localStorage.setItem('flighttrack_dabs', JSON.stringify({ day, version }));
+                saveDabs({ day, ...rest });
                 toast(`DABS of ${day}: ${notices.length} area${notices.length === 1 ? '' : 's'} read. Compare them with the PDF.`, { duration: 8000 });
             } catch (err) {
                 console.error(err);
@@ -188,7 +195,7 @@ export function createNoticesCard(signal, getPlan) {
     const render = () => {
         const { flight } = app;
         const found = findNotices(flight, getPlan());
-        const dabs = JSON.parse(localStorage.getItem('flighttrack_dabs') || 'null');
+        const dabs = getDabs();
         const isDabsCurrent = dabs?.day === flight.offBlock.slice(0, 10);
         const time = (iso) => (iso ? `${iso.slice(5, 10)} ${formatClock(iso)}` : 'permanent');
         content.replaceChildren(...[
@@ -204,7 +211,7 @@ export function createNoticesCard(signal, getPlan) {
                 className: 'danger', onClick: async () => {
                     if (!await confirmDialog({ title: 'Remove all NOTAM and the DABS?', text: 'Only from this app.', confirm: 'Remove', danger: true })) return;
                     for (const n of app.notices) await app.storage.remove('notices', n.id);
-                    localStorage.removeItem('flighttrack_dabs');
+                    saveDabs(null);
                     await joinNotices();
                     emitData();
                 }
@@ -222,5 +229,3 @@ function showNotice(notice) {
     app.showStage('plan', true);
     app.map.showPoints([0, 90, 180, 270].map(d => destination(notice.center, d, Math.max(3, notice.radius))));
 }
-
-export const findActiveCrossings = (samples, qnh, time) => findCrossings(app.airspaces, samples, qnh, time);

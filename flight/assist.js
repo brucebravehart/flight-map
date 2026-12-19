@@ -6,7 +6,8 @@ import { computeRunway } from './calculations.js';
 import { app, getAircraft, getField } from './context.js';
 import { bearing, distance, FEET, formatDirection, formatIcaoPosition, turn } from './nav.js';
 import { getContact, getCurrentPhase, getEnd, getPhaseSetup } from './phases.js';
-import { describeCircuit, describePosition, getCallsign } from './places.js';
+import { chooseRunway } from './performance.js';
+import { describeCircuit, describePosition, findWind, getCallsign, getNote } from './places.js';
 import { format, formatNumber, unitOf } from './../units.js';
 
 const KNOTS = 1.94384;
@@ -69,7 +70,7 @@ export function getRadioCalls(flight, phase, now = {}) {
     const where = now.position ? describePosition(now.position) || '[position]' : '[position]';
     const to = flight.route.at(-1);
     const destination = getField(to)?.city || getField(to)?.name || to?.name || '[destination]';
-    const runway = app.circuit?.ident || '[runway]';
+    const runway = (field && chooseRunway(field, findWind(flight, field))?.ident) || '[runway]';
     const first = { title: 'First call', text: `${station}, ${callsign}, good day.` };
     return {
         taxi: [first, { title: 'Ready to taxi', text: `${callsign}${type}, parking [place], VFR to ${destination}, ${flight.persons} on board, information [letter], request taxi.` },
@@ -79,7 +80,7 @@ export function getRadioCalls(flight, phase, now = {}) {
             { title: 'Crossing', text: `${callsign}, ${where}, ${altitude}, request crossing of [airspace] from [point] to [point].` }],
         arrival: [first, { title: 'Arrival', text: `${callsign}${type}, VFR from ${flight.route[0]?.name}, ${where}, ${altitude}, information [letter], for landing.` },
             { title: 'Without control', text: `${station}, ${callsign}, ${where}, ${altitude}, joining the circuit for runway ${runway}.` }],
-        approach: [{ title: 'Downwind', text: `${callsign}, downwind runway ${runway}${app.circuit?.side === 'right' ? ', right-hand' : ''}.` }, { title: 'Final', text: `${callsign}, final runway ${runway}.` }, { title: 'Go-around', text: `${callsign}, going around.` }],
+        approach: [{ title: 'Downwind', text: `${callsign}, downwind runway ${runway}${getNote(field?.ident)?.circuitSide === 'right' ? ', right-hand' : ''}.` }, { title: 'Final', text: `${callsign}, final runway ${runway}.` }, { title: 'Go-around', text: `${callsign}, going around.` }],
         parking: [{ title: 'Vacated', text: `${callsign}, runway ${runway} vacated.` }, { title: 'Close the flight plan', text: `${callsign}, request to close the flight plan at [time].` }]
     }[phase] || [];
 }
@@ -91,7 +92,7 @@ export function createRadioCard(isCurrent) {
     const calls = getRadioCalls(flight, phase, fix ? { position: fix, altitude: fix.altitude === null ? null : fix.altitude * FEET } : {});
     return h('div', { class: 'card radio-card' }, h('h3', {}, 'Radio calls'),
         calls.map(c => h('div', {}, h('small', { class: 'secondary-text' }, c.title), h('p', { class: 'radio-call' }, c.text))),
-        app.circuit && h('p', { class: 'secondary-text' }, `${describeCircuit(app.circuit)}${app.circuit.isChecked ? '' : ', not checked'}`),
+        app.circuit && h('p', { class: 'secondary-text' }, describeCircuit(app.circuit)),
         h('p', { class: 'small secondary-text' }, 'A memory aid. Fill in the brackets, and say what the situation needs.'));
 }
 

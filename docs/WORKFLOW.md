@@ -107,7 +107,7 @@ The installed app starts with a guided setup through these steps. Each one can b
 | Frequencies of the airfields along the route | App |
 | Airspace 5 minutes ahead, terrain, obstacle ahead, wrong or short runway, also spoken | App |
 | Emergency: position to read out, frequencies, nearest airfields, checklist | App |
-| Radio calls, traffic circuit, glide range, turn-back reminder | App |
+| Radio calls, circuit of the approach chart, glide range, turn-back reminder | App |
 | Remind to check fuel and switch tanks | App |
 | Write down clearances, typed or by hand with a pen or finger | App |
 | Approach chart on the map | App |
