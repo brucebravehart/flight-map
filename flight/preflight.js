@@ -87,17 +87,33 @@ function createRunwayCard() {
         return card;
     }
     for (const [which, r] of results) {
-        const isShort = r.needed && r.runway && r.needed > r.runway.length;
+        const { available } = r;
+        const isShort = r.needed && available && r.needed > available.length;
+        const name = which === 'departure' ? 'TORA' : 'LDA';
+        const speed = (value) => format('speed', Math.abs(value));
+        const describeWind = () => {
+            if (!r.wind) return 'Without wind, load the weather.';
+            if (r.headwind === null) return 'Without wind, the direction of the runway is unknown.';
+            if (r.wind.dir === null && r.wind.speed) return `Variable wind, calculated as ${speed(r.headwind)} tailwind`;
+            return `${r.headwind < -0.5 ? 'Tailwind' : 'Headwind'} ${speed(r.headwind)}, crosswind ${speed(r.crosswind)}`;
+        };
+        const choose = (changes) => updateFlight({
+            runwayEnds: { ...app.flight.runwayEnds, [which]: changes.id ?? r.id }, surface: { ...app.flight.surface, [which]: changes.surface }
+        });
         card.append(h('div', { class: 'runway' },
             h('b', {}, `${which === 'departure' ? 'Take-off' : 'Landing'} ${r.field.ident}`),
-            selectField('Surface', r.surface, SURFACE_NAMES.map(s => [s, s]), s => updateFlight({ surface: { ...app.flight.surface, [which]: s } })),
+            h('div', { class: 'fields' },
+                r.id && selectField('Runway', r.id, r.options.filter(o => o.id).map(o => [o.id, `${o.end.ident}, ${format('length', o.available.length)}`]), id => choose({ id })),
+                selectField('Surface', r.surface, SURFACE_NAMES.map(s => [s, s]), surface => choose({ surface }))),
             h('p', {}, r.densityAltitude === null ? 'Load the weather to get the density altitude.'
                 : `Density altitude ${format('altitude', r.densityAltitude, { step: 10 })} (${r.temperature} °C, QNH ${r.qnh})`),
+            h('p', { class: r.headwind < -0.5 ? 'caution-text' : '' }, describeWind()),
             h('p', { class: isShort ? 'error-text' : '' }, r.needed ? `Needed about ${format('length', r.needed)}` : 'Enter the AFM distances of the aircraft.',
-                r.runway && `, longest runway ${format('length', r.runway.length)}`)));
+                available && `, available ${format('length', available.length)} ${available.isDeclared ? `(${name})` : '(whole runway)'}`),
+            available && !available.isDeclared && h('p', { class: 'small secondary-text' }, `The ${name} isn't known, it can be shorter. Check the AIP.${app.fields.distances.length ? '' : ' Many are in the areas and points of the settings, update them there.'}`)));
     }
     card.append(h('p', { class: 'small secondary-text' },
-        'Estimate to 50 ft without wind and slope, with the factors of the UK CAA Safety Sense Leaflet 7 and a margin of 33% for take-off and 43% for landing. The AFM is binding. Shifted thresholds are not considered.'));
+        'Estimate to 50 ft without slope, with a margin of 33% for take-off and 43% for landing. Half of the headwind and one and a half times the tailwind count. Factors that are not entered with the aircraft come from the UK CAA Safety Sense Leaflet 7, then headwind gives no advantage. The AFM is binding. TORA and LDA: open flightmaps, not certified, check the AIP.'));
     return card;
 }
 

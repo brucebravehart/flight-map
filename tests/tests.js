@@ -4,14 +4,14 @@
 import { matchRunway, mergeRunways } from './../settings/overlays/edit/chartDetection.js';
 import { readPhotoTime } from './../flight/papers.js';
 import { describeFoehn, findMinimumIssues } from './../flight/advice.js';
-import { AirfieldDirectory, parseCsv } from './../flight/airfields.js';
+import { AirfieldDirectory, getAvailable, getRunwayKey, parseCsv } from './../flight/airfields.js';
 import { checkRunway } from './../flight/assist.js';
 import { findCrossings, parseLimit, parseOpenAir } from './../flight/airspaces.js';
-import { computeBalance, computePlan, findMaintenance } from './../flight/calculations.js';
+import { computeBalance, computePlan, computeRunway, findMaintenance } from './../flight/calculations.js';
 import { app, createFlight } from './../flight/context.js';
 import { parseTraffic } from './../flight/live.js';
 import { bearing, destination, distance, isNight, parsePosition, sunTimes, turn, windComponents, windTriangle } from './../flight/nav.js';
-import { findUnknownLeg, getCycle, mergeSpaces, parsePoints, selectAirspaces, unzip } from './../flight/neighbours.js';
+import { findUnknownLeg, getCycle, mergeSpaces, parseDistances, parsePoints, selectAirspaces, unzip } from './../flight/neighbours.js';
 import { parseDabs, parseNotams, toAirspace } from './../flight/notam.js';
 import { distanceToLine, findObstacle, loadObstacles } from './../flight/obstacles.js';
 import { addAirspace, Lines, Solids, triangulate } from './../flight/mesh.js';
@@ -165,6 +165,52 @@ const FIELD = {
         return [{ ident: '09', heading: 90, ...a }, { ident: '27', heading: 270, ...b }];
     })() }]
 };
+
+test('declared distances', () => {
+    const record = (end, type, length, unit = 'M') => `<Rdd><RddUid><codeId>LSTT</codeId><txtDesig>09/27</txtDesig><txtDesig>${end}</txtDesig><codeType>${type}</codeType></RddUid><valDist>${length}</valDist><uomDist>${unit}</uomDist></Rdd>`;
+    const found = parseDistances(record('09', 'TORA', 955) + record('09', 'LDA', 3000, 'FT') + record('27', 'DPLM', 20) + record('27', 'LDA', 0) + record('09', 'TORA', 900));
+    equal(found, [{ id: 'LSTT', ends: { '09': { tora: 900, lda: 914 }, 27: { lda: 0 } } }], 'the shorter one counts');
+    const runway = { length: 1000 };
+    equal(getAvailable({ tora: 900 }, runway, true), { length: 900, isDeclared: true }, 'TORA');
+    equal(getAvailable({ tora: 900 }, runway, false), { length: 1000, isDeclared: false }, 'LDA unknown');
+    equal(getAvailable({ lda: 0 }, runway, false), { length: 0, isDeclared: true }, 'not usable');
+    equal(getAvailable({ tora: 1400 }, runway, true), { length: 1000, isDeclared: false }, 'longer than the runway');
+    equal(getRunwayKey('6l'), '06L', 'key');
+});
+
+test('take-off and landing distance', () => {
+    const { fields } = app;
+    const field = structuredClone(FIELD);
+    Object.assign(field, { elevation: 0 });
+    Object.assign(field.runways[0].ends[0], { tora: 800, lda: 900 });
+    app.fields = new AirfieldDirectory();
+    app.fields.byIdent = new Map([['LSTT', field]]);
+    try {
+        const flight = { ...createTestFlight(), route: [{ name: 'LSTT', fieldId: 'x', lng: 8, lat: 47 }, BERN] };
+        const aircraft = { ...AIRCRAFT, takeoffDistance: 400, landingDistance: 400 };
+        app.aircraft = [aircraft];
+        const compute = (wind, changes = {}, used = null) => computeRunway('departure', { ...flight, briefing: { metars: [{ ident: 'LSTT', temperature: 15, qnh: 1013.25, wind }], places: {} }, ...changes }, used);
+        const calm = compute({ dir: 0, speed: 0, gust: null });
+        near(calm.needed, 400 * 1.33, 0.5, 'calm');
+        equal(calm.end.ident, '27', 'the longer direction');
+        equal(compute({ dir: 90, speed: 10, gust: null }).end.ident, '09', 'not with a strong tailwind');
+        const tail = compute({ dir: 270, speed: 5, gust: 10 }, { runwayEnds: { departure: 'LSTT 09' } });
+        equal([tail.end.ident, tail.available.length], ['09', 800], 'the chosen one');
+        near(tail.needed, 400 * 1.33 * 1.6, 0.5, 'gusts count as tailwind');
+        near(compute({ dir: null, speed: 5, gust: null }).headwind, -5, 0.01, 'variable wind');
+        near(compute({ dir: 270, speed: 10, gust: null }).needed, 400 * 1.33, 0.5, 'headwind without a factor');
+        aircraft.factors = { headwind: { percent: 10, per: 10 }, surfaces: { 'dry grass': [50, null] } };
+        near(compute({ dir: 270, speed: 10, gust: 20 }).needed, 400 * 1.33 * 0.95, 0.5, 'half of the headwind');
+        near(compute({ dir: 0, speed: 0 }, { surface: { departure: 'dry grass' } }).needed, 400 * 1.33 * 1.5, 0.5, 'factor of the manual');
+        near(compute({ dir: 0, speed: 0 }, { surface: { departure: 'wet grass' } }).needed, 400 * 1.33 * 1.3, 0.5, 'general factor');
+        equal(compute({ dir: 0, speed: 0 }, { runwayEnds: { departure: 'LSZH 28' } }).end.ident, '27', 'choice of another airfield');
+        equal(compute(null).headwind, null, 'without wind');
+        equal(compute(null, {}, { runway: field.runways[0], end: field.runways[0].ends[0] }).available.length, 800, 'the runway the aircraft is on');
+    } finally {
+        app.fields = fields;
+        app.aircraft = [AIRCRAFT];
+    }
+});
 
 test('circuit and choice of the runway', () => {
     equal(chooseRunway(FIELD, { dir: 260, speed: 10 }).ident, '27', 'into the wind');

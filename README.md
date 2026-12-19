@@ -14,10 +14,10 @@ This is both a website and Progressive Web-App (PWA) to plan and execute flights
 - NOTAM (pasted) and DABS (as PDF) on the map, in the list along the route and in the warnings
 - Rain radar, satellite picture, webcams, gliders and light aircraft, each with its age
 - Restricted areas, airspaces of the neighbouring countries and reporting points
-- Mass and balance, take-off and landing distances, checklists, list of open points
+- Mass and balance, take-off and landing distances with wind, usable runway length (TORA, LDA) and the factors of the flight manual, checklists, list of open points
 - Documents, passengers with a briefing card, reminders for maintenance and insurance
 - Next waypoint, direct-to, nearest airfields, warnings for airspace, terrain, obstacles and runways, also spoken
-- Emergency page, prepared radio calls, traffic circuit, glide range, 3D view from behind the aircraft with the route as gates at the planned altitude, and airspaces and obstacles at their real height
+- Emergency page, prepared radio calls, traffic circuit, glide range, 3D view that can be turned and moved freely or follows the aircraft from behind, with the route as gates at the planned altitude, and airspaces and obstacles at their real height
 - Night colors, and a simple mode with fewer and larger buttons
 - Simulator that flies the planned route, and a tutorial
 - Typed and handwritten notes, with finger, Apple Pencil or any other pen
@@ -69,7 +69,7 @@ nothing is published if a test fails.
 | ICAO and glider chart, terrain | swisstopo, FOCA |
 | Obstacles in Switzerland from 60 m | FOCA, on opendata.swiss. `python tools/build_obstacles.py` makes a new `data/obstacles.json` |
 | Airfields, runways, frequencies | OurAirports |
-| Restricted areas, neighbouring countries, reporting points | [open flightmaps](https://www.openflightmaps.org/), made by volunteers, not certified. Please report errors there. The files of Switzerland and Austria are used, the other neighbours have none of their own. Outside are the north of Germany, most of France and the south of Italy; a route that goes there becomes an open point. |
+| Restricted areas, neighbouring countries, reporting points, TORA and LDA | [open flightmaps](https://www.openflightmaps.org/), made by volunteers, not certified. Please report errors there. The files of Switzerland and Austria are used, the other neighbours have none of their own. Outside are the north of Germany, most of France and the south of Italy; a route that goes there becomes an open point. |
 | Forecast | Open-Meteo |
 | TAF | MET Norway |
 | Rain radar, satellite | RainViewer, DWD and EUMETSAT |
@@ -99,8 +99,6 @@ Weather:
 
 Airfields and performance:
 
-- [ ] Declared distances of the runways, TORA and LDA (part of the open flightmaps data that is already downloaded)
-- [ ] Take-off and landing distance with wind, and with the correction factors of the aircraft's own flight manual
 - [ ] Morse code of the navaids
 
 In flight and export:

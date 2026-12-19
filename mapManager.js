@@ -71,10 +71,9 @@ export class MapManager {
             pixelRatio: Math.min(window.devicePixelRatio, 2),
             clickTolerance: 10, // A finger in turbulence moves a little while it taps
             attributionControl: false, // The credits are in the settings
-            // Always north up. There is no compass to notice or undo an accidental turn.
+            // Always north up. There is no compass to notice or undo an accidental turn. Only the 3D view turns.
             dragRotate: false,
-            touchPitch: false,
-            pitchWithRotate: false
+            touchPitch: false
         });
         this.map.touchZoomRotate.disableRotation();
         this.map.keyboard.disableRotation();
@@ -169,10 +168,18 @@ export class MapManager {
         if (!isSame('lng', 'lat')) this._follow();
     }
 
-    centerOnAircraft() {
+    /**
+     * @param {boolean} isAsked - The pilot pressed the button. The 3D view stays where it is without that.
+     */
+    centerOnAircraft(isAsked = false) {
+        if (this.is3d && !isAsked) return;
         this._setFollowing(true);
         this.hasCentered = false;
         this._follow();
+    }
+
+    endFollowing() {
+        this._setFollowing(false);
     }
 
     _setFollowing(following) {
@@ -182,9 +189,18 @@ export class MapManager {
         this.events.onFollowChange(following);
     }
 
+    // In the 3D view everything can be moved and turned. While it follows, view3d.js has its own gestures.
+    _setGestures3d() {
+        this.map.touchZoomRotate.enableRotation();
+        for (const name of ['dragPan', 'scrollZoom', 'touchZoomRotate', 'dragRotate', 'touchPitch', 'doubleClickZoom']) {
+            this.map[name].disable();
+            if (!this.following) this.map[name].enable();
+        }
+    }
+
     // While following, the aircraft stays in its place when two fingers or the wheel zoom
     _zoomAroundAircraft() {
-        if (this.is3d) return;
+        if (this.is3d) return this._setGestures3d();
         for (const handler of [this.map.scrollZoom, this.map.touchZoomRotate]) {
             handler.disable();
             handler.enable(this.following ? { around: 'center' } : undefined);
@@ -430,7 +446,8 @@ export class MapManager {
     }
 
     /**
-     * In the 3D view the map turns with the aircraft, the marker would lie on the ground, and airspaces stand in the air
+     * In the 3D view the marker would lie on the ground, and airspaces stand in the air. It can be moved freely and only
+     * follows the aircraft when the pilot asks for it.
      * @param {Function} changeDistance - (factor) to the aircraft, replaces the zoom
      */
     set3d(isOn, changeDistance = null) {
@@ -441,11 +458,21 @@ export class MapManager {
         this.map.setFilter('airspace-lines', isOn ? ['get', 'isOnGround'] : null);
         this.setExtra('airspaces', this.extras.airspaces);
         this._updateBase();
-        for (const name of ['dragPan', 'doubleClickZoom', 'scrollZoom', 'touchZoomRotate']) this.map[name][isOn ? 'disable' : 'enable']();
-        if (isOn) return this._setFollowing(true);
-        this._zoomAroundAircraft();
-        this.map.jumpTo({ pitch: 0, bearing: 0 });
-        this.centerOnAircraft();
+        if (isOn) {
+            this.wasFollowing = this.following;
+            this.following = false;
+            this._setGestures3d();
+        } else {
+            for (const name of ['dragRotate', 'touchPitch']) this.map[name].disable();
+            this.map.touchZoomRotate.disableRotation();
+            for (const name of ['dragPan', 'doubleClickZoom']) this.map[name].enable();
+            this.map.jumpTo({ pitch: 0, bearing: 0 });
+            // The flat map goes on as before
+            this.following ||= this.wasFollowing;
+            this._zoomAroundAircraft();
+            if (this.following) this.centerOnAircraft();
+        }
+        this.events.onFollowChange(this.following);
     }
 
     setAirfields(geoJson) {

@@ -13,16 +13,23 @@ export class AirfieldDirectory {
         this.all = [];
         this.landable = []; // Airfields for aeroplanes
         this.byIdent = new Map();
+        this.distances = []; // See parseDistances() in neighbours.js
     }
 
     async load(storage) {
-        this._use(await storage.getAll('airfields'));
+        const [records, distances] = await Promise.all(['airfields', 'distances'].map(s => storage.getAll(s)));
+        this.distances = distances;
+        this._use(records);
     }
 
     _use(records) {
         this.all = records;
         this.landable = records.filter(r => r.kind === 'airfield' && !r.isHeliport && !/mountain landing/i.test(r.name));
         this.byIdent = new Map(records.filter(r => r.kind === 'airfield').map(r => [r.ident, r]));
+        // { tora, lda } in m. 0 means that a runway can't be used in this direction.
+        for (const { id, ends } of this.distances) {
+            for (const end of this.byIdent.get(id)?.runways.flatMap(r => r.ends) || []) Object.assign(end, ends[getRunwayKey(end.ident)]);
+        }
     }
 
     get isEmpty() {
@@ -145,6 +152,19 @@ export class AirfieldDirectory {
             }))
         };
     }
+}
+
+// "6L" and "06L" are the same
+export const getRunwayKey = (ident) => ident.trim().toUpperCase().replace(/^\d(?!\d)/, '0$&');
+
+/**
+ * What can be used of a runway in one direction
+ * @returns {{ length: number, isDeclared: boolean }} Without TORA or LDA it is the length of the whole runway
+ */
+export function getAvailable(end, runway, isTakeoff) {
+    const declared = isTakeoff ? end?.tora : end?.lda;
+    // Both sources are made by volunteers. If they don't agree, the shorter one counts.
+    return declared != null && (!runway.length || declared <= runway.length * 1.03) ? { length: declared, isDeclared: true } : { length: runway.length, isDeclared: false };
 }
 
 export const longestRunway = (airfield) => airfield.runways.reduce((best, r) => (r.length > (best?.length ?? 0) ? r : best), null);

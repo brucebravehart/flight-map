@@ -63,7 +63,7 @@ const STEPS = [
     {
         name: 'Neighbouring countries',
         title: 'Areas and neighbouring countries',
-        text: 'Restricted areas, reporting points and the airspaces around Switzerland, for example Friedrichshafen, Innsbruck and Milan. Made by the volunteers of open flightmaps, not certified. About 13 MB. Without them there are no warnings for these airspaces.',
+        text: 'Restricted areas, reporting points, usable runway lengths and the airspaces around Switzerland, for example Friedrichshafen, Innsbruck and Milan. Made by the volunteers of open flightmaps, not certified. About 13 MB. Without them there are no warnings for these airspaces.',
         getState: () => ({
             none: ['Not downloaded', 'open'], running: ['Downloading…', 'running', neighbours.progress], done: ['Stored', 'done'],
             failed: ['The download failed. Check your connection and try again.', 'open']

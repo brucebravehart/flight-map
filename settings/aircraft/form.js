@@ -2,9 +2,10 @@
 
 import { COLORS, createAircraftPicture, getLook } from './../../aircraftPicture.js';
 import { button, field, h, selectField, setFieldError } from './../../ui.js';
+import { SURFACES, TAILWIND } from './../../flight/calculations.js';
 import { options } from './../../options.js';
 import { createScanner } from './scan.js';
-import { createUnitsForm, getAircraftUnits, onUnitsChange, unitField, useAircraftUnits } from './../../units.js';
+import { createUnitsForm, formatNumber, getAircraftUnits, onUnitsChange, unitField, useAircraftUnits } from './../../units.js';
 
 // General reminders only, the lists of the AFM have to replace them
 const DEFAULT_CHECKLISTS = [
@@ -41,6 +42,8 @@ export function createAircraftForm(original, { isShort = false } = {}) {
     a.look ||= {};
     a.powerSettings ||= [];
     a.maintenance ||= {};
+    a.factors ||= {};
+    a.factors.surfaces ||= {};
     const root = h('div', { class: 'aircraft-form' });
     const listener = new AbortController();
     let checks = []; // [field, function that returns what is wrong with it]
@@ -53,6 +56,11 @@ export function createAircraftForm(original, { isShort = false } = {}) {
         };
         const number = (label, key, unit, settings) => field(label, a[key], (v) => { a[key] = v; }, { type: 'number', unit, ...settings });
         const measure = (label, key, quantity, options) => unitField(label, quantity, a[key], (v) => { a[key] = v; }, options);
+        const windFactor = (label, key, general) => {
+            const save = (name) => (v) => { a.factors[key] = { percent: null, per: null, ...a.factors[key], [name]: v }; };
+            return [field(label, a.factors[key]?.percent, save('percent'), { type: 'number', unit: '%', max: 100, placeholder: general ? `${general.percent}` : '' }),
+                unitField('For each', 'speed', a.factors[key]?.per, save('per'), { placeholder: general ? formatNumber('speed', general.per) : '' })];
+        };
         const text = (label, key, options) => field(label, a[key], (v) => { a[key] = v.trim(); showPicture(); }, options);
         const picture = h('div');
         const colors = h('div', { class: 'colors', role: 'group', 'aria-label': 'Color' });
@@ -105,7 +113,14 @@ export function createAircraftForm(original, { isShort = false } = {}) {
                     check(unitField('Mass', 'mass', corner[1], (v) => { corner[1] = v; }), () => corner[1] === null && corner[0] !== null && 'Enter the mass')])),
             h('section', { class: 'card' }, h('h2', {}, 'Take-off and landing'),
                 h('p', { class: 'secondary-text' }, 'AFM distances over the 50 ft obstacle: maximum mass, sea level, 15 °C, no wind, hard dry runway.'),
-                h('div', { class: 'fields' }, measure('Take-off distance', 'takeoffDistance', 'length'), measure('Landing distance', 'landingDistance', 'length'))),
+                h('div', { class: 'fields' }, measure('Take-off distance', 'takeoffDistance', 'length'), measure('Landing distance', 'landingDistance', 'length')),
+                !isShort && [
+                    h('h3', {}, 'Factors of the flight manual'),
+                    h('p', { class: 'secondary-text' }, 'How much longer the distance gets, if the manual says it. Empty fields use the general values shown in grey. Headwind only counts if you enter its factor, for example 10 % less for each 9 kt.'),
+                    h('div', { class: 'fields' },
+                        Object.entries(SURFACES).slice(1).flatMap(([surface, general]) => ['take-off', 'landing'].map((name, i) => field(`${surface[0].toUpperCase()}${surface.slice(1)}, ${name}`,
+                            a.factors.surfaces[surface]?.[i], (v) => { (a.factors.surfaces[surface] ||= [null, null])[i] = v; }, { type: 'number', unit: '%', max: 200, placeholder: `${general[i]}` }))),
+                        windFactor('Headwind, less distance', 'headwind'), windFactor('Tailwind, more distance', 'tailwind', TAILWIND))]),
             !isShort && h('section', { class: 'card' }, h('h2', {}, 'Maintenance and insurance'),
                 h('p', { class: 'secondary-text' }, 'You are reminded before a flight. The hours count up with every flight that is saved to the logbook.'),
                 h('div', { class: 'fields' },

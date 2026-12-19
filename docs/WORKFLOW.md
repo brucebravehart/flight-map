@@ -85,7 +85,7 @@ The installed app starts with a guided setup through these steps. Each one can b
 | Documents on board, aircraft airworthy, maintenance due, open defects | App |
 | Dip the tanks and compare with the fuel plan | App |
 | Mass and balance for take-off and landing | App |
-| Density altitude, take-off and landing distance | App |
+| Density altitude, take-off and landing distance with wind, compared with TORA and LDA | App |
 | Outside check and other checklists | App |
 | Passenger briefing, with a card to show | App |
 | Go or no-go summary | App |

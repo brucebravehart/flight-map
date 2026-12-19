@@ -2,9 +2,9 @@
 // Missing input gives null, never a guess.
 
 import { app, getAircraft, getField, getPilot } from './context.js';
-import { longestRunway } from './airfields.js';
+import { getAvailable } from './airfields.js';
 import {
-    bearing, densityAltitude, distance, formatClock, formatIcaoPosition, isInside, isNight, isaTemperature, normalize, sunTimes, windTriangle
+    bearing, densityAltitude, distance, formatClock, formatIcaoPosition, isInside, isNight, isaTemperature, normalize, sunTimes, windComponents, windTriangle
 } from './nav.js';
 import { findUnknownLeg, hasNeighbours } from './neighbours.js';
 import { getClimb, getCruise } from './performance.js';
@@ -126,14 +126,34 @@ export function computeBalance(flight = app.flight, plan = computePlan(flight)) 
     };
 }
 
-// Factors of the UK CAA Safety Sense Leaflet 7c for distances to 50 ft, based on the AFM values at sea level and 15 °C
-const SURFACES = { hard: [1, 1], 'dry grass': [1.2, 1.15], 'wet grass': [1.3, 1.35] };
+// How much longer the distances to 50 ft get in percent, for take-off and landing: UK CAA Safety Sense Leaflet 7c.
+// The flight manual of the aircraft can say something else, see aircraft.factors.
+export const SURFACES = { hard: [0, 0], 'wet hard': [0, 15], 'dry grass': [20, 15], 'wet grass': [30, 35] };
 export const SURFACE_NAMES = Object.keys(SURFACES);
+export const TAILWIND = { percent: 20, per: 5 }; // For 10 % of the lift-off speed, here of a slow aircraft
 
-export function computeRunway(which, flight = app.flight) {
+/**
+ * Only half of the headwind counts and one and a half times the tailwind, as usual for planning. Without a value of the
+ * flight manual, headwind doesn't help.
+ * @param {number} headwind - kt, negative is tailwind
+ */
+export function getWindFactor(headwind, factors = {}) {
+    const isKnown = (f) => f?.percent != null && f.per > 0;
+    if (headwind >= 0) return isKnown(factors.headwind) ? Math.max(0.5, 1 - (factors.headwind.percent / 100) * ((headwind * 0.5) / factors.headwind.per)) : 1;
+    const { percent, per } = isKnown(factors.tailwind) ? factors.tailwind : TAILWIND;
+    return 1 + (percent / 100) * ((-headwind * 1.5) / per);
+}
+
+/**
+ * Take-off or landing distance and the runway for it
+ * @param {'departure'|'destination'} which
+ * @param {{ runway, end }} used - The runway the aircraft is on. Otherwise the chosen one, or the one with the most reserve.
+ */
+export function computeRunway(which, flight = app.flight, used = null) {
     const aircraft = getAircraft(flight);
     const field = getField(which === 'departure' ? flight.route[0] : flight.route.at(-1));
     const isTakeoff = which === 'departure';
+    const index = isTakeoff ? 0 : 1;
     const base = isTakeoff ? aircraft?.takeoffDistance : aircraft?.landingDistance;
     if (!field || field.elevation === null) return null;
 
@@ -141,20 +161,45 @@ export function computeRunway(which, flight = app.flight) {
     const report = flight.briefing?.metars?.find(m => m.ident === field.ident);
     const temperature = report?.temperature ?? weather?.temperature ?? null;
     const qnh = report?.qnh ?? weather?.qnh ?? null;
-    const runway = longestRunway(field);
-    const surface = flight.surface[which] || (runway && /GR|TURF/i.test(runway.surface) ? 'dry grass' : 'hard');
-    const result = { field, runway, surface, temperature, qnh, densityAltitude: null, needed: null };
-    if (temperature === null || qnh === null) return result;
+    const wind = report?.wind ?? weather?.surfaceWind ?? null;
 
+    const rate = ({ runway, end }) => {
+        const surface = flight.surface[which] || (runway && /GR|TURF/i.test(runway.surface) ? 'dry grass' : 'hard');
+        const parts = getWindParts(end, wind);
+        const percent = aircraft?.factors?.surfaces?.[surface]?.[index] ?? SURFACES[surface][index];
+        return {
+            id: end ? `${field.ident} ${end.ident}` : '', runway, end, surface, ...parts,
+            factor: (1 + percent / 100) * (parts.headwind === null ? 1 : getWindFactor(parts.headwind, aircraft?.factors)),
+            available: runway ? getAvailable(end, runway, isTakeoff) : null
+        };
+    };
+    const ends = field.runways.flatMap(runway => (runway.ends.length ? runway.ends : [null]).map(end => ({ runway, end })));
+    const options = ends.map(rate);
+    // With the surface of the runway itself. A surface that was entered belongs to one runway, so it doesn't change the choice.
+    const best = options.reduce((a, b) => (!a || b.available.length / b.factor > a.available.length / a.factor ? b : a), null);
+    const chosen = used ? rate(used) : options.find(o => o.id && o.id === flight.runwayEnds?.[which]) || best || rate({ runway: null, end: null });
+
+    const result = { field, options, ...chosen, wind, temperature, qnh, densityAltitude: null, needed: null };
+    if (temperature === null || qnh === null) return result;
     result.densityAltitude = densityAltitude(field.elevation, temperature, qnh);
     if (base) {
         const pressureAltitude = Math.max(0, field.elevation + (1013.25 - qnh) * 27);
         const warmer = Math.max(0, temperature - isaTemperature(pressureAltitude));
         const perStep = isTakeoff ? 1.1 : 1.05;
-        result.needed = base * perStep ** (pressureAltitude / 1000) * perStep ** (warmer / 10) *
-            SURFACES[surface][isTakeoff ? 0 : 1] * (isTakeoff ? 1.33 : 1.43);
+        result.needed = base * perStep ** (pressureAltitude / 1000) * perStep ** (warmer / 10) * chosen.factor * (isTakeoff ? 1.33 : 1.43);
     }
     return result;
+}
+
+// Gusts only count where they are bad
+function getWindParts(end, wind) {
+    if (!wind || (end?.heading == null && wind.speed)) return { headwind: null, crosswind: null };
+    const strongest = Math.max(wind.speed, wind.gust || 0);
+    if (!strongest) return { headwind: 0, crosswind: 0 };
+    if (wind.dir === null) return { headwind: -strongest, crosswind: strongest }; // From any direction
+    const steady = windComponents(end.heading, wind);
+    const gust = windComponents(end.heading, { ...wind, speed: strongest });
+    return { headwind: steady.headwind < 0 ? gust.headwind : steady.headwind, crosswind: Math.abs(gust.crosswind) };
 }
 
 /**
@@ -233,8 +278,8 @@ export function findOpenPoints(flight = app.flight) {
     }
     for (const which of ['departure', 'destination']) {
         const r = computeRunway(which, flight);
-        if (r?.needed && r.runway && r.needed > r.runway.length) {
-            add('preflight', `${r.field.ident}: runway may be too short (${format('length', r.needed, { round: Math.ceil })} needed, ${format('length', r.runway.length, { round: Math.floor })} available)`, true);
+        if (r?.needed && r.available && r.needed > r.available.length) {
+            add('preflight', `${r.field.ident}: runway may be too short (${format('length', r.needed, { round: Math.ceil })} needed, ${format('length', r.available.length, { round: Math.floor })} available)`, true);
         }
     }
     for (const [text, isSerious] of findMaintenance(aircraft, day)) add('preflight', text, isSerious);

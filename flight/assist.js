@@ -1,7 +1,7 @@
 // Help in flight: the emergency page, prepared radio calls, warnings on the runway
 
 import { button, h } from './../ui.js';
-import { describeSurface, longestRunway } from './airfields.js';
+import { describeSurface, getAvailable, longestRunway } from './airfields.js';
 import { computeRunway } from './calculations.js';
 import { app, getAircraft, getField } from './context.js';
 import { bearing, distance, FEET, formatDirection, formatIcaoPosition, turn } from './nav.js';
@@ -132,20 +132,22 @@ export function checkRunway({ fix, track }, { isAirborne, height }, flight = app
         const parallel = finals.filter(o => o.across < final.across + 80);
         if (parallel.length > 1 && final.along < -600) return null;
         const end = getField(getEnd(flight));
-        const needed = computeRunway('destination', flight)?.needed;
         const isOther = end && end.ident !== airfield.ident;
-        const isShort = !isOther && parallel.every(o => needed > o.runway.length);
+        const isTooShort = (o) => { const r = computeRunway('destination', flight, o); return Boolean(r?.needed) && r.needed > r.available.length; };
+        const isShort = !isOther && parallel.every(isTooShort);
+        const landable = getAvailable(final.end, final.runway, false).length;
         return once(`final-${airfield.ident}-${final.end.ident}`, {
-            text: `${isOther ? `${airfield.city || airfield.name}, not your destination. ` : ''}${parallel.length > 1 ? `Runway ${parallel.map(o => o.end.ident).join(' or ')}` : `Runway ${final.end.ident}, ${format('length', final.runway.length)}`}${isShort ? '. Shorter than needed' : ''}`,
+            text: `${isOther ? `${airfield.city || airfield.name}, not your destination. ` : ''}${parallel.length > 1 ? `Runway ${parallel.map(o => o.end.ident).join(' or ')}` : `Runway ${final.end.ident}, ${format('length', landable)}`}${isShort ? '. Shorter than needed' : ''}`,
             isSerious: isOther || isShort
         });
     }
     const isOn = (o) => o.across < width(o) / 2 + fix.accuracy && o.along > -60 && o.along < o.runway.length + 60;
     const on = options.find(o => o.isAligned && isOn(o));
     if (on) {
-        const left = Math.max(0, on.runway.length - on.along);
-        const needed = computeRunway('departure', flight)?.needed;
-        const isShort = flight.phase === 'taxi' && needed > left;
+        const isTakeoff = flight.phase === 'taxi';
+        const end = Math.max(0, on.runway.length - on.along);
+        const left = isTakeoff ? Math.min(end, getAvailable(on.end, on.runway, true).length) : end;
+        const isShort = isTakeoff && computeRunway('departure', flight, on)?.needed > left;
         return once(`on-${on.end.ident}`, { text: `Runway ${on.end.ident}, ${format('length', left, { step: 10 })} left${isShort ? '. Shorter than needed' : ''}`, isSerious: isShort });
     }
     // Too fast for taxiing, and on no runway

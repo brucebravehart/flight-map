@@ -173,6 +173,8 @@ export function createFieldDetails(airfield, wind) {
         h('ul', { class: 'plain-list' }, airfield.runways.map(r => h('li', {},
             h('b', {}, `Runway ${r.ends.map(e => e.ident).join('/')}`),
             h('span', {}, `${formatNumber('length', r.length)} × ${format('length', r.width)}, ${describeSurface(r.surface)}`),
+            r.ends.filter(e => e.tora != null || e.lda != null).map(e => h('span', {},
+                `${e.ident}: ${[['TORA', e.tora], ['LDA', e.lda]].filter(([, v]) => v != null).map(([name, v]) => `${name} ${v ? format('length', v) : 'not usable'}`).join(', ')}`)),
             wind && r.ends.filter(e => e.heading !== null).map((end) => {
                 const { headwind, crosswind } = windComponents(end.heading, wind);
                 return h('span', { class: headwind < -0.5 ? 'secondary-text' : '' },
@@ -180,7 +182,7 @@ export function createFieldDetails(airfield, wind) {
             })))),
         airfield.frequencies.length > 0 && h('p', {}, airfield.frequencies.map(f => `${f.name || f.type} ${f.mhz.toFixed(3)}`).join(', ')),
         airfield.link && h('a', { href: /^https?:/.test(airfield.link) ? airfield.link : `https://${airfield.link}`, target: '_blank', rel: 'noopener' }, 'Website'),
-        h('p', { class: 'small secondary-text' }, 'From OurAirports, not official. Check the AIP.')
+        h('p', { class: 'small secondary-text' }, 'From OurAirports, TORA and LDA from open flightmaps. Not official, check the AIP.')
     ];
 }
 

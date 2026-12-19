@@ -148,7 +148,7 @@ onUnitsChange(() => {
 $('btn-center').addEventListener('click', () => {
     if (app.gps?.status === 'denied') return explainLocation();
     if (gps.parked) gps.start();
-    mapUI.centerOnAircraft();
+    mapUI.centerOnAircraft(true);
     if (is3d()) update3d().catch(err => console.error(err));
 });
 $('btn-closer').addEventListener('click', () => mapUI.zoomBy(1));
@@ -287,7 +287,7 @@ function showFollowing(following) {
     $('zoom-buttons').hidden = !following || !app.gps?.fix;
     $('btn-center').classList.toggle('following', following);
     $('btn-center').setAttribute('aria-pressed', following);
-    $('btn-center').querySelector('span').textContent = t(following ? 'Following' : 'Center');
+    $('btn-center').querySelector('span').textContent = t(following ? 'Following' : mapUI.is3d ? 'Follow' : 'Center');
 }
 
 // --- Flights and their stages ---
@@ -509,7 +509,7 @@ function renderExtraLayers() {
     $('live-layers').replaceChildren(...Object.entries({ radar: 'Rain radar', satellite: 'Satellite picture', traffic: 'Gliders and light aircraft' })
         .map(([id, name]) => row(name, isLive(id), isOn => setLive(id, isOn))));
     $('display-layers').replaceChildren(
-        row('3D view', is3d(), isOn => set3d(isOn).then(() => isOn && !app.gps?.fix && toast('The 3D view needs a position. Try it in the simulator.')).catch(err => console.error(err))),
+        row('3D view', is3d(), isOn => set3d(isOn).catch(err => console.error(err))),
         row('Spoken warnings', options.voice, isOn => setOptions({ voice: isOn })),
         row('Night colors', options.night, isOn => setOptions({ night: isOn })),
         row('Simple mode', options.simple, isOn => setOptions({ simple: isOn })));

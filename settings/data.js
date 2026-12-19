@@ -59,7 +59,7 @@ function renderDisplay() {
 }
 
 async function renderData() {
-    const [airfields, airspaces, points] = await Promise.all(['airfields', 'airspaces', 'points'].map(s => storage.getAll(s)));
+    const [airfields, airspaces, points, distances] = await Promise.all(['airfields', 'airspaces', 'points', 'distances'].map(s => storage.getAll(s)));
     const date = (key) => localStorage.getItem(key)?.slice(0, 10) || 'unknown date';
     const sources = [...new Set(airspaces.filter(s => s.source !== 'swiss').map(s => s.source))];
     const bar = createProgressBar();
@@ -104,8 +104,9 @@ async function renderData() {
         h('div', { class: 'button-row' }, update, open, input), bar,
         h('p', { class: 'secondary-text small' }, 'Airfields: OurAirports. Airspaces: CTR, TMA and FIZ of the Federal Office of Civil Aviation. Update them before planning, and always compare with the official chart.'),
         h('h3', {}, 'Restricted areas, neighbouring countries, reporting points'),
-        h('p', {}, hasAreas ? `${points.length} reporting points, ${date('flighttrack_neighbours_date')}` : 'Not loaded'),
+        h('p', {}, hasAreas ? `${points.length} reporting points, usable runway lengths of ${distances.length} airfields, ${date('flighttrack_neighbours_date')}` : 'Not loaded'),
         hasAreas && !hasNeighbours(airspaces) && h('p', { class: 'error-text' }, 'Update them: Austria and parts of Germany and Italy are missing.') || '',
+        hasAreas && hasNeighbours(airspaces) && !distances.length && h('p', { class: 'error-text' }, 'Update them: the usable runway lengths (TORA, LDA) are missing.') || '',
         h('div', { class: 'button-row' }, neighbours, h('a', { class: 'btn quiet', href: OFM_URL, target: '_blank', rel: 'noopener noreferrer' }, 'Report an error')),
         h('p', { class: 'secondary-text small' }, 'Covers Austria, Czechia, Slovenia, northern Italy, Germany without the north, and the east of France around Basel, Strasbourg and Lyon. From open flightmaps, made by volunteers. Not certified and no primary source for navigation: check the official publication. If you find a mistake, please report it there. Update every 28 days.'),
         h('p', { class: 'secondary-text small' }, 'Obstacles: Federal Office of Civil Aviation, part of the app. Webcams: © OpenStreetMap contributors.'));

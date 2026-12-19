@@ -1,10 +1,11 @@
-// Restricted, danger and prohibited areas, airspaces of the neighbouring countries and VFR reporting points, from
-// open flightmaps. Made by volunteers and free to use: https://www.openflightmaps.org/about/
+// Restricted, danger and prohibited areas, airspaces of the neighbouring countries and VFR reporting points and the
+// declared distances of the runways, from open flightmaps. Made by volunteers and free to use: https://www.openflightmaps.org/about/
 // Its license asks for two things: a way to report errors, and a notice that the data isn't certified.
 
+import { getRunwayKey } from './airfields.js';
 import { parseOpenAir } from './airspaces.js';
 import { downloadFlightData, isDownloading } from './flightData.js';
-import { isInside, samplePath } from './nav.js';
+import { FEET, isInside, samplePath } from './nav.js';
 
 const BASE = 'https://snapshots.openflightmaps.org/live';
 export const OFM_SOURCE = 'open flightmaps';
@@ -116,6 +117,25 @@ export function parsePoints(text) {
 }
 
 /**
+ * Declared distances of the runways, also from the OFMX file
+ * @returns {Array} [{ id: 'LSZG', ends: { '06': { tora, lda } } }], in m
+ */
+export function parseDistances(text) {
+    const fields = new Map();
+    for (const [record] of text.matchAll(/<Rdd>[\s\S]*?<\/Rdd>/g)) {
+        const value = (tag) => record.match(new RegExp(`.*<${tag}>([^<]*)</${tag}>`, 's'))?.[1] ?? ''; // The last one, the first designator is the whole runway
+        const type = { TORA: 'tora', LDA: 'lda' }[value('codeType')];
+        const length = Math.round(parseFloat(value('valDist')) / (value('uomDist') === 'FT' ? FEET : 1));
+        if (!type || !Number.isFinite(length)) continue;
+        const id = value('codeId');
+        if (!fields.has(id)) fields.set(id, { id, ends: {} });
+        const end = fields.get(id).ends[getRunwayKey(value('txtDesig'))] ||= {};
+        end[type] = Math.min(end[type] ?? Infinity, length);
+    }
+    return [...fields.values()];
+}
+
+/**
  * The files overlap. An airspace with the same name and limits in another file is the same one.
  * @param {Array[]} lists - The airspaces of each file
  */
@@ -147,13 +167,16 @@ export async function downloadNeighbours(storage, onProgress = () => { }) {
     };
     const lists = [];
     const points = new Map();
+    const distances = new Map();
     // One after the other, the files are large once they are unpacked
     for (const file of FILES) {
         const spaces = parseOpenAir(await load('openair', file, name => /embedded\/.*winpilot.*\.txt$/.test(name)), OFM_SOURCE);
-        const found = parsePoints(await load('ofmx', file, name => /embedded\/ofmx_[a-z]{2}(\.ofmx)?$/.test(name)));
+        const text = await load('ofmx', file, name => /embedded\/ofmx_[a-z]{2}(\.ofmx)?$/.test(name));
+        const found = parsePoints(text);
         if (!spaces.length || !found.length) throw new Error(`The data of open flightmaps is incomplete: ${file}`);
         lists.push(spaces);
         found.forEach(p => points.set(p.id, p));
+        parseDistances(text).forEach(d => distances.set(d.id, d));
     }
     // The Swiss airspaces come first, so they have to be there to compare
     if (isDownloading()) await downloadFlightData(storage).catch(() => { });
@@ -164,6 +187,7 @@ export async function downloadNeighbours(storage, onProgress = () => { }) {
         return [...stored.filter(s => s.source !== OFM_SOURCE), ...spaces];
     });
     await storage.replaceAll('points', [...points.values()]);
+    await storage.replaceAll('distances', [...distances.values()]);
     localStorage.setItem('flighttrack_neighbours_date', new Date().toISOString());
     localStorage.setItem(FILES_KEY, FILES.join());
     onProgress(100);

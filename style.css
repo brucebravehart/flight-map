@@ -394,6 +394,7 @@ body { display: flex; flex-direction: column; }
 .side-panel summary:has(small)::after { margin-left: 12px; }
 .side-panel details[open] > summary::after { margin-bottom: -4px; transform: rotate(225deg); }
 .side-panel details .fields { margin-top: 8px; }
+.caution-text { color: var(--warn); }
 .runway { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; border-top: 1px solid var(--divider); }
 
 
