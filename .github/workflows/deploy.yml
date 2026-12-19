@@ -30,6 +30,15 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
+      # Nothing is published if a calculation is wrong
+      - name: Test the calculations
+        run: |
+          python3 -m http.server 8000 --bind 127.0.0.1 > /dev/null 2>&1 &
+          curl --silent --output /dev/null --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:8000/tests/
+          google-chrome --headless --no-sandbox --virtual-time-budget=60000 --dump-dom http://127.0.0.1:8000/tests/ > "$RUNNER_TEMP/tests.html"
+          grep -o '<title>.*</title>' "$RUNNER_TEMP/tests.html"
+          grep -q '<title>PASSED' "$RUNNER_TEMP/tests.html"
+
       # NOTE: If you are using a framework (React, Vue, Vite, Next.js, etc.),
       # insert your Build steps here (e.g., npm ci && npm run build).
 

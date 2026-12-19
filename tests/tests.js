@@ -1,0 +1,392 @@
+// Tests of everything that calculates or reads data. Open tests/index.html on a local server, or let GitHub run them
+// before every deployment. They need no connection and don't touch the stored flights.
+
+import { readPhotoTime } from './../flight/papers.js';
+import { describeFoehn, findMinimumIssues } from './../flight/advice.js';
+import { AirfieldDirectory, parseCsv } from './../flight/airfields.js';
+import { checkRunway } from './../flight/assist.js';
+import { findCrossings, parseLimit, parseOpenAir } from './../flight/airspaces.js';
+import { computeBalance, computePlan, findMaintenance } from './../flight/calculations.js';
+import { app, createFlight } from './../flight/context.js';
+import { parseTraffic } from './../flight/live.js';
+import { bearing, destination, distance, isNight, parsePosition, sunTimes, turn, windComponents, windTriangle } from './../flight/nav.js';
+import { getCycle, parsePoints, unzip } from './../flight/neighbours.js';
+import { parseDabs, parseNotams, toAirspace } from './../flight/notam.js';
+import { distanceToLine, findObstacle, loadObstacles } from './../flight/obstacles.js';
+import { chooseRunway, getCircuit, getClimb, getCruise, getGlideRing, getPointOfReturn, rateApproach } from './../flight/performance.js';
+import { detectPhase } from './../flight/phases.js';
+import { parseRouteFile, parseRouteLink, simplify, toFpl, toGpx, toRouteLink } from './../flight/routes.js';
+import { checkRevalidation, computeCost, parseDate, parseLogbook, parseMinutes } from './../flight/statistics.js';
+import { parseMetar, parseTafs, splitTaf } from './../flight/weather.js';
+import { options } from './../options.js';
+import { imageToPdf } from './../pdf.js';
+import { findValues } from './../settings/aircraft/scan.js';
+import { PATTERNS, TEXTS } from './../translations.js';
+
+const tests = [];
+const test = (name, run) => tests.push({ name, run });
+const show = (v) => JSON.stringify(v);
+function equal(actual, expected, what = '') {
+    if (show(actual) !== show(expected)) throw new Error(`${what} is ${show(actual)}, expected ${show(expected)}`);
+}
+function near(actual, expected, tolerance, what = '') {
+    if (!(Math.abs(actual - expected) <= tolerance)) throw new Error(`${what} is ${actual}, expected ${expected} ± ${tolerance}`);
+}
+const ok = (value, what) => { if (!value) throw new Error(what); };
+
+const ZURICH = { name: 'LSZH', lng: 8.548, lat: 47.458 };
+const BERN = { name: 'LSZB', lng: 7.499, lat: 46.912 };
+
+// --- Navigation ---
+
+test('distance and bearing', () => {
+    near(distance({ lng: 8, lat: 47 }, { lng: 8, lat: 48 }), 60, 0.1, 'one degree of latitude');
+    near(distance(ZURICH, BERN), 54, 1, 'Zurich to Bern');
+    near(bearing({ lng: 8, lat: 47 }, { lng: 9, lat: 47 }), 89.6, 0.2, 'to the east');
+    const p = destination(ZURICH, 123, 25);
+    near(distance(ZURICH, p), 25, 0.01, 'destination');
+    near(turn(350, 10), 20, 0.001, 'turn over north');
+});
+
+test('wind triangle', () => {
+    near(windTriangle(0, 100, { dir: 0, speed: 20 }).groundSpeed, 80, 0.01, 'headwind');
+    near(windTriangle(0, 100, { dir: 180, speed: 20 }).groundSpeed, 120, 0.01, 'tailwind');
+    const side = windTriangle(0, 100, { dir: 90, speed: 20 });
+    near(side.heading, 11.5, 0.1, 'heading into the wind');
+    equal(windTriangle(0, 15, { dir: 90, speed: 20 }), null, 'too much wind');
+    near(Math.abs(windComponents(360, { dir: 90, speed: 10 }).crosswind), 10, 0.01, 'crosswind');
+});
+
+test('sun', () => {
+    const { sunrise, sunset } = sunTimes(new Date('2026-06-21T12:00Z'), ZURICH);
+    near(sunrise.getUTCHours() * 60 + sunrise.getUTCMinutes(), 3 * 60 + 29, 4, 'sunrise in Zurich');
+    near(sunset.getUTCHours() * 60 + sunset.getUTCMinutes(), 19 * 60 + 25, 4, 'sunset in Zurich');
+    ok(isNight(new Date('2026-12-19T22:00Z'), ZURICH), 'night in December');
+    ok(!isNight(new Date('2026-12-19T12:00Z'), ZURICH), 'day at noon');
+});
+
+test('coordinates', () => {
+    const p = parsePosition('4712N00828E');
+    near(p.lat, 47.2, 0.001, 'latitude');
+    near(p.lng, 8.4667, 0.001, 'longitude');
+});
+
+// --- Performance ---
+
+test('cruise from power settings', () => {
+    const aircraft = { tas: 100, fuelFlow: 30, powerSettings: [{ altitude: 2000, tas: 110, flow: 34 }, { altitude: 8000, tas: 116, flow: 31 }] };
+    near(getCruise(aircraft, 5000).tas, 113, 0.001, 'mixed speed');
+    near(getCruise(aircraft, 12000).flow, 31, 0.001, 'above the table');
+    equal(getCruise({ tas: 100, fuelFlow: 30 }, 5000), { tas: 100, flow: 30 }, 'fixed values');
+    equal(getCruise(null, 5000), { tas: null, flow: null }, 'no aircraft');
+});
+
+test('climb and descent', () => {
+    const aircraft = { climbRate: 500, climbSpeed: 75, descentRate: 500 };
+    const climb = getClimb(aircraft, 6500, { from: 1500, to: 1500 }, 120, 60);
+    near(climb.minutes, 10, 0.001, 'minutes');
+    near(climb.distance, 12.5, 0.001, 'distance');
+    near(climb.descentDistance, 16, 0.001, 'descent');
+    ok(getClimb(aircraft, 9500, { from: 1500, to: 1500 }, 120, 15).isShort, 'too short a route');
+    equal(getClimb({}, 6500, { from: 1500, to: 1500 }, 120, 60), null, 'without data');
+});
+
+const leg = (from, to, minutes) => ({ from, to, course: bearing(from, to), distance: distance(from, to), minutes, wind: null });
+
+test('turn-back point', () => {
+    const start = { lng: 8, lat: 47 };
+    const end = destination(start, 90, 100);
+    const point = getPointOfReturn([leg(start, end, 60)], 100, 60);
+    near(point.distance, 50, 1.5, 'half way out with an hour');
+    equal(getPointOfReturn([leg(start, end, 60)], 100, 200), null, 'enough for everything');
+});
+
+test('glide ring', async () => {
+    const ring = await getGlideRing({ lng: 8, lat: 47 }, 6076 + 1000, { glideRatio: 10, glideSpeed: 70 }, null, async () => 1000, { margin: 0 });
+    equal(ring.length, 37, 'points');
+    near(distance({ lng: 8, lat: 47 }, { lng: ring[0][0], lat: ring[0][1] }), 10, 0.5, 'ten miles from one mile height');
+    equal(await getGlideRing({ lng: 8, lat: 47 }, 5000, {}, null, async () => 1000), null, 'without glide ratio');
+});
+
+const FIELD = {
+    ident: 'LSTT', name: 'Test', city: 'Test', elevation: 1400, lng: 8, lat: 47, frequencies: [],
+    runways: [{ length: 1000, width: 30, surface: 'asphalt', ends: (() => {
+        const a = { lng: 8, lat: 47 };
+        const b = destination(a, 90, 1000 / 1852);
+        return [{ ident: '09', heading: 90, ...a }, { ident: '27', heading: 270, ...b }];
+    })() }]
+};
+
+test('circuit and choice of the runway', () => {
+    equal(chooseRunway(FIELD, { dir: 260, speed: 10 }).ident, '27', 'into the wind');
+    equal(chooseRunway(FIELD, { dir: 80, speed: 10 }).ident, '09', 'into the wind');
+    const left = getCircuit({ lng: 8, lat: 47 }, 90, 1000, 'left');
+    ok(left.labels.find(l => l.name === 'Downwind').lat > 47, 'left circuit of runway 09 is in the north');
+    ok(getCircuit({ lng: 8, lat: 47 }, 90, 1000, 'right').labels[0].lat < 47, 'right circuit is in the south');
+});
+
+test('rating of the approach', () => {
+    const touch = destination({ lng: 8, lat: 47 }, 90, 0.1);
+    const points = [];
+    for (let i = 0; i <= 90; i++) { // 70 kt on a path of three degrees
+        const d = ((90 - i) * 2 * 70) / 3600;
+        const p = destination(touch, 270, d);
+        points.push([i * 2000, p.lng, p.lat, Math.round(1400 + d * 318), 70, 90]);
+    }
+    const result = rateApproach(points, 180000, FIELD);
+    near(result.slope, 3, 0.5, 'path');
+    near(result.spread, 0, 0.1, 'spread');
+    equal(result.runway, '09', 'runway');
+    near(result.touchdown, 185, 130, 'touchdown');
+});
+
+// --- Plan ---
+
+const AIRCRAFT = {
+    id: 'a', registration: 'HB-TST', tas: 100, fuelFlow: 30, usableFuel: 140, taxiFuel: 5, fuelDensity: 0.72, fuelArm: 2.4, emptyMass: 700, emptyArm: 2.2, mtom: 1100,
+    stations: [{ name: 'Front', arm: 2, max: 200 }], envelope: [[2, 600], [2.6, 600], [2.6, 1150], [2, 1150]], checklists: []
+};
+
+function createTestFlight() {
+    app.aircraft = [AIRCRAFT];
+    return { ...createFlight(), offBlock: '2026-06-21T10:00:00.000Z', aircraftId: 'a', altitude: 5500, route: [ZURICH, BERN], fuelOnBoard: 100, loads: { 0: 160 }, manualWind: { dir: 0, speed: 0 } };
+}
+
+test('plan', () => {
+    const plan = computePlan(createTestFlight());
+    near(plan.distance, distance(ZURICH, BERN), 0.01, 'distance');
+    near(plan.minutes, (plan.distance / 100) * 60, 0.1, 'minutes');
+    near(plan.fuel.trip, (plan.minutes / 60) * 30, 0.1, 'trip fuel');
+    near(plan.arrival - Date.parse('2026-06-21T10:00Z'), plan.minutes * 60000, 1000, 'arrival');
+});
+
+test('mass and balance', () => {
+    const flight = createTestFlight();
+    const balance = computeBalance(flight, computePlan(flight));
+    near(balance.zeroFuel.mass, 860, 0.01, 'without fuel');
+    ok(balance.takeoff.isInside, 'inside the envelope');
+    flight.loads = { 0: 400 };
+    ok(!computeBalance(flight, computePlan(flight)).takeoff.isInside, 'too heavy');
+});
+
+test('maintenance', () => {
+    const day = Date.parse('2026-06-21T00:00Z');
+    equal(findMaintenance({ maintenance: { insurance: '2026-06-20', annual: '2027-01-01' } }, day).map(x => x[1]), [true], 'expired insurance');
+    equal(findMaintenance({ maintenance: { hours: 98, nextCheck: 100 } }, day).length, 1, 'check soon');
+    equal(findMaintenance({}, day), [], 'nothing entered');
+});
+
+test('personal minimums and foehn', () => {
+    const saved = options.minimums;
+    options.minimums = { wind: 15, gust: null, crosswind: null, ceiling: 2000, visibility: null };
+    try {
+        const flight = createTestFlight();
+        flight.briefing = { metars: [{ ident: 'LSZH', wind: { dir: 240, speed: 20, gust: null }, ceiling: 3000, visibility: 9999 }], forecasts: [], places: {} };
+        equal(findMinimumIssues(flight).length, 1, 'only the wind');
+    } finally {
+        options.minimums = saved;
+    }
+    equal(describeFoehn(2), null, 'small difference');
+    ok(describeFoehn(6).startsWith('South foehn'), 'south');
+    ok(describeFoehn(-9).startsWith('North foehn'), 'north');
+});
+
+test('phases', () => {
+    const flight = { ...createTestFlight(), times: {}, phase: 'taxi' };
+    const now = (position, isAirborne) => ({ position, altitude: 5500, time: Date.parse('2026-06-21T10:30Z'), isAirborne });
+    equal(detectPhase(flight, now(ZURICH, false)), 'taxi', 'before');
+    flight.times = { takeoff: '2026-06-21T10:10Z' };
+    equal(detectPhase(flight, now(destination(ZURICH, 230, 2), true)), 'departure', 'after take-off');
+    equal(detectPhase(flight, now(destination(ZURICH, 230, 25), true)), 'cruise', 'on the way');
+    equal(detectPhase({ ...flight, phase: 'cruise' }, now(destination(BERN, 45, 8), true)), 'arrival', 'before Bern');
+});
+
+test('runway warnings', () => {
+    const { fields } = app;
+    app.fields = new AirfieldDirectory();
+    app.fields.nearest = () => [{ airfield: FIELD, distance: 0.1 }];
+    app.fields.byIdent = new Map([['LSTT', FIELD], ['LSZB', { ident: 'LSZB', name: 'Bern', frequencies: [], runways: [] }]]);
+    try {
+        const flight = { ...createTestFlight(), phase: 'taxi', route: [{ name: 'LSTT', fieldId: 'x', lng: 8, lat: 47 }, { ...BERN, fieldId: 'y' }] };
+        const at = (p, track, knots) => ({ fix: { ...p, accuracy: 5, speed: knots / 1.94384 }, track });
+        ok(checkRunway(at(destination({ lng: 8, lat: 47 }, 90, 0.05), 90, 20), { isAirborne: false, height: 0 }, flight).text.startsWith('Runway 09'), 'on the runway');
+        checkRunway(at({ lng: 8, lat: 47 }, 90, 2), { isAirborne: false, height: 0 }, flight);
+        equal(checkRunway(at(destination({ lng: 8, lat: 47 }, 0, 0.3), 90, 45), { isAirborne: false, height: 0 }, flight).text, 'Not on a runway', 'on the taxiway');
+        const final = checkRunway(at(destination({ lng: 8, lat: 47 }, 270, 0.8), 90, 65), { isAirborne: true, height: 300 }, flight);
+        ok(final.text.includes('Runway 09') && final.isSerious, 'not the destination');
+    } finally {
+        app.fields = fields;
+    }
+});
+
+// --- Airspaces, notices, obstacles ---
+
+const OPENAIR = `AC R
+AN LS-R99 TEST
+AH FL 100
+AL GND
+DP 47:00:00 N 008:00:00 E
+DP 47:00:00 N 008:20:00 E
+DP 47:20:00 N 008:20:00 E
+DP 47:20:00 N 008:00:00 E
+`;
+
+test('airspaces', () => {
+    const spaces = parseOpenAir(OPENAIR, 'test');
+    equal(spaces.length, 1, 'count');
+    const samples = [{ lng: 8.1, lat: 47.1, altitude: 5000, ground: 1500, d: 0 }];
+    equal(findCrossings(spaces, samples, 1013).length, 1, 'inside');
+    equal(findCrossings(spaces, [{ ...samples[0], altitude: 12000 }], 1013).length, 0, 'above');
+    const timed = [{ ...spaces[0], from: '2026-06-21T10:00Z', to: '2026-06-21T12:00Z' }];
+    equal(findCrossings(timed, samples, 1013, Date.parse('2026-06-21T13:00Z')).length, 0, 'no longer active');
+    equal(findCrossings(timed, samples, 1013, Date.parse('2026-06-21T11:00Z')).length, 1, 'active');
+    ok(parseLimit('FL 110').unit === 'FL' && parseLimit('GND').value === 0, 'limits');
+});
+
+test('NOTAM', () => {
+    const [n, ...rest] = parseNotams(`(B1234/26 NOTAMN
+Q) LSAS/QRDCA/IV/BO/W/000/120/4712N00828E005
+A) LSAS B) 2612190800 C) 2612191600
+E) DANGER AREA ACTIVATED
+F) GND G) FL120)
+
+(B1235/26 NOTAMC B1200/26
+Q) LSAS/QRDCA/IV/BO/W/000/120/4712N00828E005
+A) LSAS B) 2612190800)`);
+    equal(rest.length, 0, 'cancellations are left out');
+    equal([n.id, n.from, n.to, n.radius, n.isArea], ['B1234/26', '2026-12-19T08:00:00.000Z', '2026-12-19T16:00:00.000Z', 5, true], 'content');
+    equal(n.text, 'DANGER AREA ACTIVATED', 'text');
+    near(distance({ lng: toAirspace(n).polygons[0][0][0], lat: toAirspace(n).polygons[0][0][1] }, n.center), 5, 0.01, 'circle');
+});
+
+test('DABS', () => {
+    const y = 400;
+    const items = [['LSD12', 40], ['1200 - 1700', 110], ['GND', 200], ['3000m / 9850ft', 260], ['470140N 0085126E', 360], ['3.6KM / 2.0NM', 460], ['D-AREA LSD12 SIHLTAL ACT.', 560]].map(([text, x]) => ({ text, x, y }));
+    const [area] = parseDabs(items, '2026-12-18');
+    equal([area.id, area.from, area.to, area.radius, area.upper.value], ['DABS LSD12', '2026-12-18T12:00:00.000Z', '2026-12-18T17:00:00.000Z', 2, 9850], 'row');
+    near(area.center.lat, 47.0278, 0.001, 'latitude');
+});
+
+test('obstacles', async () => {
+    near(distanceToLine({ lng: 8, lat: 47 }, [[7.9, 47.1], [8.1, 47.1]]), 6, 0.01, 'distance to a cable');
+    const { obstacles } = await loadObstacles();
+    ok(obstacles.length > 5000, 'the file is complete');
+    const [kind, , top, line] = obstacles.find(o => o[0] === 'mast');
+    const way = Array.from({ length: 20 }, (_, i) => ({ ...destination({ lng: line[0][0], lat: line[0][1] }, 270, 2 - i * 0.1), altitude: top, d: i * 0.1 }));
+    ok(findObstacle(way), `${kind} ahead`);
+    equal(findObstacle(way.map(s => ({ ...s, altitude: top + 5000 }))), null, 'far above');
+});
+
+// --- Weather and traffic ---
+
+test('METAR and TAF', () => {
+    const metar = parseMetar('LSZH 191150Z 24015G27KT 9999 BKN025 OVC040 12/08 Q1009', new Date('2026-12-19T12:00Z'));
+    equal([metar.wind.dir, metar.wind.speed, metar.wind.gust, metar.ceiling], [240, 15, 27, 2500], 'METAR');
+    const tafs = parseTafs('TAF LSZH 190525Z 1906/2012 24008KT 9999 FEW030=\nTAF LSZH 191125Z 1912/2018 24012KT 9999 SCT030 TEMPO 1912/1916 4000 SHRA PROB30 TEMPO 1913/1915 TSRA BECMG 1918/1920 VRB03KT=', new Date('2026-12-19T12:00Z'));
+    equal(tafs.length, 1, 'only the latest');
+    equal(tafs[0].time, '2026-12-19T11:25:00.000Z', 'time');
+    equal(splitTaf(tafs[0].raw).split('\n').length, 4, 'changes on their own lines');
+});
+
+test('traffic', () => {
+    const list = parseTraffic('<markers><m a="47.1,8.2,AB,HB-1234,1500,11:20:00,12,90,185,1.0,1,LSZF,0,abc"/><m a="47.1,8.2,XY,_ab,900,11:00:00,900,90,100,0,1,LSZF,0,def"/></markers>');
+    equal(list.length, 1, 'old ones are left out');
+    near(list[0].altitude, 4921, 1, 'feet');
+    near(list[0].speed, 100, 0.2, 'knots');
+});
+
+// --- Files ---
+
+test('routes as files and links', () => {
+    const route = [ZURICH, { name: 'Lake <A&B>', lng: 8.1, lat: 47.2 }, BERN];
+    equal(parseRouteFile(toGpx(route, 'x')).map(w => w.name), ['LSZH', 'Lake <A&B>', 'LSZB'], 'GPX');
+    equal(parseRouteFile(toFpl(route, 'x')).map(w => w.name), ['LSZH', 'LAKEAB', 'LSZB'], 'FPL');
+    const link = toRouteLink(route, 'https://example.org/');
+    equal(parseRouteLink(new URL(link).hash).map(w => w.name), route.map(w => w.name), 'link');
+    equal(parseRouteLink('#route=x'), null, 'damaged link');
+    equal(parseRouteFile('no file'), [], 'no file');
+    equal(simplify([{ lng: 8, lat: 47 }, { lng: 8.1, lat: 47.0001 }, { lng: 8.2, lat: 47 }], 0.5).length, 2, 'straight line');
+});
+
+test('logbook import', () => {
+    const { entries, skipped } = parseLogbook('Datum;Von;Abflugzeit;Nach;Ankunftszeit;Gesamtzeit;Kennzeichen;Landungen\n18.12.2026;LSZH;10:05;LSZB;10:50;0:45;HB-ABC;1\n;;;;;;;\nxx;LSZH;;LSZB;;;;');
+    equal([entries.length, skipped], [1, 1], 'rows');
+    equal([entries[0].date, entries[0].minutes, entries[0].arrival, entries[0].landingsDay], ['2026-12-18', 45, 'LSZB', 1], 'German');
+    const foreflight = parseLogbook('ForeFlight Logbook Import\n\nAircraft Table\nAircraftID,TypeCode\nHBABC,P28A\n\nFlights Table\nDate,AircraftID,From,To,TimeOut,TimeIn,TotalTime,DayLandingsFullStop,PilotComments\n2026-12-18,HBABC,LSZH,LSZB,1005,1050,0.8,1,"nice, calm"\n');
+    equal([foreflight.entries[0].minutes, foreflight.entries[0].departureTime, foreflight.entries[0].remarks], [48, '10:05', 'nice, calm'], 'other program');
+    equal(parseMinutes('1,5'), 90, 'decimals');
+    equal(parseDate('3/4/2026'), '2026-04-03', 'day first');
+    equal(parseCsv('a,b\n"x ""y""",2\n'), [{ a: 'x "y"', b: '2' }], 'quotes');
+});
+
+test('revalidation and cost', () => {
+    const entry = (change) => ({ date: '2026-06-01', minutes: 60, role: 'PIC', landingsDay: 1, engine: 'SE', ...change });
+    const many = [...Array.from({ length: 12 }, () => entry()), entry({ role: 'Dual' })];
+    ok(checkRevalidation(many, '2027-03-31').isDone, 'everything is done');
+    ok(!checkRevalidation(many.slice(0, 12), '2027-03-31').isDone, 'training is missing');
+    ok(!checkRevalidation(many, '2028-03-31').isDone, 'wrong year');
+    const cost = computeCost({ persons: 2, cost: { fees: 20 }, times: { offBlock: '2026-06-01T10:00Z', onBlock: '2026-06-01T11:30Z' } }, { hourPrice: 200 });
+    equal([cost.total, cost.perPerson], [320, 160], 'cost');
+});
+
+test('weighing report', () => {
+    const found = findValues("Leermasse: 712.5 kg\nSchwerpunkt 2.21 m\nMax. Startmasse 1'111 kg");
+    equal(found.map(v => [v.key, v.value]), [['emptyMass', 712.5], ['emptyArm', 2.21], ['mtom', 1111]], 'German report');
+    equal(findValues('Empty weight 1500 lbs').map(v => Math.round(v.value)), [680], 'pounds');
+});
+
+test('open flightmaps', () => {
+    equal(getCycle(new Date('2026-01-22T12:00Z')), '2601', 'first cycle');
+    equal(getCycle(new Date('2026-12-19T12:00Z')), '2612', 'twelfth cycle');
+    const points = parsePoints('<Dpn><DpnUid mid="1"><codeId>E</codeId><geoLat>47.5N</geoLat><geoLong>8.6E</geoLong></DpnUid><codeType>VFR-MRP</codeType><txtName>ECHO</txtName></Dpn><Dpn><DpnUid mid="2"><codeId>X</codeId></DpnUid><codeType>ICAO</codeType></Dpn>');
+    equal(points.map(p => [p.ident, p.lat, p.isMandatory]), [['E', 47.5, true]], 'points');
+});
+
+test('zip archive', async () => {
+    // One stored file "a.txt" with the content "hi"
+    const name = [97, 46, 116, 120, 116];
+    const u16 = (n) => [n & 255, n >> 8];
+    const u32 = (n) => [...u16(n & 65535), ...u16(n >>> 16)];
+    const local = [...u32(0x04034b50), ...u16(20), ...u16(0), ...u16(0), ...u32(0), ...u32(0), ...u32(2), ...u32(2), ...u16(5), ...u16(0), ...name, 104, 105];
+    const central = [...u32(0x02014b50), ...u16(20), ...u16(20), ...u16(0), ...u16(0), ...u32(0), ...u32(0), ...u32(2), ...u32(2), ...u16(5), ...u16(0), ...u16(0), ...u16(0), ...u16(0), ...u32(0), ...u32(0), ...name];
+    const end = [...u32(0x06054b50), ...u16(0), ...u16(0), ...u16(1), ...u16(1), ...u32(central.length), ...u32(local.length), ...u16(0)];
+    const files = await unzip(new Uint8Array([...local, ...central, ...end]).buffer, () => true);
+    equal(new TextDecoder().decode(files.get('a.txt')), 'hi', 'content');
+});
+
+test('photo as chart', async () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 40;
+    canvas.height = 60;
+    canvas.getContext('2d').fillRect(0, 0, 40, 60);
+    const photo = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+    const text = new TextDecoder('latin1').decode(await (await imageToPdf(photo)).arrayBuffer());
+    ok(text.startsWith('%PDF-') && text.includes('/MediaBox [0 0 20 30]') && text.endsWith('%%EOF'), 'PDF with one page');
+    const start = Number(text.match(/startxref\n(\d+)/)[1]);
+    equal(text.slice(start, start + 4), 'xref', 'table of contents');
+    equal(readPhotoTime(new ArrayBuffer(20)), null, 'photo without data');
+});
+
+test('translations', () => {
+    for (const row of [...TEXTS, ...PATTERNS]) equal(row.length, 4, `languages of ${row[0]}`);
+    const twice = TEXTS.map(r => r[0]).filter((text, i, all) => all.indexOf(text) !== i);
+    equal(twice, [], 'entries that are there twice');
+});
+
+let failed = 0;
+for (const { name, run } of tests) {
+    const item = document.createElement('li');
+    try {
+        await run();
+        item.textContent = `${name}: ok`;
+    } catch (err) {
+        failed++;
+        item.className = 'failed';
+        item.textContent = `${name}: ${err.message}`;
+        console.error(name, err);
+    }
+    document.getElementById('results').append(item);
+}
+const summary = failed ? `FAILED ${failed} of ${tests.length}` : `PASSED ${tests.length}`;
+document.getElementById('summary').textContent = summary;
+document.title = `${summary} – FlightTrack tests`;

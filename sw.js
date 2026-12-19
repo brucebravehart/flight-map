@@ -1,4 +1,4 @@
-const VERSION = '0.0.31'
+const VERSION = '0.0.32'
 // One app cache per version, so an update can't overwrite the files of the running version
 const CACHE_PREFIX = 'flight-tracker-';
 const CACHE_NAME = `${CACHE_PREFIX}${VERSION}`;
@@ -26,6 +26,28 @@ const ASSETS_TO_CACHE = [
     `${REPO_NAME}ui.js`,
     `${REPO_NAME}units.js`,
     `${REPO_NAME}aircraftPicture.js`,
+    `${REPO_NAME}options.js`,
+    `${REPO_NAME}pdf.js`,
+    `${REPO_NAME}translate.js`,
+    `${REPO_NAME}translations.js`,
+    `${REPO_NAME}data/obstacles.json`,
+    `${REPO_NAME}data/webcams.json`,
+    `${REPO_NAME}flight/advice.js`,
+    `${REPO_NAME}flight/assist.js`,
+    `${REPO_NAME}flight/live.js`,
+    `${REPO_NAME}flight/neighbours.js`,
+    `${REPO_NAME}flight/notam.js`,
+    `${REPO_NAME}flight/obstacles.js`,
+    `${REPO_NAME}flight/papers.js`,
+    `${REPO_NAME}flight/performance.js`,
+    `${REPO_NAME}flight/places.js`,
+    `${REPO_NAME}flight/routes.js`,
+    `${REPO_NAME}flight/simulator.js`,
+    `${REPO_NAME}flight/speech.js`,
+    `${REPO_NAME}flight/statistics.js`,
+    `${REPO_NAME}flight/view3d.js`,
+    `${REPO_NAME}settings/aircraft/scan.js`,
+    `${REPO_NAME}tutorial/index.html`,
     `${REPO_NAME}gps.js`,
     `${REPO_NAME}flight/airfields.js`,
     `${REPO_NAME}flight/airspaces.js`,
@@ -79,7 +101,8 @@ const ASSETS_TO_CACHE = [
     'https://unpkg.com/maplibre-gl@4.5.0/dist/maplibre-gl.css',
     'https://unpkg.com/maplibre-gl@4.5.0/dist/maplibre-gl.js',
     'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js',
-    'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'
+    'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js',
+    'https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js'
 ];
 
 // The map can't start without these, so fetch them up front

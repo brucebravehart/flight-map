@@ -8,12 +8,23 @@ This is both a website and Progressive Web-App (PWA) to plan and execute flights
 - In flight, the app follows the phases (departure, en route, arrival, landing) by itself and shows the prepared frequencies, charts, notes and checklist
 - Official ICAO and glider chart of Switzerland, airspaces, airfields and navaids
 - Route with wind, times, fuel, terrain profile and airspaces
-- METAR, forecast, daylight, runway wind and ICAO flight plan text
+- Cruising altitudes and departure times compared, climb and descent, turn-back point, power settings
+- Routes: save, reverse, GPX and Garmin FPL, share by link or QR code
+- METAR, TAF, forecast, foehn, personal minimums, daylight, runway wind and ICAO flight plan text
+- NOTAM (pasted) and DABS (as PDF) on the map, in the list along the route and in the warnings
+- Rain radar, satellite picture, webcams, gliders and light aircraft, each with its age
+- Restricted areas, airspaces of the neighbouring countries and reporting points
 - Mass and balance, take-off and landing distances, checklists, list of open points
-- Next waypoint, direct-to, nearest airfields, airspace and terrain warnings
+- Documents, passengers with a briefing card, reminders for maintenance and insurance
+- Next waypoint, direct-to, nearest airfields, warnings for airspace, terrain, obstacles and runways, also spoken
+- Emergency page, prepared radio calls, traffic circuit, glide range, 3D view with the route as boxes in the sky
+- Night colors, and a simple mode with fewer and larger buttons
+- Simulator that flies the planned route, and a tutorial
 - Typed and handwritten notes, with finger, Apple Pencil or any other pen
-- Flight recording with replay, logbook, GPX and CSV export
-- Backup of all data except the PDF charts
+- Flight recording with replay, photos, rating of the approach, cost
+- Logbook with statistics, revalidation, print, CSV import and export, GPX export
+- Backup of all data except PDF charts, documents and photos, with a reminder
+- Buttons, titles and warnings in English, German, French and Italian. Longer explanations are in English.
 - Guided setup: location, flight data, pilot, aircraft, home airfield with maps, charts
 - Aviation, metric or imperial units, also different for each aircraft
 - Reset that deletes all data on the device
@@ -45,100 +56,46 @@ Open the website:
 
 If you want to use it as a PWA, on iOS go to "share" > "more" > "add to home screen"
 
+## Tests
+
+Open `tests/` on a local server, for example with `python -m http.server`. The page checks the calculations (navigation,
+fuel, performance, NOTAM and DABS, airspaces, translations and more). The same page runs before every deployment, and
+nothing is published if a test fails.
+
+## Data
+
+| Data | Source |
+| --- | --- |
+| ICAO and glider chart, terrain | swisstopo, FOCA |
+| Obstacles in Switzerland from 60 m | FOCA, on opendata.swiss. `python tools/build_obstacles.py` makes a new `data/obstacles.json` |
+| Airfields, runways, frequencies | OurAirports |
+| Restricted areas, neighbouring countries, reporting points | [open flightmaps](https://www.openflightmaps.org/), made by volunteers, not certified. Please report errors there. |
+| Forecast | Open-Meteo |
+| TAF | MET Norway |
+| Rain radar, satellite | RainViewer, DWD and EUMETSAT |
+| Gliders and light aircraft | Open Glider Network |
+| Webcams, base map | OpenStreetMap contributors, OpenFreeMap |
+
 ## Planned features
 
-- [x] Options Page: All Documents, Document Configs
-- [x] Options Page: Configured Aircraft
-- [x] Notepad system
-- [x] PDF Overlay
-- [x] Waypoint system
-- [x] Phase System (Different Views and overlays depending on where you are in the flight)
-- [x] Mass & Balance Calculator
-- [x] Air Spaces (Switzerland, others as OpenAir file)
-- [x] Guided setup
-- [x] Units and a drawing for each aircraft
-- [ ] DABS Data (only a link so far)
-- [ ] Traffic (ADS-B Exchange, other sites)
-- [ ] Tutorial Page
+The ideas that were listed here are built, see [Features](#features) and [docs/WORKFLOW.md](docs/WORKFLOW.md). Some only
+partly, and some can't work in a web app:
 
-### Ideas
-
-Not decided yet. **(S)** small, **(M)** medium, **(L)** large. **(?)** needs something checked first: a data source,
-its license, or whether a web app on the iPad can do it at all. **(!)** known to be blocked for a pure web app: needs a
-server, a contract or a native app, see [What is still missing](docs/WORKFLOW.md#what-is-still-missing).
-
-**Most useful next**
-
-- [ ] Spoken or audible warnings for airspace, terrain and lost GPS, so nobody has to look at the screen (S, ?)
-- [ ] Turn-back point: "turn around here until 14:20", with a reminder in flight (S)
-- [ ] Glide range ring around the aircraft, from glide ratio, height above ground and wind (M)
-- [ ] Reporting points and VFR routes as waypoints, with the matching approach chart one tap away (M, ?)
-
-**Plan**
-
-- [ ] Save favourite routes and fly them again, or in reverse (S)
-- [ ] Compare cruising altitudes by wind, time and fuel (S)
-- [ ] Several legs in one flight, with fuel stops and a load for each leg (L)
-- [ ] Import and export routes (GPX, Garmin FPL), and share one by link or QR code (M)
-- [ ] Power settings: cruise speed and fuel flow by altitude instead of one fixed value (M)
-- [ ] Climb and descent in the time and fuel calculation, with the top of descent on the map (M)
-- [ ] Own notes for each airfield: landing fee, fuel, restaurant, circuit, noise rules (S)
-
-**Brief**
-
-- [ ] NOTAM on the map and in the list along the route (L, !)
-- [ ] TAF, GAFOR and SIGMET inside the app, through a small server (M, !)
-- [ ] Rain radar and satellite picture on the map, with its age (M, !)
-- [ ] Webcams along the route and at the passes (M, ?)
-- [ ] Personal minimums: own limits for wind, crosswind, ceiling and visibility, checked against the weather (S)
-- [ ] Föhn warning from the pressure difference across the Alps (S)
-- [ ] Best departure time: compare the forecast over the next hours (M)
-
-**Preflight**
-
-- [ ] Reminders for insurance, annual check, 50 h check and ARC of the aircraft (S)
-- [ ] Documents of pilot and aircraft as photo or PDF, also without a connection (M)
-- [ ] Saved passengers with their mass, and a briefing card to show them (S)
-- [ ] Read a chart or a weighing report with the camera instead of typing (L, ?)
-
-**Fly**
-
-- [ ] Emergency page: nearest airfield, 121.500, 7700, own position to read out, checklist (S)
-- [ ] Traffic circuit drawn at the destination, with height and direction (M)
-- [ ] Radio help: prepared calls with callsign, position and altitude filled in (M)
-- [ ] Obstacles and cables on the map, with a warning (M, ?)
-- [ ] Night colors that keep the eyes adapted to the dark (S)
-- [ ] Simple mode for turbulence: fewer and larger buttons (S)
-- [ ] External GPS, FLARM or ADS-B receiver (SkyEcho, Stratux), also for traffic without internet (L, !)
-- [ ] Attitude and heading from the receiver as an extra view, not a replacement for instruments (L, !)
-
-**Log**
-
-- [ ] Statistics: airfields visited, hours per aircraft and month, map of all flights (M)
-- [ ] Revalidation of the class rating: 12 h, 12 take-offs and landings, training flight (S)
-- [ ] Import an existing logbook (CSV) and print it as PDF (M)
-- [ ] Rate the approach and landing from the track: speed, glide path, touchdown point (M)
-- [ ] Cost of the flight: hour price, landing fees, split between the people on board (S)
-- [ ] Photos on the track, placed by their time (M)
-
-**App**
-
-- [ ] Simulator mode that flies the planned route, for learning and testing (S)
-- [ ] Sync between iPad and phone (L, !)
-- [ ] Automatic reminder to save a backup (S)
-- [ ] German, French and Italian (M)
-- [ ] Charts and airspaces of the neighbouring countries, and Swiss restricted and danger areas (L, ?)
-- [ ] Automatic tests before each deployment (M)
-
-* **3D Synthetic Vision Technology (SVT):** Real-time 3D rendering of surrounding terrain, obstacles, bodies of water, runway markings, and "highway-in-the-sky" flight path boxes overlaid directly onto the primary flight display.
-* **Runway & Surface Safety Alerting:** Audio and visual warning systems (such as Garmin SurfaceWatch, ROA, and ROAAS) that alert pilots if the aircraft is aligned with a taxiway, the wrong runway, a runway too short for takeoff/landing performance, or at risk of a runway overrun or traffic conflict.
-* **3D Airport Moving Maps:** Interactive, high-detail airport surface diagrams (such as Garmin 3D SafeTaxi) that display taxiways, runways, hangars, and the aircraft's exact real-time position on the ground.
-* **Integrated Weather & Traffic Overlays:** Real-time display of onboard Doppler weather radar, satellite weather feeds, terrain awareness warnings (TAWS), ADS-B traffic, and collision avoidance advisories (TCAS).
-* **Global Performance-Based Navigation & Data Comm:** Support for precision satellite approaches (LPV/ILS) and text-based air traffic control messaging (such as CPDLC, FANS 1/A+, and ACARS) to reduce voice radio workload.
-* **All-in-One Integrated Comms & Audio:** Avionics displays (such as the Garmin AXIS series) that build IFR GPS, navigation/communication radios, a multi-place intercom, dual-frequency monitoring, radio playback, and a dedicated emergency button directly into the screen bezel.
-* **Sensor-Linked Electronic Checklists & System Synoptics:** Interactive digital checklists that automatically verify aircraft sensor states alongside real-time schematic diagrams for fuel, electrical, hydraulic, environmental, and engine systems.
-* **Turbulence-Stabilized Touchscreens & Voice Control:** Multi-touch displays engineered with finger-resting bezels and radial menus for accuracy in rough air, paired with cockpit voice recognition (such as Garmin Telligence) to tune radios or change displays hands-free.
-* **Wire & Obstacle Detection (Helicopters):** Specialized terrain and hazard alerting systems (such as Garmin WireAware) that map power lines and low-altitude obstacles for rotorcraft operations.
+| Idea | What works, and why not more |
+| --- | --- |
+| NOTAM and DABS by themselves | Paste the NOTAM and open the DABS PDF in the app. The official pages don't let other websites read them. |
+| GAFOR, SIGMET | Only a link. No free source can be read by a web app, it would need a contract or an own server. |
+| All traffic (ADS-B) | Gliders and light aircraft from the Open Glider Network. The free ADS-B sites block other websites. It needs internet, is delayed and far from complete, so it never replaces looking outside. |
+| External GPS, FLARM or ADS-B receiver, attitude and heading from it | These send over the local Wi-Fi, in a way that websites are not allowed to receive. Needs a native app. |
+| Sync between iPad and phone | Needs a server with accounts. Instead, a backup can be sent from one device to the other. |
+| Voice control | Speech recognition doesn't work in apps on the home screen of an iPad, and needs a connection. |
+| Charts of the neighbouring countries | Their airspaces and reporting points are there. The official charts are not free, they can be added as PDF. |
+| Several legs in one flight | Each leg is a flight of its own with its own load and fuel. "Plan the next leg" continues at the destination. |
+| Obstacles and cables | Switzerland only, from 60 m above ground. Lower cables are missing. |
+| 3D airport maps | Close up, the base map shows runways and taxiways, without a 3D model. |
+| Precision approaches (LPV, ILS), CPDLC, ACARS | Need certified receivers and data links. |
+| Radios, intercom, engine and system sensors | Need a connection to the avionics, which a tablet doesn't have. |
+| Onboard weather radar, TCAS | Need equipment in the aircraft. |
 
 ### Design Conception
 

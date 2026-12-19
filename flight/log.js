@@ -3,9 +3,12 @@
 import { button, confirmDialog, downloadFile, field, h, perFrame, selectField, toast } from './../ui.js';
 import { computePlan, countRecentLandings } from './calculations.js';
 import { createChart } from './charts.js';
-import { app, deleteFlight, getAircraft, getFlights, getPilot, getRouteName, getStage, updateFlight } from './context.js';
+import { app, deleteFlight, getAircraft, getField, getFlights, getPilot, getRouteName, getStage, updateFlight } from './context.js';
 import { createInkImage } from './ink.js';
 import { formatClock, formatDuration, isNight } from './nav.js';
+import { createPhotosCard } from './papers.js';
+import { rateApproach } from './performance.js';
+import { createCostCard, createImportButton, createRevalidationCard, createStatisticsCard, printLogbook } from './statistics.js';
 import { getDebriefTasks } from './tasks.js';
 import { format, toUnit, unitField, unitOf } from './../units.js';
 
@@ -15,7 +18,7 @@ const DAY = 86400000;
 export async function renderLogbook(root, signal) {
     const edit = (entry) => root.replaceChildren(...createEntryForm(entry, () => renderLogbook(root, signal)));
     const flights = (await getFlights()).filter(f => getStage(f) === 'closed').sort((a, b) => b.created.localeCompare(a.created));
-    if (!signal.aborted) root.replaceChildren(createTotals(), createLogbook(edit), createFlightList(flights));
+    if (!signal.aborted) root.replaceChildren(createTotals(), createRevalidationCard(), createStatisticsCard(), createLogbook(edit, () => renderLogbook(root, signal)), createFlightList(flights));
 }
 
 const countLandings = (entry) => (entry.landingsDay || 0) + (entry.landingsNight || 0);
@@ -48,13 +51,14 @@ function createFlightList(flights) {
             : h('p', { class: 'secondary-text' }, 'Flights appear here after their debriefing.'));
 }
 
-function createLogbook(edit) {
+function createLogbook(edit, reload) {
     const entries = app.logbook.toSorted((a, b) => `${b.date}${b.departureTime}`.localeCompare(`${a.date}${a.departureTime}`));
     return h('div', { class: 'card' },
         h('h3', {}, 'Logbook'),
         h('div', { class: 'button-row' },
             button('Add entry', { iconName: 'plus', onClick: () => edit(createEntry()) }),
-            entries.length > 0 && button('Export CSV', { iconName: 'download', onClick: exportCsv })),
+            entries.length > 0 && button('Export CSV', { iconName: 'download', onClick: exportCsv }),
+            entries.length > 0 && button('Print', { onClick: printLogbook }), createImportButton(reload)),
         h('ul', { class: 'leg-list' }, entries.map(e => h('li', {},
             h('span', { class: 'grow' },
                 h('b', {}, `${e.date}  ${e.departure || '?'} – ${e.arrival || '?'}`),
@@ -75,6 +79,7 @@ export async function renderDebrief(root, signal) {
         const stored = updateFlight(change, flight);
         renderComparison();
         renderTasks();
+        renderCost();
         await stored;
     };
     const tasks = h('div', { class: 'card tasks' });
@@ -94,12 +99,19 @@ export async function renderDebrief(root, signal) {
         const entry = { ...existing, ...createEntry(flight, points), ...(existing && { role: existing.role, pic: existing.pic, remarks: existing.remarks }) };
         root.replaceChildren(...createEntryForm(entry, async (isSaved) => {
             if (!isSaved) return app.showFlight(flight);
+            if (!existing) await addHours(flight);
             await updateFlight({ closed: true }, flight);
             app.showList();
         }));
         root.scrollTop = 0;
     };
     const comparison = h('div', { class: 'card' });
+    const cost = h('div');
+    const renderCost = () => {
+        const isOpen = cost.querySelector('details')?.open || false;
+        cost.replaceChildren(createCostCard(flight, save));
+        cost.firstChild.open = isOpen;
+    };
     const renderComparison = () => comparison.replaceChildren(...createComparison(flight));
     const timeField = (label, key) => field(`${label} (UTC)`, flight.times[key]?.slice(11, 16), (value) => {
         const start = flight.times.offBlock || flight.times.takeoff || flight.offBlock;
@@ -110,7 +122,7 @@ export async function renderDebrief(root, signal) {
     const replay = points.length > 1 ? createReplay(points) : h('p', { class: 'card secondary-text' }, 'No track was recorded.');
 
     root.replaceChildren(
-        tasks, replay,
+        tasks, replay, ...(points.length > 1 ? [createApproachCard(flight, points)] : []), createPhotosCard(flight, points, time => replay.selectTime?.(time), signal),
         h('div', { class: 'card' },
             h('h3', {}, 'Times and fuel'),
             h('div', { class: 'fields' },
@@ -118,7 +130,7 @@ export async function renderDebrief(root, signal) {
                 field('Landings', flight.landings, v => save({ landings: v || 0 }), { type: 'number', step: 1 }),
                 unitField('Fuel used', 'fuel', flight.fuelUsed, v => save({ fuelUsed: v }))),
             h('p', { class: 'small secondary-text' }, 'Take-off and landing are detected from the speed. Touch-and-goes are not counted, correct them here.')),
-        comparison,
+        comparison, cost,
         h('div', { class: 'card stack' },
             h('h3', {}, 'Review'),
             h('label', { class: 'field' }, h('span', {}, 'What went well, what will you do differently?'),
@@ -147,6 +159,34 @@ export async function renderDebrief(root, signal) {
     );
     renderComparison();
     renderTasks();
+    renderCost();
+}
+
+// The hours of the aircraft, for the reminder of the next check
+async function addHours(flight) {
+    const aircraft = getAircraft(flight);
+    const { takeoff, landing } = flight.times;
+    if (aircraft?.maintenance?.hours == null || !takeoff || !landing) return;
+    aircraft.maintenance.hours = Math.round((aircraft.maintenance.hours + (Date.parse(landing) - Date.parse(takeoff)) / 3600000) * 100) / 100;
+    await app.storage.put('aircraft', aircraft);
+}
+
+function createApproachCard(flight, points) {
+    const card = h('div', { class: 'card' }, h('h3', {}, 'Approach and landing'));
+    const result = flight.times.landing ? rateApproach(points, Date.parse(flight.times.landing), getField(flight.direct?.to.fieldId ? flight.direct.to : flight.route.at(-1))) : null;
+    if (!result) {
+        card.append(h('p', { class: 'secondary-text' }, 'Not enough positions of the last mile were recorded.'));
+        return card;
+    }
+    const row = (label, value, isGood) => h('div', { class: 'value-row' }, h('span', {}, label), h('b', { class: isGood ? 'ok-text' : '' }, value));
+    card.append(...[
+        row('Ground speed in the last mile', `${format('speed', result.speed)} on average`),
+        row('Speed varied by', format('speed', result.spread), result.spread <= 10),
+        result.slope !== null && row('Glide path', `${result.slope.toFixed(1)}°`, result.slope >= 2.5 && result.slope <= 5.5),
+        result.touchdown !== null && row(`Touchdown on runway ${result.runway}`, result.touchdown < 0 ? 'before the threshold' : `about ${format('length', result.touchdown, { step: 10 })} after the beginning`, result.touchdown > 0 && result.touchdown < result.length / 3)
+    ].filter(Boolean),
+        h('p', { class: 'small secondary-text' }, 'Estimated from GPS positions. Height and touchdown can be wrong by 100 m, and wind changes the ground speed. Green: up to 10 kt of change, 2.5 to 5.5°, first third of the runway.'));
+    return card;
 }
 
 function createComparison(flight) {
@@ -248,8 +288,10 @@ function createReplay(points) {
             }, 100);
         }
     });
-    return h('div', { class: 'card' }, h('div', { class: 'row' }, play, slider),
+    const card = h('div', { class: 'card' }, h('div', { class: 'row' }, play, slider),
         chart(`GPS altitude (${unitOf('altitude')})`, 3, 'altitude'), chart(`Ground speed (${unitOf('speed')})`, 4, 'speed'));
+    card.selectTime = (time) => { stop(); select(Math.min(last, Math.max(0, (time - start) / 60000))); };
+    return card;
 }
 
 function exportGpx(flight, points) {

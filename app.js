@@ -1,21 +1,34 @@
 import { airspacesToGeoJson } from './flight/airspaces.js';
+import { computePlan } from './flight/calculations.js';
 import { renderBrief } from './flight/brief.js';
 import {
-    app, createFlight, emit, events, getAircraft, getRouteName, getStage, loadContext, openFlight, STAGES, toWaypoint, updateFlight
+    app, createFlight, deleteFlight, emit, events, getAircraft, getFlights, getRouteName, getStage, loadContext, openFlight, STAGES, toWaypoint, updateFlight
 } from './flight/context.js';
 import { renderFlights } from './flight/flights.js';
 import { endFlight, onGps, renderFly, renderStrip, setupFly, startFlight } from './flight/fly.js';
+import { isLive, setLive, setupLive } from './flight/live.js';
 import { renderDebrief } from './flight/log.js';
 import { closeMapCard, openMapCard } from './flight/mapCard.js';
 import { loadInk, setupNotes } from './flight/notes.js';
+import { pointsToGeoJson } from './flight/neighbours.js';
+import { joinNotices } from './flight/notam.js';
+import { loadObstacles, obstaclesToGeoJson } from './flight/obstacles.js';
+import { pointAt } from './flight/performance.js';
+import { loadNotes, loadPoints, loadWebcams, webcamsToGeoJson } from './flight/places.js';
 import { renderPlan, renderRouteEditor } from './flight/plan.js';
 import { renderPreflight } from './flight/preflight.js';
+import { matchFields, parseRouteLink } from './flight/routes.js';
+import { canSimulate, createCopy, createSimulationBar, isSimulating, startSimulation, stopSimulation } from './flight/simulator.js';
+import { speak } from './flight/speech.js';
 import { getPoints } from './flight/tasks.js';
+import { is3d, set3d } from './flight/view3d.js';
 import { GpsTracker, LONG_TROUBLE } from './gps.js';
 import { MapManager } from './mapManager.js';
+import { options, setOptions } from './options.js';
 import { StorageManager } from './storageManager.js';
 import { format, formatNumber, onUnitsChange, openUnits, showUnits, useAircraftUnits } from './units.js';
 import { button, confirmDialog, createProgressBar, h, toast, update } from './ui.js';
+import { t } from './translate.js';
 
 const $ = (id) => document.getElementById(id);
 let mapUI = null;
@@ -55,18 +68,21 @@ mapUI = new MapManager('map', storage, {
         $('map-status').hidden = status === 'ready';
         if (status === 'failed') $('map-status').textContent = 'The map could not be loaded. Check your connection.';
     },
-    onMapClick: (position, fieldId) => {
-        if (hasLoaded) openMapCard(position, fieldId);
+    onMapClick: (position, fieldId, others) => {
+        if (hasLoaded) openMapCard(position, fieldId, others).catch(err => console.error(err));
     }
 }, chartToShow);
 showFollowing(mapUI.following);
 renderLayers();
 renderExtraLayers();
+setupLive($('live-chips'));
+for (const name of ['obstacles', 'webcams']) if (mapUI.extras[name]) loadExtra(name);
 
-Object.assign(app, { storage, map: mapUI, showList, showFlight, showStage, newFlight });
+Object.assign(app, { storage, map: mapUI, showList, showFlight, showStage, newFlight, closePanel, simulate });
 events.addEventListener('data', () => {
     mapUI.setAirfields(app.fields.toGeoJson());
     mapUI.setAirspaces(airspacesToGeoJson(app.airspaces));
+    mapUI.setPoints(pointsToGeoJson(app.points.map(p => ({ ...p, ident: p.label }))));
 });
 // Before all other listeners, the panels already need the units of the aircraft
 events.addEventListener('flight', () => {
@@ -79,6 +95,7 @@ events.addEventListener('flight', () => {
 events.addEventListener('flight', () => {
     const { route = [], activeLeg, direct = null } = app.flight || {};
     mapUI.setRoute(route, activeLeg, direct, isFlying() && app.flight === app.active);
+    showMarks();
     showPlanButton();
     // Speed, height and GPS messages only matter in flight
     document.querySelector('.app').classList.toggle('flying', isFlying());
@@ -89,23 +106,31 @@ events.addEventListener('flight', () => {
 });
 try {
     await loadContext();
+    await Promise.all([loadPoints(), loadNotes(), joinNotices()]);
+    emit('data');
     await loadInk(storage);
     await setupFly();
     hasLoaded = true;
     setupPanel();
+    openRouteLink();
+    window.addEventListener('hashchange', openRouteLink);
 } catch (err) {
     console.error(err);
     toast('Your flights could not be opened. Close the app and open it again.', { type: 'error' });
 }
 
 gps = new GpsTracker((state) => {
+    if (!isSimulating()) handlePosition(state); // The simulated position must never mix with the real one
+}, isFlying);
+gps.start();
+
+function handlePosition(state) {
     if (!document.hidden) showPosition(state); // Nobody sees it otherwise
     const isNew = state.status !== app.gps?.status;
     if (hasLoaded) onGps(state).catch(err => console.error(err));
     if (isNew) emit('tasks');
     updateScreen();
-}, isFlying);
-gps.start();
+}
 
 for (const id of ['btn-units', 'data-strip']) $(id).addEventListener('click', () => { closeSheets(); openUnits(); });
 showUnits();
@@ -140,6 +165,62 @@ async function explainLocation() {
     if (retry) gps.start();
 }
 
+// Top of climb and top of descent, if the aircraft has the numbers
+function showMarks() {
+    const { flight } = app;
+    const plan = flight?.route.length > 1 ? computePlan(flight) : null;
+    if (!plan?.climb) return mapUI.setMarks([]);
+    const { distance, descentDistance } = plan.climb;
+    mapUI.setMarks([{ name: 'TOC', d: distance }, descentDistance && { name: 'TOD', d: plan.distance - descentDistance }].filter(Boolean)
+        .map(({ name, d }) => ({ name, ...pointAt(plan.legs, d) })).filter(p => p.lng !== undefined));
+}
+
+// A route that somebody has shared. It opens as a new flight and is stored with the first change.
+function openRouteLink() {
+    const route = parseRouteLink(location.hash);
+    if (!route) return;
+    history.replaceState(null, '', location.pathname + location.search);
+    if (isFlying()) return toast('A shared route can be opened after the flight.', { type: 'error' });
+    const flight = createFlight();
+    flight.route = matchFields(route);
+    cleanPanel();
+    openFlight(flight);
+    showStage('plan', true);
+    toast('Shared route. Check every point before you use it.', { duration: 7000 });
+}
+
+// --- Simulator ---
+
+async function simulate() {
+    if (!canSimulate()) return;
+    const original = app.flight;
+    if (original.route.length < 2) return toast('Add a departure and a destination first.', { type: 'error' });
+    const copy = createCopy(original);
+    closePanel();
+    app.flight = copy;
+    await startFlight();
+    app.stage = 'fly';
+    const end = button('End', { onClick: () => endSimulation() });
+    startSimulation(copy, handlePosition);
+    $('simulation').replaceChildren(createSimulationBar(), end);
+    $('simulation').hidden = false;
+    mapUI.centerOnAircraft();
+}
+
+async function endSimulation() {
+    const copy = app.active;
+    stopSimulation();
+    await endFlight();
+    await deleteFlight(copy);
+    $('simulation').hidden = true;
+    const original = (await getFlights()).find(f => f.id === copy.original) || null;
+    app.gps = null;
+    mapUI.setAircraft(null);
+    gps.start(); // The real position again
+    if (original) showFlight(original);
+    else showList();
+}
+
 // --- Position ---
 
 function showPosition({ status, age, fix, track, trouble }) {
@@ -171,11 +252,14 @@ function showPosition({ status, age, fix, track, trouble }) {
     }[status];
     const isFailure = status === 'denied' || (isCritical && status !== 'inaccurate');
     // Only tablets and phones with Android can do this
-    if (isLarge && isCritical && $('gps-banner').hidden) navigator.vibrate?.([300, 150, 300]);
+    if (isLarge && isCritical && $('gps-banner').hidden) {
+        navigator.vibrate?.([300, 150, 300]);
+        speak('GPS lost', { isSerious: true });
+    } else if (!isLarge && isCritical && !$('gps-banner').hidden) speak('GPS is back');
     update($('gps-dot'), { className: `gps-dot ${{ live: 'ok', parked: 'off', unsupported: 'off' }[status] ?? ''}` });
     update($('gps-note'), { hidden: isLarge || !note, textContent: isLarge ? '' : note ?? '' });
     update($('gps-banner'), { hidden: !isLarge, className: `gps-banner ${isFailure ? 'failure' : ''}` });
-    update($('gps-message'), { textContent: isLarge ? message : '' });
+    update($('gps-message'), { textContent: isLarge ? t(message) : '' });
     update($('gps-age'), { textContent: isLarge && status === 'lost' ? `${formatAge(age)} ago` : '' });
     update($('btn-gps-help'), { hidden: status !== 'denied' });
 }
@@ -198,7 +282,7 @@ function formatAge(age) {
 function showFollowing(following) {
     $('btn-center').classList.toggle('following', following);
     $('btn-center').setAttribute('aria-pressed', following);
-    $('btn-center').querySelector('span').textContent = following ? 'Following' : 'Center';
+    $('btn-center').querySelector('span').textContent = t(following ? 'Following' : 'Center');
 }
 
 // --- Flights and their stages ---
@@ -219,7 +303,7 @@ function setupPanel() {
 
 function showPlanButton() {
     const name = app.flight?.route.length ? getRouteName(app.flight) : 'Plan';
-    update($('btn-plan').querySelector('span'), { textContent: isFlying() ? 'Flight' : name });
+    update($('btn-plan').querySelector('span'), { textContent: t(isFlying() ? 'Flight' : name) });
 }
 
 // All flights. Leaves the opened one, the map shows the flight in the air or nothing.
@@ -295,7 +379,7 @@ function renderPanel() {
     const isWide = !isFlying() && (isList || (GROUND_STAGES.includes(app.stage) && !app.isRouting));
     $('phase-panel').classList.toggle('wide', isWide);
     $('btn-phase-back').hidden = isList;
-    $('phase-title').textContent = isList ? 'Flights' : app.isRouting ? 'Route' : STAGES.find(s => s.id === app.stage).name;
+    $('phase-title').textContent = t(isList ? 'Flights' : app.isRouting ? 'Route' : STAGES.find(s => s.id === app.stage).name);
     $('phase-content').replaceChildren();
     mapUI.map.resize();
     phaseCleanup = new AbortController();
@@ -321,6 +405,7 @@ function renderFooter(signal) {
     if (stage === 'fly') {
         footer.replaceChildren(button('End flight', {
             className: 'danger', onClick: async () => {
+                if (isSimulating()) return endSimulation();
                 const flight = await endFlight();
                 if (flight) showFlight(flight);
             }
@@ -372,7 +457,7 @@ function renderFooter(signal) {
     const refresh = () => {
         const count = getPoints(stage).open.length;
         next.classList.toggle('blocked', count > 0);
-        update(next.lastChild, { textContent: count ? `${label} (${count} open)` : label });
+        update(next.lastChild, { textContent: t(count ? `${label} (${count} open)` : label) });
     };
     refresh();
     for (const name of ['flight', 'tasks']) events.addEventListener(name, refresh, { signal });
@@ -406,11 +491,32 @@ function closeSheets() {
 }
 
 function renderExtraLayers() {
-    const names = { icao: 'ICAO chart of Switzerland', glider: 'Glider chart of Switzerland', airspaces: 'Airspaces', airfields: 'Airfields' };
-    $('extra-layers').replaceChildren(...Object.entries(names).map(([id, name]) => {
-        const toggle = h('input', { type: 'checkbox', class: 'switch', checked: mapUI.extras[id], onchange: () => mapUI.setExtra(id, toggle.checked) });
-        return h('li', {}, h('label', {}, toggle, h('span', {}, name)));
-    }));
+    const names = {
+        icao: 'ICAO chart of Switzerland', glider: 'Glider chart of Switzerland', airspaces: 'Airspaces', airfields: 'Airfields',
+        points: 'Reporting points', obstacles: 'Obstacles', webcams: 'Webcams', glide: 'Glide range'
+    };
+    const row = (name, isOn, onchange) => h('li', {}, h('label', {}, h('input', { type: 'checkbox', class: 'switch', checked: isOn, onchange: e => onchange(e.target.checked) }), h('span', {}, name)));
+    $('extra-layers').replaceChildren(...Object.entries(names).map(([id, name]) => row(name, mapUI.extras[id], (isOn) => {
+        mapUI.setExtra(id, isOn);
+        if (isOn) loadExtra(id);
+    })));
+    $('live-layers').replaceChildren(...Object.entries({ radar: 'Rain radar', satellite: 'Satellite picture', traffic: 'Gliders and light aircraft' })
+        .map(([id, name]) => row(name, isLive(id), isOn => setLive(id, isOn))));
+    $('display-layers').replaceChildren(
+        row('3D view', is3d(), isOn => set3d(isOn).then(() => isOn && !app.gps?.fix && toast('The 3D view needs a position. Try it in the simulator.')).catch(err => console.error(err))),
+        row('Spoken warnings', options.voice, isOn => setOptions({ voice: isOn })),
+        row('Night colors', options.night, isOn => setOptions({ night: isOn })),
+        row('Simple mode', options.simple, isOn => setOptions({ simple: isOn })));
+}
+
+// Layers with a lot of data are only read when somebody wants to see them
+function loadExtra(id) {
+    if (id === 'points' && hasLoaded && !app.points.length) toast('Load the reporting points in the settings first, under Flight data.', { duration: 7000 });
+    const load = { obstacles: () => loadObstacles().then(data => mapUI.setObstacles(obstaclesToGeoJson(data))), webcams: () => loadWebcams().then(cams => mapUI.setWebcams(webcamsToGeoJson(cams))) }[id];
+    load?.().catch((err) => {
+        console.warn(err);
+        toast('This layer could not be loaded.', { type: 'error' });
+    });
 }
 
 function renderLayers() {

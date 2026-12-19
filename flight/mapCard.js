@@ -6,6 +6,8 @@ import { createFieldDetails } from './brief.js';
 import { addToRoute, app, toWaypoint, updateFlight } from './context.js';
 import { flyDirect } from './fly.js';
 import { bearing, distance, formatDirection, formatIcaoPosition } from './nav.js';
+import { suggestCharts } from './phases.js';
+import { createNoteForm, loadWebcams, pointToWaypoint, showCircuit } from './places.js';
 import { getElevation } from './terrain.js';
 import { format } from './../units.js';
 
@@ -19,10 +21,13 @@ export function closeMapCard() {
 /**
  * @param {string|null} fieldId - Airfield at this position
  */
-export async function openMapCard({ lng, lat }, fieldId) {
+export async function openMapCard({ lng, lat }, fieldId, { pointId, webcamId } = {}) {
     const airfield = fieldId && app.fields.all.find(f => f.id === fieldId);
-    const position = airfield || { lng, lat };
-    const waypoint = airfield ? toWaypoint(airfield) : { name: formatIcaoPosition(position), lng, lat };
+    const point = pointId && app.points.find(p => p.id === pointId);
+    const webcam = webcamId !== undefined && !point ? (await loadWebcams()).find(c => c.id === webcamId) : null;
+    const position = airfield || point || webcam || { lng, lat };
+    const waypoint = airfield ? toWaypoint(airfield) : point ? pointToWaypoint(point) : { name: formatIcaoPosition(position), lng: position.lng, lat: position.lat };
+    const charts = airfield || point ? app.map.charts.filter(c => suggestCharts(waypoint).includes(c.id)).slice(0, 4) : [];
     // The route is changed in Plan or in flight
     const isFlying = Boolean(app.active) && app.flight === app.active;
     const isPlanning = app.flight && app.stage === 'plan';
@@ -36,14 +41,18 @@ export async function openMapCard({ lng, lat }, fieldId) {
     const direct = isFlying && button('Direct to', { className: 'primary', onClick: act(() => flyDirect(waypoint)) });
     card.replaceChildren(
         h('div', { class: 'row' },
-            h('h2', { class: 'grow' }, airfield ? `${airfield.ident} ${airfield.name}` : 'Position'),
+            h('h2', { class: 'grow' }, airfield ? `${airfield.ident} ${airfield.name}` : point ? point.label : webcam ? webcam.name : 'Position'),
             button('Close', { className: 'quiet', iconName: 'close', iconOnly: true, onClick: closeMapCard })),
         h('div', { class: 'map-card-content' },
             h('p', { class: 'secondary-text' }, !airfield && `${formatIcaoPosition(position)} `, ground,
                 from && `${formatDirection(bearing(from, position))}°T, ${format('distance', distance(from, position))} from you`),
-            airfield && createFieldDetails(airfield),
+            point && h('p', {}, point.isMandatory ? 'Compulsory reporting point' : 'Reporting point', h('small', { class: 'secondary-text' }, ' open flightmaps, not certified')),
+            airfield && createFieldDetails(airfield), airfield && createNoteForm(airfield),
+            charts.length > 0 && h('div', { class: 'button-row' }, charts.map(c => button(c.title, { iconName: 'chart', onClick: act(() => app.map.showChart(c.id)) }))),
             spaces.length > 0 && h('ul', { class: 'plain-list' }, spaces.map(s => h('li', {}, h('b', {}, s.name), h('span', { class: 'secondary-text' }, formatLimits(s)))))),
-        h('div', { class: 'button-row' }, direct, add, create,
+        h('div', { class: 'button-row' }, webcam && h('a', { class: 'btn primary', href: webcam.url, target: '_blank', rel: 'noopener noreferrer' }, 'Open webcam'), direct, add, create,
+            airfield && airfield.runways.length > 0 && button('Circuit', { onClick: act(() => showCircuit(airfield)) }),
+            airfield && button('Airport map', { onClick: act(() => app.map.showPoints([airfield, airfield], 14.5)) }),
             airfield && isPlanning && app.flight.route.length > 1 && button('As alternate', { onClick: act(() => updateFlight({ alternate: waypoint })) }))
     );
     card.hidden = false;

@@ -39,6 +39,7 @@
 
             <div class="top-bar">
                 <div class="flight-info">
+                    <div id="simulation" hidden></div>
                     <dl id="data-strip" class="data-strip">
                         <div>
                             <dt>GS</dt>
@@ -74,6 +75,7 @@
                         <span id="gps-age" class="gps-age"></span>
                         <button id="btn-gps-help" class="btn" type="button">How to fix</button>
                     </div>
+                    <div id="live-chips" class="live-chips" hidden></div>
                 </div>
                 <div class="map-buttons">
                     <button id="btn-layers" class="btn map-btn" type="button" data-icon="layers"><span>Layers</span></button>
@@ -86,6 +88,7 @@
                 <button id="btn-plan" class="btn map-btn primary" type="button" data-icon="plan" aria-controls="phase-panel"><span>Plan</span></button>
                 <button id="btn-notes" class="btn map-btn" type="button" data-icon="notes" aria-expanded="false"
                     aria-controls="notes-panel"><span>Notes</span></button>
+                <button id="btn-emergency" class="btn map-btn" type="button" data-icon="sos"><span>Emergency</span></button>
             </div>
             <button id="btn-center" class="btn map-btn center-btn" type="button" data-icon="locate"
                 disabled><span>Center</span></button>
@@ -142,6 +145,7 @@
             <a class="btn quiet" href="./settings/documents/" data-icon="chart">Charts</a>
             <a class="btn quiet" href="./settings/aircraft/" data-icon="plane">Aircraft</a>
             <button id="btn-units" class="btn quiet" type="button" data-icon="units">Units</button>
+            <a class="btn quiet" href="./tutorial/" data-icon="help">Tutorial</a>
             <a class="btn quiet" href="./settings/" data-icon="settings">Settings<span id="update-hint"
                     class="update-hint" hidden>Update ready</span></a>
         </nav>
@@ -153,6 +157,10 @@
             <button class="btn quiet icon-only" type="button" data-close data-icon="close" aria-label="Close layers"></button>
         </div>
         <ul id="extra-layers" class="layer-list"></ul>
+        <h3>Needs a connection</h3>
+        <ul id="live-layers" class="layer-list"></ul>
+        <h3>Display</h3>
+        <ul id="display-layers" class="layer-list"></ul>
         <h3>Your charts</h3>
         <div id="no-charts">
             <p class="secondary-text">No PDF charts on the map yet.</p>

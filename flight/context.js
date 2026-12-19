@@ -11,6 +11,7 @@
 //   loads: { station index: kg }, persons, surface: { departure, destination }, briefing, checks: { name: ISO time }, accepted: { point: ISO time },
 //   checklists: { list index: [item index] }, activeLeg, direct: { from, to }|null,
 //   phases: see flight/phases.js, radii: { departure, arrival, approach } (NM), phase: detected in flight, chosenPhase: { id, during },
+//   turnBack: ISO time|null, cost: { fees, other, sharing }, previous: id of the flight before, expectedFuel (l), isSimulation,
 //   times: { offBlock, takeoff, landing, onBlock }, landings, fuelUsed, notes, lessons }
 
 import { AirfieldDirectory } from './airfields.js';
@@ -22,7 +23,11 @@ export const app = {
     storage: null,
     map: null, // MapManager
     fields: new AirfieldDirectory(),
-    airspaces: [],
+    airspaces: [], // With the active areas of NOTAM and the DABS
+    notices: [], // See flight/notam.js
+    points: [], // Reporting points
+    fieldNotes: new Map(),
+    circuit: null, // Shown while arriving, see flight/places.js
     aircraft: [],
     logbook: [],
     flight: null, // The one shown in the panel and on the map
@@ -34,7 +39,9 @@ export const app = {
     showList: () => {},
     showFlight: () => {},
     showStage: () => {},
-    newFlight: () => {}
+    newFlight: () => {},
+    closePanel: () => {},
+    simulate: () => {}
 };
 
 export const STAGES = [
@@ -55,11 +62,15 @@ export async function loadContext() {
     const [aircraft, airspaces, logbook] = await Promise.all(['aircraft', 'airspaces', 'logbook'].map(s => storage.getAll(s)));
     Object.assign(app, { aircraft, airspaces, logbook });
     await app.fields.load(storage);
+    // A simulation ends with the app
+    const copies = (await storage.getAll('flights')).filter(f => f.isSimulation);
+    for (const copy of copies) await deleteFlight(copy);
     const flights = await getFlights();
     const flying = flights.filter(f => f.status === 'flying').sort((a, b) => b.created.localeCompare(a.created));
     app.active = flying.shift() || null;
     for (const flight of flying) await storage.put('flights', Object.assign(flight, { status: 'done' })); // Only one can be flown
-    const id = sessionStorage.getItem(OPEN_KEY);
+    const open = sessionStorage.getItem(OPEN_KEY);
+    const id = copies.find(copy => copy.id === open)?.original || open;
     app.flight = app.active || flights.find(f => f.id === id) || null;
     emit('data');
     emit('flight');
@@ -116,7 +127,7 @@ function remember(flight) {
     if (!known.has(flight.id)) known.set(flight.id, flight);
     return known.get(flight.id);
 }
-export const getFlights = async () => (await app.storage.getAll('flights')).map(remember);
+export const getFlights = async () => (await app.storage.getAll('flights')).filter(f => !f.isSimulation).map(remember);
 
 /**
  * Changes a flight and stores it
@@ -139,6 +150,7 @@ export function openFlight(flight) {
 export async function deleteFlight(flight) {
     flight.isDeleted = true; // A download may still finish
     await Promise.all(['flights', 'tracks', 'ink'].map(store => app.storage.remove(store, flight.id)));
+    await Promise.all(['tracks', 'photos'].map(store => app.storage.removeByPrefix(store, `${flight.id}#`)));
 }
 
 export function setRoute(route, activeLeg = 1) {

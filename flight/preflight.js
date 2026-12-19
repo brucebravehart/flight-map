@@ -6,6 +6,7 @@ import { createChart } from './charts.js';
 import { app, events, getAircraft, updateFlight } from './context.js';
 import { formatDuration } from './nav.js';
 import { getGroundChecklists } from './phases.js';
+import { createPapersCard, createPassengersCard } from './papers.js';
 import { createReadyCard } from './prepare.js';
 import { createTasksCard } from './tasks.js';
 import { format, formatNumber, toUnit, unitField, unitOf } from './../units.js';
@@ -16,16 +17,20 @@ export function renderPreflight(root, signal) {
     const balance = h('div');
     const runways = h('div');
 
-    const loading = h('div', { class: 'card', id: 'loading' },
+    const loading = h('div', { class: 'card', id: 'loading' });
+    const renderLoading = () => loading.replaceChildren(
         h('h3', {}, 'Fuel and load'),
         h('div', { class: 'fields' },
             unitField('Fuel on board', 'fuel', flight.fuelOnBoard, v => updateFlight({ fuelOnBoard: v })),
             field('Persons on board', flight.persons, v => updateFlight({ persons: Math.max(1, v || 1) }), { type: 'number', step: 1, min: 1 }),
             (aircraft?.stations || []).map((station, i) => unitField(station.name, 'mass', flight.loads[i],
-                v => updateFlight({ loads: { ...flight.loads, [i]: v } }), { note: station.max ? `, max. ${formatNumber('mass', station.max, { round: Math.floor })}` : '' }))));
+                v => updateFlight({ loads: { ...flight.loads, [i]: v } }), { note: station.max ? `, max. ${formatNumber('mass', station.max, { round: Math.floor })}` : '' }))),
+        ...(flight.expectedFuel != null ? [h('p', { class: 'small secondary-text' }, `Calculated after the leg before: ${format('fuel', flight.expectedFuel)}. Check the tanks.`)] : []));
+    renderLoading();
+    events.addEventListener('loads', renderLoading, { signal });
 
     root.append(
-        createTasksCard('preflight', signal), createReadyCard(signal, true), loading, balance, runways,
+        createTasksCard('preflight', signal), createReadyCard(signal, true), loading, createPassengersCard(signal), balance, runways, createPapersCard(),
         h('div', { class: 'card' },
             h('h3', {}, 'Pilot'),
             h('p', { class: 'secondary-text' }, 'Illness, medication, stress, alcohol, fatigue, eating: is everything fine?'),

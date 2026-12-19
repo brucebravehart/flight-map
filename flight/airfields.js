@@ -74,10 +74,12 @@ export class AirfieldDirectory {
                 const number = parseInt(ident, 10); // "08L", only accurate to a few degrees
                 return number >= 1 && number <= 36 ? number * 10 : null;
             };
+            // Not known for every runway
+            const position = (lng, lat) => (lng && lat ? { lng: Number(lng), lat: Number(lat) } : {});
             records.get(r.airport_ident).runways.push({
                 ends: [
-                    { ident: r.le_ident, heading: heading(r.le_heading_degT, r.le_ident) },
-                    { ident: r.he_ident, heading: heading(r.he_heading_degT, r.he_ident) }
+                    { ident: r.le_ident, heading: heading(r.le_heading_degT, r.le_ident), ...position(r.le_longitude_deg, r.le_latitude_deg) },
+                    { ident: r.he_ident, heading: heading(r.he_heading_degT, r.he_ident), ...position(r.he_longitude_deg, r.he_latitude_deg) }
                 ].filter(end => end.ident),
                 length: Math.round(r.length_ft / FEET), // m
                 width: Math.round(r.width_ft / FEET),

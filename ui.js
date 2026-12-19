@@ -1,5 +1,7 @@
 // Small UI helpers shared by all pages: icons, short messages and confirmations
 
+import { t, translatePage } from './translate.js';
+
 const ICONS = {
     menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
     layers: '<path d="M12 4 3 9l9 5 9-5-9-5zM3 14l9 5 9-5"/>',
@@ -21,6 +23,8 @@ const ICONS = {
     down: '<path d="m6 9 6 6 6-6"/>',
     download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
     units: '<path d="M3 8h18v8H3zM7 8v3M11 8v4M15 8v3M19 8v4"/>',
+    sos: '<circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.500v.1"/>',
+    help: '<circle cx="12" cy="12" r="9"/><path d="M9.500 9.500a2.500 2.500 0 1 1 3.500 2.300c-.7.4-1 .9-1 1.700M12 16.500v.1"/>',
     warning: '<path d="M12 4 2.500 20h19zM12 10v5M12 17.500v.1"/>'
 };
 
@@ -30,6 +34,7 @@ export function icon(name) {
     return template.content.firstChild;
 }
 
+translatePage();
 // <button data-icon="menu">Menu</button> gets its icon in front of the text
 document.querySelectorAll('[data-icon]').forEach(element => element.prepend(icon(element.dataset.icon)));
 
@@ -41,8 +46,8 @@ export function button(label, { className = '', iconName, iconOnly = false, onCl
     element.type = 'button';
     element.className = `btn ${className}${iconOnly ? ' icon-only' : ''}`;
     if (iconName) element.append(icon(iconName));
-    if (iconOnly) element.setAttribute('aria-label', label);
-    else element.append(label);
+    if (iconOnly) element.setAttribute('aria-label', t(label));
+    else element.append(t(label));
     if (onClick) element.addEventListener('click', onClick);
     return element;
 }
@@ -60,7 +65,7 @@ export function h(tag, props = {}, ...children) {
         else if (name in element && name !== 'list') element[name] = value;
         else element.setAttribute(name, value);
     }
-    element.append(...children.flat(Infinity).filter(child => child !== null && child !== undefined && child !== false));
+    element.append(...children.flat(Infinity).filter(child => child !== null && child !== undefined && child !== false).map(t));
     return element;
 }
 
@@ -178,7 +183,7 @@ export function toast(message, { type = 'info', action, duration = type === 'err
     const element = document.createElement('div');
     element.className = `toast ${type}`;
     const text = document.createElement('span');
-    text.textContent = message;
+    text.textContent = t(message);
     element.append(text);
     const close = () => element.remove();
     if (action) {
@@ -196,9 +201,9 @@ export function confirmDialog({ title, text, confirm, cancel = 'Cancel', danger 
         const dialog = document.createElement('dialog');
         dialog.className = 'confirm';
         const heading = document.createElement('h2');
-        heading.textContent = title;
+        heading.textContent = t(title);
         const paragraph = document.createElement('p');
-        paragraph.textContent = text;
+        paragraph.textContent = t(text);
         const buttons = document.createElement('div');
         buttons.className = 'button-row';
         buttons.append(

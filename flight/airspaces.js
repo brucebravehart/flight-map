@@ -108,7 +108,7 @@ function parseOpenAirPosition(text) {
     };
 }
 
-function parseLimit(text) {
+export function parseLimit(text) {
     const t = text.toUpperCase();
     if (/^(GND|SFC|0$)/.test(t)) return { value: 0, unit: 'AGL' };
     if (/UNL/.test(t)) return { value: 999, unit: 'FL' };
@@ -136,11 +136,13 @@ export function isInAirspace(space, position, altitude, conditions = {}) {
 
 /**
  * @param {Array} samples - { lng, lat, altitude, ground } along the way
+ * @param {number} time - Areas of NOTAM and the DABS only count while they are active
  * @returns {Array} { space, sample } for the first sample in every airspace that is touched
  */
-export function findCrossings(spaces, samples, qnh) {
+export function findCrossings(spaces, samples, qnh, time = Date.now()) {
     const way = getBounds(samples.map(s => [s.lng, s.lat]));
     return spaces.flatMap((space) => {
+        if (!isActive(space, time)) return [];
         // Most airspaces are far away, comparing the bounds is enough for them
         if (!bounds.has(space)) bounds.set(space, getBounds(space.polygons.flat()));
         const box = bounds.get(space);
@@ -149,6 +151,8 @@ export function findCrossings(spaces, samples, qnh) {
         return sample ? [{ space, sample }] : [];
     }).sort((a, b) => a.sample.d - b.sample.d);
 }
+
+export const isActive = ({ from, to }, time) => !(from && Date.parse(from) > time) && !(to && Date.parse(to) < time);
 
 const bounds = new WeakMap(); // Airspace -> [west, south, east, north]
 

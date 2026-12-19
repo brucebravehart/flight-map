@@ -2,6 +2,8 @@
 
 import { COLORS, createAircraftPicture, getLook } from './../../aircraftPicture.js';
 import { button, field, h, selectField, setFieldError } from './../../ui.js';
+import { options } from './../../options.js';
+import { createScanner } from './scan.js';
 import { createUnitsForm, getAircraftUnits, onUnitsChange, unitField, useAircraftUnits } from './../../units.js';
 
 // General reminders only, the lists of the AFM have to replace them
@@ -18,6 +20,8 @@ export function createAircraft() {
     const station = (name) => ({ name, arm: null, max: null });
     return {
         id: `aircraft-${Date.now()}`, registration: '', type: '', engine: 'SE', equipment: 'VY/S', tas: null, fuelFlow: null, usableFuel: null,
+        powerSettings: [], climbRate: null, climbSpeed: null, climbFlow: null, descentRate: null, glideRatio: null, glideSpeed: null,
+        hourPrice: null, priceBasis: 'block', maintenance: {},
         taxiFuel: null, fuelReminder: 30, fuelDensity: 0.72, fuelArm: null, emptyMass: null, emptyArm: null, mtom: null,
         stations: [station('Front seats'), station('Rear seats'), station('Baggage')],
         envelope: [], takeoffDistance: null, landingDistance: null, checklists: structuredClone(DEFAULT_CHECKLISTS), defects: [],
@@ -35,6 +39,8 @@ const isEmptyStation = (station) => !station.name && station.arm === null && sta
 export function createAircraftForm(original, { isShort = false } = {}) {
     const a = structuredClone(original);
     a.look ||= {};
+    a.powerSettings ||= [];
+    a.maintenance ||= {};
     const root = h('div', { class: 'aircraft-form' });
     const listener = new AbortController();
     let checks = []; // [field, function that returns what is wrong with it]
@@ -45,7 +51,7 @@ export function createAircraftForm(original, { isShort = false } = {}) {
             checks.push([element, getMessage]);
             return element;
         };
-        const number = (label, key, unit, options) => field(label, a[key], (v) => { a[key] = v; }, { type: 'number', unit, ...options });
+        const number = (label, key, unit, settings) => field(label, a[key], (v) => { a[key] = v; }, { type: 'number', unit, ...settings });
         const measure = (label, key, quantity, options) => unitField(label, quantity, a[key], (v) => { a[key] = v; }, options);
         const text = (label, key, options) => field(label, a[key], (v) => { a[key] = v.trim(); showPicture(); }, options);
         const picture = h('div');
@@ -68,9 +74,21 @@ export function createAircraftForm(original, { isShort = false } = {}) {
                 createUnitsForm({ isAircraft: true, note: 'Choose them first, then enter the numbers as they are printed. Numbers already entered are converted.' })),
             h('section', { class: 'card' }, h('h2', {}, 'Cruise and fuel'), h('div', { class: 'fields' },
                 measure('Cruise speed, true', 'tas', 'speed'), measure('Fuel flow', 'fuelFlow', 'flow'), measure('Usable fuel', 'usableFuel', 'fuel'),
-                measure('Taxi and climb fuel', 'taxiFuel', 'fuel'), number('Remind to check fuel every', 'fuelReminder', 'min'))),
+                measure('Taxi and climb fuel', 'taxiFuel', 'fuel'), number('Remind to check fuel every', 'fuelReminder', 'min')),
+                !isShort && h('h3', {}, 'Power settings'),
+                !isShort && h('p', { class: 'secondary-text' }, 'From the performance table, at two or more altitudes. They replace the two fixed values above.'),
+                !isShort && createRows(a.powerSettings, () => ({ altitude: null, tas: null, flow: null }), 'Add power setting', 'entry', row => [
+                    check(unitField('Altitude', 'altitude', row.altitude, (v) => { row.altitude = v; }), () => row.altitude === null && Boolean(row.tas || row.flow) && 'Enter the altitude'),
+                    check(unitField('True airspeed', 'speed', row.tas, (v) => { row.tas = v; }), () => !row.tas && row.altitude !== null && 'Enter the speed'),
+                    check(unitField('Fuel flow', 'flow', row.flow, (v) => { row.flow = v; }), () => !row.flow && row.altitude !== null && 'Enter the fuel flow')])),
+            !isShort && h('section', { class: 'card' }, h('h2', {}, 'Climb, descent and gliding'),
+                h('p', { class: 'secondary-text' }, 'Average values up to your usual altitude. Without them climb and descent are left out, and there is no glide range on the map.'),
+                h('div', { class: 'fields' },
+                    number('Rate of climb', 'climbRate', 'ft/min'), measure('Climb speed', 'climbSpeed', 'speed'), measure('Fuel flow in the climb', 'climbFlow', 'flow'),
+                    number('Rate of descent', 'descentRate', 'ft/min'), number('Glide ratio, 1 to', 'glideRatio', ''), measure('Best glide speed', 'glideSpeed', 'speed'))),
             h('section', { class: 'card' }, h('h2', {}, 'Mass and balance'),
                 h('p', { class: 'secondary-text' }, 'From the current weighing report. All arms from the same reference point.'),
+                !isShort && createScanner((key, value) => { a[key] = value; redraw(); }),
                 h('div', { class: 'fields' },
                     measure('Empty mass', 'emptyMass', 'mass'), measure('Arm of the empty aircraft', 'emptyArm', 'arm', { min: undefined }), measure('Maximum take-off mass', 'mtom', 'mass'),
                     measure('Arm of the fuel', 'fuelArm', 'arm', { min: undefined }), measure('Density of the fuel', 'fuelDensity', 'density')),
@@ -88,6 +106,14 @@ export function createAircraftForm(original, { isShort = false } = {}) {
             h('section', { class: 'card' }, h('h2', {}, 'Take-off and landing'),
                 h('p', { class: 'secondary-text' }, 'AFM distances over the 50 ft obstacle: maximum mass, sea level, 15 °C, no wind, hard dry runway.'),
                 h('div', { class: 'fields' }, measure('Take-off distance', 'takeoffDistance', 'length'), measure('Landing distance', 'landingDistance', 'length'))),
+            !isShort && h('section', { class: 'card' }, h('h2', {}, 'Maintenance and insurance'),
+                h('p', { class: 'secondary-text' }, 'You are reminded before a flight. The hours count up with every flight that is saved to the logbook.'),
+                h('div', { class: 'fields' },
+                    [['Insurance valid until', 'insurance'], ['ARC valid until', 'arc'], ['Annual check due on', 'annual']].map(([label, key]) => field(label, a.maintenance[key], (v) => { a.maintenance[key] = v || null; }, { type: 'date' })),
+                    [['Hours of the aircraft', 'hours'], ['Next check at', 'nextCheck']].map(([label, key]) => field(label, a.maintenance[key] ?? null, (v) => { a.maintenance[key] = v; }, { type: 'number', unit: 'h' })))),
+            !isShort && h('section', { class: 'card' }, h('h2', {}, 'Price'),
+                h('div', { class: 'fields' }, number('Price per hour', 'hourPrice', options.currency),
+                    selectField('Counted by', a.priceBasis || 'block', [['block', 'Block time'], ['air', 'Time in the air']], (v) => { a.priceBasis = v; }))),
             h('section', { class: 'card' }, h('h2', {}, 'Drawing'),
                 h('p', { class: 'secondary-text' }, 'Comes from the ICAO type. Correct it if it doesn\'t fit.'),
                 h('div', { class: 'fields' },
@@ -112,12 +138,13 @@ export function createAircraftForm(original, { isShort = false } = {}) {
 
     // The form shows the units of this aircraft
     useAircraftUnits(a, (units) => { a.units = units; });
-    render();
-    onUnitsChange(() => {
+    const redraw = () => {
         const { scrollX, scrollY } = window;
         render();
         window.scrollTo(scrollX, scrollY);
-    }, { signal: listener.signal });
+    };
+    render();
+    onUnitsChange(redraw, { signal: listener.signal });
 
     return {
         root,
@@ -137,6 +164,7 @@ export function createAircraftForm(original, { isShort = false } = {}) {
                 record: {
                     ...a,
                     units: getAircraftUnits(),
+                    powerSettings: a.powerSettings.filter(row => row.altitude !== null),
                     stations: a.stations.filter(station => !isEmptyStation(station)),
                     envelope: a.envelope.filter(corner => corner.some(v => v !== null))
                 }

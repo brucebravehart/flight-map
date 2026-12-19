@@ -92,6 +92,9 @@ function suggestFrequencies(airfield, kinds, hasFallback = true) {
     return (found.length || !hasFallback ? found : all.slice(0, 1)).map(f => ({ name: `${airfield.ident} ${nameFrequency(f)}`, mhz: f.mhz }));
 }
 
+// Who to call at an airfield
+export const getContact = (airfield) => suggestFrequencies(airfield, CONTACT)[0] || null;
+
 // Flight information, and the towers close to the route. They own the control zones.
 let along = { key: null, frequencies: [] };
 function suggestAlongRoute(flight) {
@@ -109,7 +112,7 @@ function suggestAlongRoute(flight) {
     return along.frequencies;
 }
 
-function suggestCharts(waypoint) {
+export function suggestCharts(waypoint) {
     return (app.map?.charts || []).filter(({ title, config }) => {
         if (title.toUpperCase().includes(waypoint.name)) return true;
         try {

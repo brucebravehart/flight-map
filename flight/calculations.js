@@ -6,10 +6,25 @@ import { longestRunway } from './airfields.js';
 import {
     bearing, densityAltitude, distance, formatClock, formatIcaoPosition, isInside, isNight, isaTemperature, normalize, sunTimes, windTriangle
 } from './nav.js';
+import { getClimb, getCruise } from './performance.js';
 import { describeWeatherIssues } from './weather.js';
 import { format } from './../units.js';
 
 const DAY = 86400000;
+const SOON = 30; // Days before a date of the aircraft runs out
+
+// Dates and hours of the aircraft: [text, isSerious]
+export function findMaintenance(aircraft, day) {
+    const { maintenance = {} } = aircraft || {};
+    const dates = [['insurance', 'Insurance'], ['annual', 'Annual check'], ['arc', 'ARC']].flatMap(([key, name]) => {
+        if (!maintenance[key]) return [];
+        const left = (Date.parse(maintenance[key]) + DAY - day) / DAY;
+        return left <= 0 ? [[`${name} of the aircraft expired on ${maintenance[key]}`, true]] : left < SOON ? [[`${name} of the aircraft expires on ${maintenance[key]}`, false]] : [];
+    });
+    const { hours, nextCheck } = maintenance;
+    const left = hours != null && nextCheck != null ? nextCheck - hours : null;
+    return [...dates, ...(left === null || left > 5 ? [] : left <= 0 ? [['The next check of the aircraft is overdue', true]] : [[`Next check of the aircraft in ${left.toFixed(1)} hours`, false]])];
+}
 const CONTINGENCY = 0.05;
 
 // Terrain belongs to a certain route
@@ -20,8 +35,7 @@ export const getWindKey = (f) => JSON.stringify([f.route.map(w => [w.lng, w.lat]
 
 export function computePlan(flight = app.flight) {
     const aircraft = getAircraft(flight);
-    const tas = aircraft?.tas || null;
-    const flow = aircraft?.fuelFlow || null;
+    const { tas, flow } = getCruise(aircraft, flight.altitude);
     const hasForecast = flight.legWinds?.key === getWindKey(flight);
     let elapsed = 0;
 
@@ -36,19 +50,33 @@ export function computePlan(flight = app.flight) {
             leg.magneticHeading = normalize(solution.heading - flight.variation);
             leg.groundSpeed = solution.groundSpeed;
             leg.minutes = isLocal ? flight.localMinutes : (leg.distance / solution.groundSpeed) * 60;
-            elapsed += leg.minutes;
-            leg.eta = new Date(Date.parse(flight.offBlock) + elapsed * 60000);
         }
         return leg;
     });
     const isComplete = legs.length > 0 && legs.every(leg => leg.minutes);
+    const total = legs.reduce((sum, leg) => sum + leg.distance, 0);
+    const elevation = (waypoint) => getField(waypoint)?.elevation ?? null;
+    const climb = isComplete && total > 1 ? getClimb(aircraft, flight.altitude, { from: elevation(flight.route[0]), to: elevation(flight.route.at(-1)) }, legs.at(-1).groundSpeed, total) : null;
+    // The climb is slower than the cruise. The difference is added where it happens.
+    let climbLeft = climb?.distance || 0;
+    for (const leg of legs) {
+        if (!leg.groundSpeed) continue;
+        if (climbLeft > 0) {
+            const part = Math.min(climbLeft, leg.distance);
+            leg.minutes += Math.max(0, climb.minutes * (part / climb.distance) - (part / tas) * 60);
+            climbLeft -= part;
+        }
+        elapsed += leg.minutes;
+        leg.eta = new Date(Date.parse(flight.offBlock) + elapsed * 60000);
+    }
     const minutes = isComplete ? elapsed : null;
     const destination = flight.route.at(-1);
     const arrival = isComplete ? legs.at(-1).eta : null;
 
     let fuel = null;
     if (isComplete && flow) {
-        const trip = (minutes / 60) * flow;
+        const climbFuel = climb ? (climb.minutes / 60) * Math.max(0, (climb.flow || flow) - flow) : 0;
+        const trip = (minutes / 60) * flow + climbFuel;
         const reserveMinutes = isNight(arrival, destination) ? 45 : 30;
         fuel = {
             taxi: aircraft.taxiFuel || 0,
@@ -56,7 +84,7 @@ export function computePlan(flight = app.flight) {
             contingency: trip * CONTINGENCY,
             alternate: flight.alternate ? (distance(destination, flight.alternate) / tas) * flow : 0,
             reserve: (reserveMinutes / 60) * flow,
-            reserveMinutes
+            reserveMinutes, flow
         };
         fuel.required = fuel.taxi + fuel.trip + fuel.contingency + fuel.alternate + fuel.reserve;
         if (flight.fuelOnBoard) {
@@ -66,8 +94,8 @@ export function computePlan(flight = app.flight) {
         }
     }
     return {
-        legs, minutes, arrival, fuel,
-        distance: legs.reduce((sum, leg) => sum + leg.distance, 0),
+        legs, minutes, arrival, fuel, climb,
+        distance: total,
         hasWind: legs.length > 0 && legs.every(leg => leg.wind)
     };
 }
@@ -151,7 +179,7 @@ export function findOpenPoints(flight = app.flight) {
 
     if (flight.route.length < 2) task('plan', 'Plan the route');
     if (!aircraft) task('plan', 'Choose an aircraft');
-    else if (!aircraft.tas) task('plan', 'Enter the cruise speed of the aircraft');
+    else if (!getCruise(aircraft, flight.altitude).tas) task('plan', 'Enter the cruise speed of the aircraft');
     else if (!plan.minutes && flight.route.length > 1) task('plan', plan.legs.some(l => l.distance < 0.1) ? 'Enter the time in the air' : 'The wind is too strong to fly this route');
     if (flight.route.length > 1 && flight.checks.phases !== getRouteKey(flight)) task('plan', 'Check the flight phases');
     if (Date.parse(flight.offBlock) < Date.now() - 3600000) task('plan', 'The off-block time has passed');
@@ -199,6 +227,7 @@ export function findOpenPoints(flight = app.flight) {
             add('preflight', `${r.field.ident}: runway may be too short (${format('length', r.needed, { round: Math.ceil })} needed, ${format('length', r.runway.length, { round: Math.floor })} available)`, true);
         }
     }
+    for (const [text, isSerious] of findMaintenance(aircraft, day)) add('preflight', text, isSerious);
     for (const defect of (aircraft?.defects || []).filter(d => !d.resolved)) add('preflight', `Open defect: ${defect.text}`, true);
     for (const [key, name] of [['ratingValid', 'Class rating'], ['medicalValid', 'Medical']]) {
         if (!pilot[key]) add('preflight', `${name}: expiry date not entered`);
@@ -213,7 +242,7 @@ export function findOpenPoints(flight = app.flight) {
 export const OFFICIAL_CHECKS = [
     { id: 'notam', name: 'NOTAM', url: 'https://notams.aim.faa.gov/notamSearch' },
     { id: 'dabs', name: 'DABS', url: 'https://www.skybriefing.com/o/dabs?today', label: 'Open today\'s' },
-    { id: 'weather', name: 'Aviation weather (TAF, GAFOR, SIGMET)' },
+    { id: 'weather', name: 'Aviation weather (GAFOR, SIGMET)' },
     { id: 'airfields', name: 'Airfield information (AIP, opening hours, PPR)' }
 ];
 
@@ -241,7 +270,7 @@ export function buildFlightPlanText(flight = app.flight) {
         `(FPL-${aircraft.registration.replace(/[^A-Za-z0-9]/g, '').toUpperCase()}-VG`,
         `-${aircraft.type || 'ZZZZ'}/L-${aircraft.equipment || 'VY/S'}`,
         `-${departure}${time(flight.offBlock)}`,
-        `-N${String(Math.round(aircraft.tas)).padStart(4, '0')}VFR ${via ? `${via} DCT` : 'DCT'}`,
+        `-N${String(Math.round(getCruise(aircraft, flight.altitude).tas)).padStart(4, '0')}VFR ${via ? `${via} DCT` : 'DCT'}`,
         `-${destination}${hours(plan.minutes)}${alternate}`,
         `-DOF/${date}${extra.length ? ` ${extra.join(' ')}` : ''}`,
         `-${plan.fuel?.endurance ? `E/${hours(plan.fuel.endurance)} ` : ''}P/${String(flight.persons).padStart(3, '0')}${getPilot().name ? ` C/${getPilot().name.toUpperCase()}` : ''})`

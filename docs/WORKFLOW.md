@@ -36,6 +36,9 @@ The installed app starts with a guided setup through these steps. Each one can b
 | Store the pilot: name, class rating and medical expiry | App |
 | Load the airfield database (airfields, runways, frequencies, navaids) | App |
 | Load airspaces (Swiss control zones and areas, or an OpenAir file) | App |
+| Load restricted areas, neighbouring countries and reporting points | App |
+| Set personal minimums, language, spoken warnings and colors | App |
+| Store power settings, climb, glide ratio, maintenance dates and price of the aircraft | App |
 | Choose the home airfield and store the maps around it | App |
 | Add approach charts as PDF and place them on the map | App |
 | Back up and restore everything | App |
@@ -47,13 +50,15 @@ The installed app starts with a guided setup through these steps. Each one can b
 | Choose date, off-block time and aircraft | App |
 | Choose departure, destination and alternate | App |
 | Draw the route on the chart (official Swiss ICAO chart, glider chart or base map) | App |
-| Choose the cruising altitude | App |
+| Choose the cruising altitude, compared by wind, time and fuel | App |
+| Reuse, reverse, import or share a route | App |
 | Check terrain clearance along the route | App |
 | Check which airspaces the route crosses | App |
 | Get the wind and calculate heading, ground speed and time for every leg | App |
 | Calculate fuel: taxi, trip, contingency, alternate, final reserve | App |
 | Print the operational flight plan | App |
-| Check opening hours, PPR, customs, fuel and fees at the airfields | Link |
+| Check opening hours, PPR, customs, fuel and fees at the airfields | Link, own notes are kept for each airfield |
+| Try the flight in the simulator | App |
 
 ## 2. Brief
 
@@ -61,26 +66,28 @@ The installed app starts with a guided setup through these steps. Each one can b
 | --- | --- |
 | METAR of departure, destination and alternate | App |
 | Forecast along the route at the planned time: cloud, visibility, freezing level, gusts, rain | App |
-| TAF, GAFOR, SIGMET, low-level charts | Link |
-| NOTAM and DABS | Link |
+| TAF, foehn, own minimums, best departure time | App |
+| GAFOR, SIGMET, low-level charts | Link |
+| NOTAM and DABS | Link. Pasted NOTAM and the DABS PDF are shown on the map and along the route |
+| Rain radar, satellite picture, webcams | App |
 | Daylight: sunset and end of civil twilight at the destination | App |
 | Wind components on every runway | App |
 | Aerodrome information and frequencies | App |
 | Fill in the ICAO flight plan | App |
 | File the flight plan | Link |
-| Set a turn-back or diversion point before departure | Open, write it in the notes |
+| Set a turn-back point and time before departure | App |
 
 ## 3. Preflight
 
 | Step | Support |
 | --- | --- |
 | Am I fit and current? (IMSAFE, rating, medical, 3 landings in 90 days) | App |
-| Documents on board, aircraft airworthy, open defects | App |
+| Documents on board, aircraft airworthy, maintenance due, open defects | App |
 | Dip the tanks and compare with the fuel plan | App |
 | Mass and balance for take-off and landing | App |
 | Density altitude, take-off and landing distance | App |
 | Outside check and other checklists | App |
-| Passenger briefing | App |
+| Passenger briefing, with a card to show | App |
 | Go or no-go summary | App |
 | Load maps, terrain, charts and weather for the flight | App, by itself |
 
@@ -94,12 +101,14 @@ The installed app starts with a guided setup through these steps. Each one can b
 | Compare the arrival time with the plan | App |
 | Checklists for each stage | App |
 | Frequencies of the airfields along the route | App |
-| Airspace ahead, terrain ahead | App |
+| Airspace, terrain, obstacle ahead, wrong or short runway, also spoken | App |
+| Emergency: position to read out, frequencies, nearest airfields, checklist | App |
+| Radio calls, traffic circuit, glide range, turn-back reminder | App |
 | Remind to check fuel and switch tanks | App |
 | Write down clearances, typed or by hand with a pen or finger | App |
 | Approach chart on the map | App |
 | Divert: nearest airfields and direct-to | App |
-| See other traffic | Open |
+| See other traffic | App, only gliders and light aircraft, and only with internet |
 | Close the flight plan | App reminds you |
 
 ## 5. Log
@@ -112,7 +121,9 @@ The installed app starts with a guided setup through these steps. Each one can b
 | Note what went well and what to do better | App |
 | Record defects, so they show up before the next flight | App |
 | Logbook entry with the columns of FCL.050 | App |
-| Totals and recency | App |
+| Totals, recency, revalidation and statistics | App |
+| Rate the approach, add photos, split the cost | App |
+| Import an older logbook, print it | App |
 | Export the track (GPX) and the logbook (CSV) | App |
 
 ## How the app follows this workflow
@@ -181,7 +192,8 @@ off. The pilot can choose another phase by hand, it stays until the next one beg
 
 1. **At home:** tap Plan, New flight. Put the route together on the map, then choose the aircraft
    and the alternate and check the phases.
-2. **Before leaving:** read the weather in Brief, open the NOTAM and DABS and tick them off.
+2. **Before leaving:** read the weather in Brief, open the NOTAM and DABS, add them to the map if you like, and tick
+   them off.
 3. **At the aircraft:** in Preflight, enter fuel and load and do the checklists. Maps and terrain load by themselves,
    so open it once with a good connection.
 4. **In the air:** tap Start flight. The app records, follows the phases and warns.
@@ -191,14 +203,14 @@ off. The pilot can choose another phase by hand, it stays until the next one beg
 
 | Function | Why it is not in the app |
 | --- | --- |
-| NOTAM and DABS inside the app | No free source that a web app may read. Would need a contract and a server. |
-| TAF, GAFOR, SIGMET inside the app | The free sources block web apps. A small server could pass them on. |
+| Loading NOTAM and DABS automatically | The official pages don't let other websites read them. Paste the NOTAM, open the DABS PDF. |
+| GAFOR and SIGMET inside the app | The free sources block web apps. A small server could pass them on. |
 | Filing flight plans | Needs an account and an agreement with skyguide or another provider. |
-| Traffic (ADS-B, FLARM) | Receivers send over local network protocols that a web app cannot receive. Internet sources are delayed. |
-| Airspaces outside Switzerland, restricted and danger areas, class C above FL 100/130 | Not loaded and not part of the warnings. Files in the OpenAir format can be imported. Switzerland's are printed on the ICAO chart. |
-| Counting touch-and-goes | The detection needs a stop below 30 kt. The number of landings can be corrected in Log. |
-| Turn-back point as a warning | Not built yet. |
-| Weather radar and satellite | Needs a licensed source. |
+| Complete traffic (ADS-B, FLARM) | Receivers send over local network protocols that a web app cannot receive. The internet source only has gliders and light aircraft, with a delay. |
+| Class C above FL 100/130 | Not part of the warnings. It is printed on the ICAO chart. |
+| Obstacles below 60 m or outside Switzerland | The low ones would make the file too large for a tablet, others have no common free source. |
+| Counting touch-and-goes | The detection needs a stop below 30 kt. The number of landings can be corrected in Debrief. |
 | AIP approach charts without importing PDFs | Needs a licence from the publishers. |
-| Synchronisation between devices | Needs a server with accounts. Backup files are the replacement. |
+| Synchronisation between devices | Needs a server with accounts. Sending a backup is the replacement. |
 | Recording while the app is in the background | Web apps are paused by iOS. The screen has to stay on. |
+| Voice control | Doesn't work in installed web apps on the iPad. |

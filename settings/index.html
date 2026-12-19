@@ -9,7 +9,8 @@
     <link rel="stylesheet" href="../theme.css">
     <style>
         .card > h2 { margin-bottom: 8px; }
-        #data > * + * { margin-top: 8px; }
+        #data > * + *, #display > * + *, #minimums > * + * { margin-top: 8px; }
+        h3 { margin-top: 16px; }
         #backup .button-row,
         #units .stack > * + * { margin-top: 12px; }
     </style>
@@ -49,6 +50,16 @@
         <section class="card">
             <h2>Pilot</h2>
             <div id="pilot"></div>
+        </section>
+
+        <section class="card">
+            <h2>Personal minimums</h2>
+            <div id="minimums"></div>
+        </section>
+
+        <section class="card">
+            <h2>Display and voice</h2>
+            <div id="display"></div>
         </section>
 
         <section class="card">

@@ -1,5 +1,6 @@
 import { getChartCorners } from './chartGeometry.js';
 import { fillTemplate, getOfficialUrl, OFFICIAL_CHARTS } from './flight/tiles.js';
+import { loadPdfJs } from './pdf.js';
 import { chartTitle, collapseMapCredits } from './ui.js';
 
 const CAMERA_KEY = 'flighttrack_camera';
@@ -7,12 +8,18 @@ const LAYERS_KEY = 'flighttrack_layers';
 const FOLLOW_ZOOM = 11;
 const FOLLOW_DRIFT = 30; // px the aircraft may be away from the center before the map moves along
 const CHART_AREA = { west: 6.55, south: 45.7, east: 10.55, north: 47.85 }; // Here the ICAO chart has no gaps
-const PDF_JS = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
 const ICON_SIZE = 48;
 const ACCURACY_ID = 'aircraft-accuracy';
 const AIRSPACE_ID = 'airspaces'; // The lowest layer of the flight data, PDF charts go below it
 const EMPTY = { type: 'FeatureCollection', features: [] };
 const FONT = ['Noto Sans Bold'];
+const AIRPORT_ZOOM = 13; // From here on the base map with its runways and taxiways is better than the enlarged chart
+// What can be switched under Layers, and the map layers that belong to it
+const EXTRA_LAYERS = {
+    airspaces: [AIRSPACE_ID, 'airspace-lines'], airfields: ['airfields', 'airfield-labels'], points: ['points', 'point-labels'],
+    obstacles: ['obstacle-lines', 'obstacle-points', 'obstacle-labels'], webcams: ['webcams'], glide: ['glide', 'glide-line']
+};
+const REMEMBERED = { airspaces: true, airfields: true, points: false, obstacles: false, webcams: false, glide: true };
 
 function load(key, fallback) {
     try {
@@ -33,7 +40,7 @@ function save(key, value) {
 export class MapManager {
     /**
      * @param {object} events - onFollowChange(following), onChartsChange(), onChartError(title), onMapStatus('ready'|'failed'),
-     *   onMapClick(position, airfieldId|null)
+     *   onMapClick(position, airfieldId|null, { pointId, webcamId })
      * @param {string|null} chartToShow - configId of a chart to open the map at, instead of the own position
      */
     constructor(containerId, storage, events, chartToShow = null) {
@@ -42,8 +49,8 @@ export class MapManager {
         this.events = events;
         this.layers = load(LAYERS_KEY, { opacity: 0.7, extras: {} });
         // The normal map has no charts on it. They are switched on by hand or by the phase of the flight, and never remembered.
-        const { airspaces = true, airfields = true } = this.layers.extras;
-        this.extras = { icao: false, glider: false, airspaces, airfields };
+        this.extras = { icao: false, glider: false };
+        for (const [name, isOn] of Object.entries(REMEMBERED)) this.extras[name] = this.layers.extras[name] ?? isOn;
         this.visibleCharts = new Set(chartToShow ? [chartToShow] : []);
         this.data = {}; // Latest data of the flight layers, also before the map is ready
         this.charts = [];
@@ -102,7 +109,9 @@ export class MapManager {
                 return Math.hypot(p.x - x, p.y - y);
             };
             const field = found.sort((a, b) => offset(a) - offset(b))[0];
-            events.onMapClick({ lng: lngLat.lng, lat: lngLat.lat }, field?.properties.id ?? null);
+            const find = (name) => (this.extras[name] && this.map.getLayer(name)
+                ? this.map.queryRenderedFeatures([[x - r, y - r], [x + r, y + r]], { layers: [name] }).sort((a, b) => offset(a) - offset(b))[0]?.properties.id : undefined);
+            events.onMapClick({ lng: lngLat.lng, lat: lngLat.lat }, field?.properties.id ?? null, field ? {} : { pointId: find('points'), webcamId: find('webcams') });
         });
         this.map.on('dragstart', ({ originalEvent }) => {
             // Zooming with two fingers keeps following
@@ -121,7 +130,8 @@ export class MapManager {
     // --- Base map ---
 
     _isBaseCovered() {
-        if (!this.extras.icao || this.hasChartGaps || this.map.getZoom() < 7) return false;
+        const zoom = this.map.getZoom();
+        if (!this.extras.icao || this.hasChartGaps || this.is3d || zoom < 7 || zoom > AIRPORT_ZOOM - 0.3) return false;
         const view = this.map.getBounds();
         return view.getWest() > CHART_AREA.west && view.getEast() < CHART_AREA.east &&
             view.getSouth() > CHART_AREA.south && view.getNorth() < CHART_AREA.north;
@@ -164,7 +174,7 @@ export class MapManager {
     }
 
     _follow() {
-        if (!this.following || !this.aircraft) return;
+        if (!this.following || !this.aircraft || this.is3d) return;
         const center = [this.aircraft.lng, this.aircraft.lat];
         if (!this.hasCentered) {
             const zoom = this.map.getZoom();
@@ -225,13 +235,13 @@ export class MapManager {
                 type: 'raster', tiles: [getOfficialUrl(layer)], tileSize: 256, minzoom: 7, maxzoom: 12,
                 bounds: [5.8, 45.7, 10.6, 47.95], attribution: 'Chart © FOCA, swisstopo'
             });
-            map.addLayer({ id: name, type: 'raster', source: name, minzoom: 7, layout: visibility(name), paint: { 'raster-fade-duration': 0 } });
+            map.addLayer({ id: name, type: 'raster', source: name, minzoom: 7, maxzoom: AIRPORT_ZOOM, layout: visibility(name), paint: { 'raster-fade-duration': 0 } });
         }
-        for (const name of [AIRSPACE_ID, 'airfields', 'route', 'track', 'selection']) {
+        for (const name of [AIRSPACE_ID, 'airfields', 'route', 'track', 'selection', 'points', 'obstacles', 'webcams', 'glide', 'circuit', 'marks', 'traffic', 'photos']) {
             map.addSource(name, { type: 'geojson', data: this.data[name] || EMPTY });
         }
 
-        const airspaceColor = ['match', ['get', 'type'], 'CTR', '#c93a2e', 'TMA', '#1466c9', '#8a3fa0'];
+        const airspaceColor = ['match', ['get', 'type'], 'CTR', '#c93a2e', 'TMA', '#1466c9', ['R', 'P'], '#b3261e', 'Q', '#b35c00', 'NOTAM', '#d0007f', '#8a3fa0'];
         const airspace = { source: AIRSPACE_ID, minzoom: 6, layout: visibility('airspaces') };
         map.addLayer({ ...airspace, id: AIRSPACE_ID, type: 'fill', paint: { 'fill-color': airspaceColor, 'fill-opacity': 0.05 } });
         map.addLayer({ ...airspace, id: 'airspace-lines', type: 'line', paint: { 'line-color': airspaceColor, 'line-width': 1.5 } });
@@ -249,6 +259,12 @@ export class MapManager {
         const routeColor = ['case', isActive, '#c2187a', '#1466c9'];
         const routeLine = { type: 'line', source: 'route', filter: ['==', ['geometry-type'], 'LineString'], layout: round };
         const routePoint = { source: 'route', filter: ['==', ['geometry-type'], 'Point'] };
+        const extra = (name) => ({ source: name, layout: visibility(name) });
+        map.addLayer({ ...extra('glide'), id: 'glide', type: 'fill', paint: { 'fill-color': '#0c8a4a', 'fill-opacity': 0.08 } });
+        map.addLayer({ ...extra('glide'), id: 'glide-line', type: 'line', paint: { 'line-color': '#0c8a4a', 'line-width': 3, 'line-dasharray': [2, 1.5] } });
+        const obstacle = { source: 'obstacles', minzoom: 9, layout: visibility('obstacles') };
+        map.addLayer({ ...obstacle, id: 'obstacle-lines', type: 'line', filter: ['==', ['geometry-type'], 'LineString'], paint: { 'line-color': '#d02818', 'line-width': ['case', ['==', ['get', 'kind'], 'cable'], 3, 2] } });
+        map.addLayer({ ...obstacle, id: 'obstacle-points', type: 'circle', filter: ['==', ['geometry-type'], 'Point'], paint: { 'circle-radius': 4, 'circle-color': '#d02818', 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 1.5 } });
         map.addLayer({ id: 'track', type: 'line', source: 'track', layout: round, paint: { 'line-color': '#0b1015', 'line-width': 3 } });
         map.addLayer({ ...routeLine, id: 'route-casing', paint: { 'line-color': '#ffffff', 'line-width': 7 } });
         map.addLayer({ ...routeLine, id: 'route', paint: { 'line-color': routeColor, 'line-width': 4 } });
@@ -278,6 +294,27 @@ export class MapManager {
             layout: { ...label, 'text-size': 14, 'text-field': ['get', 'name'], 'text-anchor': 'bottom', 'text-offset': [0, -0.8], 'text-allow-overlap': true }
         });
         map.addLayer({
+            ...obstacle, id: 'obstacle-labels', type: 'symbol', minzoom: 11.5, paint: { ...halo, 'text-color': '#a01c10' },
+            layout: { ...obstacle.layout, ...label, 'text-size': 11, 'text-field': ['concat', ['get', 'meters'], ' m'], 'text-anchor': 'top', 'text-offset': [0, 0.5] }
+        });
+        map.addLayer({
+            ...extra('points'), id: 'points', type: 'circle', minzoom: 8,
+            paint: { 'circle-radius': 5, 'circle-color': ['case', ['get', 'isMandatory'], '#0b1015', '#ffffff'], 'circle-stroke-color': '#0b1015', 'circle-stroke-width': 2 }
+        });
+        map.addLayer({ id: 'point-labels', type: 'symbol', source: 'points', minzoom: 9, paint: halo, layout: { ...visibility('points'), ...label, 'text-field': ['get', 'ident'], 'text-anchor': 'left', 'text-offset': [0.7, 0] } });
+        map.addLayer({ ...extra('webcams'), id: 'webcams', type: 'circle', minzoom: 7, paint: { 'circle-radius': 7, 'circle-color': '#6a3fb0', 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2 } });
+        map.addLayer({ id: 'circuit', type: 'line', source: 'circuit', filter: ['==', ['geometry-type'], 'LineString'], layout: round, paint: { 'line-color': '#0c5fa8', 'line-width': 3, 'line-dasharray': [1.5, 1.5] } });
+        map.addLayer({ id: 'circuit-labels', type: 'symbol', source: 'circuit', minzoom: 10, filter: ['==', ['geometry-type'], 'Point'], paint: halo, layout: { ...label, 'text-field': ['get', 'name'] } });
+        map.addLayer({ id: 'marks', type: 'circle', source: 'marks', paint: { 'circle-radius': 4, 'circle-color': '#0b1015', 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2 } });
+        map.addLayer({ id: 'mark-labels', type: 'symbol', source: 'marks', paint: halo, layout: { ...label, 'text-field': ['get', 'name'], 'text-anchor': 'top', 'text-offset': [0, 0.6] } });
+        map.addLayer({ id: 'photos', type: 'circle', source: 'photos', paint: { 'circle-radius': 7, 'circle-color': '#ffb020', 'circle-stroke-color': '#0b1015', 'circle-stroke-width': 2 } });
+        const trafficPaint = { 'text-color': ['case', ['get', 'isClose'], '#c93a2e', '#0b1015'], 'text-halo-color': '#ffffff', 'text-halo-width': 2 };
+        map.addLayer({
+            id: 'traffic', type: 'symbol', source: 'traffic', paint: trafficPaint,
+            layout: { 'text-font': FONT, 'text-size': 24, 'text-field': '\u25b2', 'text-rotate': ['get', 'track'], 'text-rotation-alignment': 'map', 'text-allow-overlap': true, 'text-ignore-placement': true }
+        });
+        map.addLayer({ id: 'traffic-labels', type: 'symbol', source: 'traffic', paint: trafficPaint, layout: { ...label, 'text-field': ['get', 'label'], 'text-anchor': 'top', 'text-offset': [0, 1.1] } });
+        map.addLayer({
             id: 'selection', type: 'circle', source: 'selection',
             paint: { 'circle-radius': 14, 'circle-color': 'transparent', 'circle-stroke-color': '#c2187a', 'circle-stroke-width': 3 }
         });
@@ -293,8 +330,7 @@ export class MapManager {
         this.extras[name] = visible;
         this._saveLayers({ extras: this.extras });
         const show = (id, isShown) => this.map.getLayer(id) && this.map.setLayoutProperty(id, 'visibility', isShown ? 'visible' : 'none');
-        const layers = { airspaces: [AIRSPACE_ID, 'airspace-lines'], airfields: ['airfields', 'airfield-labels'] }[name] || [name];
-        layers.forEach(id => show(id, visible));
+        (EXTRA_LAYERS[name] || [name]).forEach(id => show(id, visible));
         show('airspace-labels', this._showsAirspaceLabels());
         this._updateBase();
     }
@@ -302,6 +338,72 @@ export class MapManager {
     // The ICAO chart already names them
     _showsAirspaceLabels() {
         return this.extras.airspaces && !this.extras.icao;
+    }
+
+    // Rain radar and satellite picture. A new picture has a new address.
+    setRaster(name, url, { maxzoom, opacity, attribution }) {
+        if (!this.isReady) {
+            this.map.once('style.load', () => setTimeout(() => this.setRaster(name, url, { maxzoom, opacity, attribution })));
+            return;
+        }
+        this.removeRaster(name);
+        this.map.addSource(`live-${name}`, { type: 'raster', tiles: [url], tileSize: 256, maxzoom, attribution });
+        this.map.addLayer({ id: `live-${name}`, type: 'raster', source: `live-${name}`, paint: { 'raster-opacity': opacity, 'raster-fade-duration': 0 } }, AIRSPACE_ID);
+    }
+
+    removeRaster(name) {
+        if (this.map.getLayer(`live-${name}`)) this.map.removeLayer(`live-${name}`);
+        if (this.map.getSource(`live-${name}`)) this.map.removeSource(`live-${name}`);
+    }
+
+    setPoints(geoJson) {
+        this._setData('points', geoJson);
+    }
+
+    setObstacles(geoJson) {
+        this._setData('obstacles', geoJson);
+    }
+
+    setWebcams(geoJson) {
+        this._setData('webcams', geoJson);
+    }
+
+    setTraffic(aircraft) {
+        if (!aircraft.length && !this.data.traffic?.features.length) return;
+        this._setData('traffic', aircraft.map(a => toPoint(a, { label: a.label, track: a.track, isClose: Boolean(a.isClose) })));
+    }
+
+    setPhotos(positions) {
+        this._setData('photos', positions.map(p => toPoint(p)));
+    }
+
+    // Ring of [lng, lat], null for none
+    setGlide(ring) {
+        if (!ring && !this.data.glide?.features.length) return;
+        this._setData('glide', ring ? [{ type: 'Feature', geometry: { type: 'Polygon', coordinates: [ring] }, properties: {} }] : []);
+    }
+
+    setCircuit(circuit) {
+        if (!circuit && !this.data.circuit?.features.length) return;
+        this._setData('circuit', circuit ? [{ type: 'Feature', geometry: { type: 'LineString', coordinates: circuit.line }, properties: {} }, ...circuit.labels.map(l => toPoint(l, { name: l.name }))] : []);
+    }
+
+    // Top of climb and top of descent: [{ name, lng, lat }]
+    setMarks(marks) {
+        const key = JSON.stringify(marks);
+        if (key === this.marksKey) return;
+        this.marksKey = key;
+        this._setData('marks', marks.map(p => toPoint(p, { name: p.name })));
+    }
+
+    // In the 3D view the map turns with the aircraft, and the marker would lie on the ground
+    set3d(isOn) {
+        this.is3d = isOn;
+        this.map.getContainer().classList.toggle('view-3d', isOn);
+        this._updateBase();
+        if (isOn) return;
+        this.map.jumpTo({ pitch: 0, bearing: 0, zoom: Math.min(this.map.getZoom(), FOLLOW_ZOOM) });
+        this._follow();
     }
 
     setAirfields(geoJson) {
@@ -352,6 +454,11 @@ export class MapManager {
         if (!hasTrack) this.setReplay(null);
     }
 
+    // Several flights at once
+    setTracks(lines) {
+        this._setData('track', lines.length ? [{ type: 'Feature', geometry: { type: 'MultiLineString', coordinates: lines }, properties: {} }] : []);
+    }
+
     // Position in the debriefing, gray like every position that isn't live
     setReplay(position) {
         if (!position) {
@@ -362,14 +469,14 @@ export class MapManager {
         this.replayMarker.setLngLat([position.lng, position.lat]).setRotation(position.track ?? 0).addTo(this.map);
     }
 
-    showPoints(points) {
+    showPoints(points, maxZoom = 11) {
         if (!points.length) return;
         this._setFollowing(false);
         const bounds = new maplibregl.LngLatBounds();
         points.forEach(p => bounds.extend([p.lng, p.lat]));
         // Below the displays, which are only there in flight
         const top = this.hasDisplays ? Math.min(170, this.map.getContainer().clientHeight * 0.35) : 60;
-        this.map.fitBounds(bounds, { padding: { top, bottom: this.hasDisplays ? 80 : 50, left: 50, right: 50 }, maxZoom: 11, animate: false });
+        this.map.fitBounds(bounds, { padding: { top, bottom: this.hasDisplays ? 80 : 50, left: 50, right: 50 }, maxZoom, animate: false });
     }
 
     // URL functions (z, x, y) for storing tiles ahead
@@ -516,25 +623,6 @@ export class MapManager {
         await this.storage.put('chart_images', record).catch(err => console.warn('The chart image was not stored:', err));
         return record;
     }
-}
-
-let pdfJs = null;
-function loadPdfJs() {
-    pdfJs ??= new Promise((resolve, reject) => {
-        const script = document.createElement('script');
-        script.src = `${PDF_JS}pdf.min.js`;
-        script.crossOrigin = 'anonymous';
-        script.onload = () => {
-            pdfjsLib.GlobalWorkerOptions.workerSrc = `${PDF_JS}pdf.worker.min.js`;
-            resolve();
-        };
-        script.onerror = () => {
-            pdfJs = null;
-            reject(new Error('pdf.js could not be loaded'));
-        };
-        document.head.append(script);
-    });
-    return pdfJs;
 }
 
 function isInChartArea({ x, y, z }) {

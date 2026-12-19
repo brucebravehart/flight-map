@@ -3,15 +3,21 @@
 import { parseOpenAir } from './../flight/airspaces.js';
 import { getPilot, savePilot } from './../flight/context.js';
 import { downloadFlightData } from './../flight/flightData.js';
+import { downloadNeighbours, OFM_SOURCE, OFM_URL } from './../flight/neighbours.js';
+import { speak, unlockSound } from './../flight/speech.js';
+import { options, setOptions } from './../options.js';
 import { StorageManager } from './../storageManager.js';
-import { button, confirmDialog, createProgressBar, downloadFile, field, h, toast } from './../ui.js';
-import { createUnitsForm, getUnits, setUnits } from './../units.js';
+import { button, confirmDialog, createProgressBar, downloadFile, field, h, selectField, toast } from './../ui.js';
+import { createUnitsForm, getUnits, onUnitsChange, setUnits, unitField } from './../units.js';
 
 const $ = (id) => document.getElementById(id);
-const BACKUP_STORES = ['aircraft', 'flights', 'tracks', 'logbook', 'chart_configs', 'ink'];
+const BACKUP_STORES = ['aircraft', 'flights', 'tracks', 'logbook', 'chart_configs', 'ink', 'routes', 'passengers', 'field_notes'];
 const storage = new StorageManager();
 
 renderPilot();
+renderMinimums();
+onUnitsChange(renderMinimums);
+renderDisplay();
 $('reset-btn').addEventListener('click', reset);
 $('units').append(createUnitsForm());
 try {
@@ -32,8 +38,28 @@ function renderPilot() {
         entry('Medical valid until', 'medicalValid', { type: 'date' })));
 }
 
+function renderMinimums() {
+    const { minimums } = options;
+    const set = (key, factor = 1) => (v) => setOptions({ minimums: { ...options.minimums, [key]: v === null ? null : v * factor } });
+    $('minimums').replaceChildren(
+        h('p', { class: 'secondary-text' }, 'Your own limits, stricter than the law. If the weather is worse, you have to accept it on purpose before the flight. Leave empty what you don\'t need.'),
+        h('div', { class: 'fields' },
+            unitField('Wind', 'speed', minimums.wind, set('wind')), unitField('Gusts', 'speed', minimums.gust, set('gust')), unitField('Crosswind', 'speed', minimums.crosswind, set('crosswind')),
+            unitField('Ceiling', 'altitude', minimums.ceiling, set('ceiling')), field('Visibility', minimums.visibility === null ? null : minimums.visibility / 1000, set('visibility', 1000), { type: 'number', unit: 'km' })));
+}
+
+function renderDisplay() {
+    const toggle = (label, key) => h('label', { class: 'check-line' }, h('input', { type: 'checkbox', class: 'switch', checked: options[key], onchange: e => setOptions({ [key]: e.target.checked }) }), h('span', {}, label));
+    $('display').replaceChildren(
+        selectField('Language', options.language, [['en', 'English'], ['de', 'Deutsch'], ['fr', 'Français'], ['it', 'Italiano']], (v) => { setOptions({ language: v }); location.reload(); }),
+        h('p', { class: 'secondary-text small' }, 'Buttons, titles, fields and warnings are translated. Longer explanations are still in English.'),
+        toggle('Spoken warnings', 'voice'), toggle('Night colors', 'night'), toggle('Simple mode', 'simple'),
+        h('div', { class: 'button-row' }, button('Try the voice', { onClick: () => { unlockSound(); if (!options.voice) return toast('Switch on the spoken warnings first.'); speak('Voice is on'); } })),
+        h('p', { class: 'secondary-text small' }, 'The voice works with headsets over Bluetooth, and only while the app is visible. Simple mode shows fewer and larger controls in flight.'));
+}
+
 async function renderData() {
-    const [airfields, airspaces] = await Promise.all([storage.getAll('airfields'), storage.getAll('airspaces')]);
+    const [airfields, airspaces, points] = await Promise.all(['airfields', 'airspaces', 'points'].map(s => storage.getAll(s)));
     const date = (key) => localStorage.getItem(key)?.slice(0, 10) || 'unknown date';
     const sources = [...new Set(airspaces.filter(s => s.source !== 'swiss').map(s => s.source))];
     const bar = createProgressBar();
@@ -63,6 +89,10 @@ async function renderData() {
             }, 'Airspaces imported');
         }
     });
+    const hasNeighbours = airspaces.some(s => s.source === OFM_SOURCE);
+    const neighbours = button(hasNeighbours ? 'Update areas and points' : 'Download areas and points', {
+        iconName: 'download', onClick: () => run(neighbours, () => downloadNeighbours(storage, bar.set), 'Areas and reporting points updated')
+    });
     const open = button('Import OpenAir file', { onClick: () => input.click() });
     $('data').replaceChildren(
         h('p', {}, airfields.length ? `${airfields.length} airfields and navaids, ${date('flighttrack_airfields_date')}` : 'No airfields loaded'),
@@ -72,29 +102,57 @@ async function renderData() {
             onClick: async () => { await storage.replaceAll('airspaces', airspaces.filter(s => s.source !== source)); renderData(); }
         })))),
         h('div', { class: 'button-row' }, update, open, input), bar,
-        h('p', { class: 'secondary-text small' }, 'Airfields: OurAirports. Airspaces: CTR, TMA and FIZ of the Federal Office of Civil Aviation. Update them before planning, and always compare with the official chart.'));
+        h('p', { class: 'secondary-text small' }, 'Airfields: OurAirports. Airspaces: CTR, TMA and FIZ of the Federal Office of Civil Aviation. Update them before planning, and always compare with the official chart.'),
+        h('h3', {}, 'Restricted areas, neighbouring countries, reporting points'),
+        h('p', {}, hasNeighbours ? `${points.length} reporting points, ${date('flighttrack_neighbours_date')}` : 'Not loaded'),
+        h('div', { class: 'button-row' }, neighbours, h('a', { class: 'btn quiet', href: OFM_URL, target: '_blank', rel: 'noopener noreferrer' }, 'Report an error')),
+        h('p', { class: 'secondary-text small' }, 'From open flightmaps, made by volunteers. Not certified and no primary source for navigation: check the official publication. If you find a mistake, please report it there. Update every 28 days.'),
+        h('p', { class: 'secondary-text small' }, 'Obstacles: Federal Office of Civil Aviation, part of the app. Webcams: © OpenStreetMap contributors.'));
 }
 
 function renderBackup() {
-    const input = h('input', { type: 'file', accept: '.json,application/json', hidden: true, onchange: () => { restore(input.files[0]); input.value = ''; } });
+    const input = h('input', { type: 'file', accept: '.json,.txt,application/json,text/plain', hidden: true, onchange: () => { restore(input.files[0]); input.value = ''; } });
     $('backup').append(
-        h('p', { class: 'secondary-text' }, 'Aircraft, flights, tracks, logbook and pilot data in one file. PDF charts are not included. Keep a copy outside this device.'),
+        h('p', { class: 'secondary-text' }, 'Aircraft, flights, tracks, logbook, routes, people, your notes and pilot data in one file. PDF charts, documents and photos are not included. Keep a copy outside this device.'),
         h('div', { class: 'button-row' },
             button('Save backup', {
                 iconName: 'download', onClick: async () => {
-                    const data = Object.fromEntries(await Promise.all(BACKUP_STORES.map(async s => [s, await storage.getAll(s)])));
-                    const text = JSON.stringify({ app: 'FlightTrack', version: 1, saved: new Date().toISOString(), pilot: getPilot(), units: getUnits(), data });
-                    downloadFile(`flighttrack-${new Date().toISOString().slice(0, 10)}.json`, text, 'application/json');
+                    downloadFile(backupName(), await createBackup(), 'application/json');
+                    setOptions({ lastBackup: new Date().toISOString() });
                 }
             }),
-            button('Restore backup', { onClick: () => input.click() }), input));
+            navigator.canShare && button('Send to another device', { onClick: sendBackup }),
+            button('Restore backup', { onClick: () => input.click() }), input),
+        selectField('Remind me', String(options.backupDays), [['7', 'Every week'], ['30', 'Every month'], ['90', 'Every three months'], ['0', 'Never']], v => setOptions({ backupDays: Number(v) })),
+        h('p', { class: 'secondary-text small' }, 'To use two devices, send the backup from one and restore it on the other. Nothing is stored on a server.'));
+}
+
+const backupName = () => `flighttrack-${new Date().toISOString().slice(0, 10)}.json`;
+
+async function createBackup() {
+    const data = Object.fromEntries(await Promise.all(BACKUP_STORES.map(async s => [s, await storage.getAll(s)])));
+    const { lastBackup, ...own } = options;
+    return JSON.stringify({ app: 'FlightTrack', version: 1, saved: new Date().toISOString(), pilot: getPilot(), units: getUnits(), options: own, data });
+}
+
+// AirDrop, Nearby Share, mail or a cloud folder, whatever the device offers
+async function sendBackup() {
+    const text = await createBackup();
+    const file = [['json', 'application/json'], ['txt', 'text/plain']].map(([end, type]) => new File([text], backupName().replace('json', end), { type })).find(f => navigator.canShare({ files: [f] }));
+    if (!file) return toast('This device cannot send files. Save the backup instead.', { type: 'error' });
+    try {
+        await navigator.share({ files: [file] });
+        setOptions({ lastBackup: new Date().toISOString() });
+    } catch (err) {
+        if (err.name !== 'AbortError') toast('The backup could not be sent. Save it instead.', { type: 'error' });
+    }
 }
 
 async function reset() {
     const isFlying = (await storage.getAll('flights').catch(() => [])).some(f => f.status === 'flying');
     if (!await confirmDialog({
         title: 'Delete all data?',
-        text: `${isFlying ? 'A flight is being recorded right now. ' : ''}Aircraft, flights, tracks, logbook, notes, pilot data, charts, stored maps and settings are ` +
+        text: `${isFlying ? 'A flight is being recorded right now. ' : ''}Aircraft, flights, tracks, logbook, notes, pilot data, documents, photos, charts, stored maps and settings are ` +
             'deleted from this device. This cannot be undone. Save a backup first if you want to keep anything.',
         confirm: 'Delete everything', danger: true
     })) return;
@@ -128,6 +186,7 @@ async function restore(file) {
         }
         savePilot({ ...getPilot(), ...backup.pilot });
         if (backup.units) setUnits(backup.units);
+        if (backup.options) setOptions(backup.options);
         location.reload();
     } catch (err) {
         console.error(err);

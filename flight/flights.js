@@ -6,6 +6,7 @@ import { format } from './../units.js';
 import { computePlan } from './calculations.js';
 import { app, events, getAircraft, getFlights, getRouteName, getStage, STAGES } from './context.js';
 import { getCurrentPhase, getPhase } from './phases.js';
+import { options } from './../options.js';
 import { createDataCard } from './plan.js';
 import { renderLogbook } from './log.js';
 import { getDebriefTasks, getPoints } from './tasks.js';
@@ -37,10 +38,22 @@ export async function renderFlights(root, signal) {
     if (app.fields.isEmpty) events.addEventListener('data', () => app.showList(), { signal, once: true });
     content.append(...[
         app.fields.isEmpty && createDataCard(),
+        createBackupReminder(flights),
         group('Flying now', at(['fly'])),
         group('To debrief', at(['log']).sort((a, b) => b.created.localeCompare(a.created))),
         group('Planned', planned, 'No planned flights. Tap New flight, or an airfield on the map.')
     ].filter(Boolean));
+}
+
+// Only when there is something to lose
+function createBackupReminder(flights) {
+    const done = flights.filter(f => f.status === 'done').length + app.logbook.length;
+    const first = [...flights.map(f => f.created), ...app.logbook.map(e => e.date)].filter(Boolean).sort()[0];
+    const since = options.lastBackup || first;
+    const days = since ? Math.floor((Date.now() - Date.parse(since)) / 86400000) : 0;
+    if (!done || !options.backupDays || days < options.backupDays || app.active) return null;
+    return h('div', { class: 'card row' }, h('p', { class: 'grow' }, options.lastBackup ? `The last backup is ${days} days old.` : 'Your flights and logbook were never backed up.', h('small', { class: 'secondary-text' }, ' They are only on this device.')),
+        h('a', { class: 'btn', href: './settings/#backup' }, 'Save backup'));
 }
 
 function createRow(flight) {

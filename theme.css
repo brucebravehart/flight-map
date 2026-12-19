@@ -29,6 +29,23 @@
   --safe-left: env(safe-area-inset-left, 0px);
 }
 
+/* For flights in the dark, only red light */
+.night {
+  --bg: #080202;
+  --surface: #120505;
+  --raised: #260b0a;
+  --divider: #3a1210;
+  --border: #7a2c26;
+  --text: #ff7a6b;
+  --text-2: #c2574c;
+  --accent: #ff5a48;
+  --on-accent: #120303;
+  --ok: #ff9a8c;
+  --warn: #ff8a3c;
+  --danger: #ff4434;
+  --danger-fill: #8a1a10;
+}
+
 *,
 *::before,
 *::after {

@@ -2,6 +2,7 @@
 // Tasks have to be done. Everything else has to be accepted by the pilot, so it can't be overlooked.
 
 import { button, h } from './../ui.js';
+import { describeFoehn, findMinimumIssues } from './advice.js';
 import { findOpenPoints } from './calculations.js';
 import { app, events, STAGES, updateFlight } from './context.js';
 import { getGroundChecklists } from './phases.js';
@@ -21,6 +22,9 @@ export function getPoints(stage, flight = app.flight) {
         if (/passenger/i.test(list.name) && flight.persons < 2) continue;
         if ((flight.checklists[list.index] || []).length < list.items.length) add(`Checklist "${list.name}" is not complete`);
     }
+    for (const text of findMinimumIssues(flight)) points.push({ key: text, phase: 'brief', text, isSerious: true, isTask: false });
+    const foehn = describeFoehn(flight.briefing?.foehn);
+    if (foehn) points.push({ key: foehn, phase: 'brief', text: foehn, isSerious: Math.abs(flight.briefing.foehn) >= 8, isTask: false });
     if (['denied', 'unsupported'].includes(app.gps?.status)) add('Location is off, the flight can\'t be recorded');
     if (flight === app.flight && areMapsMissing()) add('Maps and terrain are not stored yet');
     const relevant = points.filter(p => STAGES.findIndex(s => s.id === p.phase) <= last);

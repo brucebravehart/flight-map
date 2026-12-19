@@ -7,13 +7,20 @@ const RECORD_STORES = {
     airfields: 'id', // Airfields and navaids, see flight/airfields.js
     airspaces: 'id',
     ink: 'id', // Handwritten notes, see flight/ink.js
-    chart_images: 'id' // Drawn first pages of the PDFs, the id is the name of the PDF
+    chart_images: 'id', // Drawn first pages of the PDFs, the id is the name of the PDF
+    routes: 'id', // Saved routes, see flight/routes.js
+    points: 'id', // VFR reporting points, see flight/neighbours.js
+    notices: 'id', // NOTAM and DABS, see flight/notam.js
+    field_notes: 'id', // Own notes about airfields, see flight/places.js
+    papers: 'id', // Documents of pilot and aircraft, see flight/papers.js
+    passengers: 'id',
+    photos: 'id' // The id begins with the one of the flight
 };
 
 export class StorageManager {
     constructor() {
         this.dbName = 'AviationPWA_Storage';
-        this.dbVersion = 4;
+        this.dbVersion = 5;
         this.db = null;
     }
 
@@ -97,6 +104,10 @@ export class StorageManager {
     // All records whose id starts with the prefix, in the order of their ids
     getByPrefix(store, prefix) {
         return this._run(store, 'readonly', s => s.getAll(IDBKeyRange.bound(prefix, `${prefix}\uffff`)));
+    }
+
+    removeByPrefix(store, prefix) {
+        return this._run(store, 'readwrite', s => s.delete(IDBKeyRange.bound(prefix, `${prefix}\uffff`)));
     }
 
     // Replaces all records whose id starts with the prefix by a single one

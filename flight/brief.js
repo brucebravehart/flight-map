@@ -1,20 +1,23 @@
 // Stage 2: weather, official sources, daylight, airfields, ICAO flight plan
 
 import { button, createProgressBar, h, toast } from './../ui.js';
+import { createDepartureCard, describeFoehn, fetchFoehn, findMinimumIssues } from './advice.js';
 import { describeSurface } from './airfields.js';
 import { buildFlightPlanText, computePlan, OFFICIAL_CHECKS } from './calculations.js';
 import { app, emit, events, getField, updateFlight } from './context.js';
 import { formatClock, sunTimes, windComponents } from './nav.js';
+import { createNoticesCard } from './notam.js';
+import { createWebcamCard, getNote } from './places.js';
 import { format, formatNumber } from './../units.js';
 import { createTasksCard } from './tasks.js';
-import { describeWeatherIssues, fetchForecast, fetchMetars, formatVisibility, formatWind } from './weather.js';
+import { describeWeatherIssues, fetchForecast, fetchMetars, fetchTafs, formatVisibility, formatWind, splitTaf } from './weather.js';
 
 export function renderBrief(root, signal) {
     const weather = h('div', { class: 'stack' });
     const checks = h('div', { class: 'card' });
     const places = h('div', { class: 'stack' });
     const filing = h('div', { class: 'card' });
-    root.append(createTasksCard('brief', signal), weather, checks, filing, places);
+    root.append(createTasksCard('brief', signal), weather, createDepartureCard(), checks, createNoticesCard(signal, () => computePlan()), createWebcamCard(), filing, places);
     const refresh = () => {
         renderWeather(weather);
         renderChecks(checks);
@@ -50,7 +53,9 @@ export async function loadBriefing() {
         const stations = [flight.route[0], destination, flight.alternate].filter(Boolean).flatMap(w => [
             w.name, ...app.fields.nearest(w, 3, f => f.size >= 2).filter(n => n.distance < 40).map(n => n.airfield.ident)
         ]).filter(ident => /^[A-Z]{4}$/.test(ident));
-        const [metars, forecasts] = await Promise.allSettled([fetchMetars([...new Set(stations)]), fetchForecast(points, flight.altitude)]);
+        const [metars, forecasts, tafs, foehn] = await Promise.allSettled([
+            fetchMetars([...new Set(stations)]), fetchForecast(points, flight.altitude), fetchTafs([...new Set(stations)]), fetchFoehn(flight)
+        ]);
         if (metars.status === 'rejected' && forecasts.status === 'rejected') throw metars.reason;
 
         const reports = metars.value || [];
@@ -58,7 +63,7 @@ export async function loadBriefing() {
         const at = (i) => forecasts.value?.[i] || null;
         const briefing = {
             loaded: new Date().toISOString(),
-            metars: reports, forecasts: rows,
+            metars: reports, forecasts: rows, tafs: tafs.value || [], foehn: foehn.value ?? null,
             places: { departure: at(0), destination: at(2) },
             qnh: reports[0]?.qnh ?? at(0)?.qnh ?? null
         };
@@ -83,7 +88,7 @@ function renderWeather(root) {
         : button(briefing ? 'Update weather' : 'Load weather', { className: briefing ? '' : 'primary', onClick: loadBriefing });
     if (!briefing) return root.replaceChildren(h('div', { class: 'card' }, h('h3', {}, 'Weather'), reload));
     const minutes = Math.round((Date.now() - Date.parse(briefing.loaded)) / 60000);
-    const issues = describeWeatherIssues(briefing);
+    const issues = [...findMinimumIssues(app.flight), describeFoehn(briefing.foehn), ...describeWeatherIssues(briefing)].filter(Boolean);
     root.replaceChildren(
         h('div', { class: 'card' },
             h('h3', {}, 'Weather'),
@@ -101,6 +106,10 @@ function renderWeather(root) {
                     m.ceiling !== null ? `ceiling ${format('altitude', m.ceiling)}` : 'no ceiling', m.temperature !== null && `${m.temperature} °C`, m.qnh && `QNH ${m.qnh}`
                 ].filter(Boolean).join(', ')),
                 h('code', {}, m.raw)))) : h('p', { class: 'secondary-text' }, 'No reports near these airfields.')),
+        h('div', { class: 'card' },
+            h('h3', {}, 'TAF'),
+            briefing.tafs?.length ? h('ul', { class: 'plain-list' }, briefing.tafs.map(t => h('li', {}, h('b', {}, `${t.ident}, ${formatClock(t.time)} UTC`), h('code', {}, splitTaf(t.raw))))) : h('p', { class: 'secondary-text' }, 'No airfield forecasts near these airfields, or they could not be loaded.'),
+            briefing.foehn != null && h('p', { class: 'small secondary-text' }, `Pressure Lugano minus Zurich: ${briefing.foehn} hPa. From 4 on, expect foehn.`)),
         h('div', { class: 'card' },
             h('h3', {}, 'Forecast at your time'),
             briefing.forecasts.length ? h('ul', { class: 'plain-list' }, briefing.forecasts.map(f => h('li', {},
@@ -151,7 +160,7 @@ function createAirfieldCards() {
         const airfield = getField(waypoint);
         const report = briefing?.metars.find(m => m.ident === airfield.ident);
         const wind = report?.wind?.dir != null ? report.wind : briefing?.places?.[which]?.surfaceWind;
-        return h('div', { class: 'card' }, h('h3', {}, `${airfield.ident} ${airfield.name}`), createFieldDetails(airfield, wind));
+        return h('div', { class: 'card' }, h('h3', {}, `${airfield.ident} ${airfield.name}`), createFieldDetails(airfield, wind), getNote(airfield.ident)?.text && h('p', { class: 'phase-notes' }, getNote(airfield.ident).text));
     });
 }
 

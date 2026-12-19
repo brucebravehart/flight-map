@@ -4,15 +4,21 @@
 import { button, confirmDialog, h, toast, update } from './../ui.js';
 import { describeSurface, longestRunway } from './airfields.js';
 import { findAirspacesAt, findCrossings, formatLimits, isInAirspace, samplesAhead } from './airspaces.js';
+import { createEmergencyView, createRadioCard, checkRunway } from './assist.js';
 import { computePlan } from './calculations.js';
 import { app, events, getAircraft, getField, updateFlight } from './context.js';
 import { bearing, distance, FEET, formatClock, formatDirection, formatDuration, turn } from './nav.js';
 import { finishNotes } from './notes.js';
+import { findObstacle, loadObstacles, OBSTACLE_NAMES } from './obstacles.js';
+import { getCruise, getGlideRing } from './performance.js';
 import { detectPhase, FLIGHT_PHASES, getCurrentPhase, getEnd, getPhase, getPhaseSetup } from './phases.js';
+import { followCircuit } from './places.js';
 import { createChecklists } from './preflight.js';
 import { FlightRecorder } from './recorder.js';
 import { loadTerrain } from './prepare.js';
+import { speak, stopSpeaking, unlockSound } from './speech.js';
 import { getElevation } from './terrain.js';
+import { is3d, update3d } from './view3d.js';
 import { format, formatNumber } from './../units.js';
 
 const KNOTS = 1.94384;
@@ -22,12 +28,18 @@ const TERRAIN_MINUTES = 1.5;
 const TERRAIN_MARGIN = 500; // ft
 const SNOOZE = 600000;
 const MIN_SPEED = 35; // kt, slower is no flight
+const OBSTACLE_MINUTES = 1;
+const RUNWAY_MESSAGE = 8000; // ms
+const GLIDE_INTERVAL = 15000;
 
 const $ = (id) => document.getElementById(id);
 let recorder = null;
 let lastCheck = 0;
 let lastTarget = { key: null, distance: Infinity };
 let currentAlert = null;
+let spokenKey = null; // Every warning is said once while it is shown
+let runwayAlert = null; // { key, text, isSerious, until }
+let lastGlide = 0;
 const snoozed = new Map(); // Alert key -> time until it stays quiet
 let tab = 'now';
 let setup = { key: null }; // What belongs to the current phase
@@ -36,12 +48,14 @@ export async function setupFly() {
     if (isFlying()) {
         recorder = await FlightRecorder.resume();
         loadTerrain();
+        loadObstacles().catch(err => console.warn(err));
     }
     $('alert-ok').addEventListener('click', () => {
         if (currentAlert) snoozed.set(currentAlert.key, Date.now() + SNOOZE);
         currentAlert?.onConfirm?.();
         showAlert(null);
     });
+    $('btn-emergency').addEventListener('click', () => { tab = 'emergency'; app.showFlight(app.active); });
     for (const id of ['nav-strip', 'phase-strip']) {
         $(id).addEventListener('click', () => { tab = 'now'; app.showFlight(app.active); });
     }
@@ -117,6 +131,7 @@ function updatePhase(fix) {
     if (phase === flight.phase) return;
     updateFlight({ phase, chosenPhase: null }, flight);
     navigator.vibrate?.(150);
+    speak(getPhase(phase).name);
 }
 
 const choosePhase = (id) => updateFlight({ chosenPhase: id === app.active.phase ? null : { id, during: app.active.phase } }, app.active);
@@ -136,7 +151,9 @@ function followPhase() {
     } else if (setup.key) {
         setup = { key: null };
         app.map.setCharts(); // The normal map again
+        app.map.setGlide(null);
     }
+    followCircuit();
     renderStrip();
 }
 
@@ -148,12 +165,21 @@ export async function onGps(state) {
         advance();
         await recorder.add(state.fix, state.track);
         updatePhase(state.fix);
+        const warning = app.active && checkRunway(state, { isAirborne: recorder.isAirborne, height: recorder.height });
+        if (warning) {
+            runwayAlert = { ...warning, until: Date.now() + RUNWAY_MESSAGE };
+            lastCheck = 0; // Shown at once
+        }
     }
+    if (is3d()) update3d().catch(err => console.warn(err));
     if (!isFlying()) {
         if (currentAlert) showAlert(null);
         return;
     }
-    if (!document.hidden) renderStrip();
+    if (!document.hidden) {
+        renderStrip();
+        updateGlide().catch(err => console.warn(err));
+    }
     if (Date.now() - lastCheck > CHECK_INTERVAL) {
         lastCheck = Date.now();
         await checkAlerts();
@@ -178,15 +204,28 @@ export function renderStrip() {
     set('nav-height', height != null ? formatNumber('altitude', Math.max(0, height), { step: 50 }) : null);
 }
 
+// Where the aircraft can glide to with the wind of this leg. An estimate, it needs the glide ratio of the aircraft.
+async function updateGlide() {
+    if (!app.map.extras.glide || !recorder?.isAirborne || !isCurrent() || app.gps.fix.altitude === null) return app.map.setGlide(null);
+    if (Date.now() - lastGlide < GLIDE_INTERVAL) return;
+    lastGlide = Date.now();
+    const aircraft = getAircraft(app.active);
+    const wind = computePlan(app.active).legs[Math.max(0, (app.active.activeLeg || 1) - 1)]?.wind;
+    const ring = aircraft?.glideRatio ? await getGlideRing(app.gps.fix, app.gps.fix.altitude * FEET, aircraft, wind, getElevation) : null;
+    if (isFlying()) app.map.setGlide(ring);
+}
+
 // --- Warnings ---
 
 async function checkAlerts() {
+    const flight = app.active;
+    const shownRunway = runwayAlert?.until > Date.now() ? runwayAlert : null;
     if (!isCurrent() || app.gps.fix.altitude === null) return showAlert(null);
     const { fix, track } = app.gps;
     const speed = (fix.speed || 0) * KNOTS;
-    if (!isFlying() || speed < MIN_SPEED || !recorder?.isAirborne) return showAlert(null);
+    if (!isFlying() || speed < MIN_SPEED || !recorder?.isAirborne) return showAlert(shownRunway);
     const altitude = fix.altitude * FEET;
-    const alerts = [];
+    const alerts = shownRunway ? [shownRunway] : [];
     const qnh = app.active.briefing?.qnh ?? undefined;
 
     if (track !== null) {
@@ -200,17 +239,27 @@ async function checkAlerts() {
         if (peak && !isNearAirfield()) {
             alerts.push({ key: 'terrain', isSerious: true, text: describeTerrain(peak.ground, minutes(peak) * 60) });
         }
-        for (const { space, sample } of findCrossings(app.airspaces, samples, qnh)) {
+        const obstacle = findObstacle(samples.filter(s => minutes(s) <= OBSTACLE_MINUTES));
+        // Near the ground it has to warn earlier than the terrain does, but not in the circuit
+        if (obstacle && !isNearAirfield()) {
+            alerts.push({ key: `obstacle-${obstacle.kind}-${obstacle.top}`, isSerious: true, text: `${OBSTACLE_NAMES[obstacle.kind]} ahead, top ${format('altitude', obstacle.top, { step: 10 })}` });
+        }
+        for (const { space, sample } of findCrossings(app.airspaces, samples, qnh, app.gps.fix.time)) {
             const isInside = isInAirspace(space, fix, altitude, { ground: samples[0].ground, qnh });
             alerts.push({
                 key: space.id, text: isInside ? `Inside ${space.name}` : `${space.name} in ${Math.max(1, Math.round(minutes(sample)))} min`, detail: formatLimits(space)
             });
         }
     }
+    if (app.active !== flight) return; // Ended meanwhile
+    const turnBack = flight.turnBack && !['arrival', 'approach'].includes(flight.phase) ? (Date.parse(flight.turnBack) - app.gps.fix.time) / 60000 : null;
+    if (turnBack !== null && turnBack <= 5 && turnBack > -15) {
+        alerts.push(turnBack > 0 ? { key: 'turn-back-soon', text: `Turn around in ${Math.ceil(turnBack)} minutes` } : { key: 'turn-back', isSerious: true, text: 'Turn around now' });
+    }
     const interval = getAircraft(app.active)?.fuelReminder;
     const { takeoff } = app.active.times;
     if (interval && takeoff) {
-        const due = Math.floor((Date.now() - Date.parse(takeoff)) / 60000 / interval);
+        const due = Math.floor((app.gps.fix.time - Date.parse(takeoff)) / 60000 / interval);
         if (due > (app.active.fuelChecks || 0)) {
             alerts.push({ key: `fuel-${due}`, text: 'Check fuel and tank selector', onConfirm: () => updateFlight({ fuelChecks: due }, app.active) });
         }
@@ -226,7 +275,15 @@ function describeTerrain(ground, seconds) {
 function showAlert(alert) {
     currentAlert = alert;
     update($('flight-alert'), { hidden: !alert });
-    if (!alert) return;
+    if (!alert) {
+        spokenKey = null;
+        return;
+    }
+    if (spokenKey !== alert.key) {
+        spokenKey = alert.key;
+        speak(alert.text, alert);
+        if (alert.isSerious) navigator.vibrate?.([300, 150, 300]);
+    }
     $('flight-alert').classList.toggle('failure', Boolean(alert.isSerious));
     const text = alert.detail ? `${alert.text} (${alert.detail})` : alert.text;
     if ($('alert-text').textContent !== text) $('alert-text').textContent = text;
@@ -237,9 +294,10 @@ function showAlert(alert) {
 export function renderFly(root, signal) {
     const content = h('div', { class: 'stack' });
     const now = h('div', { class: 'stack' }); // The phase, only built again when it changes
-    const tabs = h('div', { class: 'segmented', role: 'group' }, [['now', 'Now'], ['route', 'Route'], ['nearest', 'Nearest'], ['checklists', 'Lists']].map(([id, name]) => {
+    const tabs = h('div', { class: 'segmented', role: 'group' }, [['now', 'Now'], ['route', 'Route'], ['nearest', 'Nearest'], ['checklists', 'Lists'], ['radio', 'Radio'], ['emergency', 'SOS']].map(([id, name]) => {
         const element = h('button', { type: 'button', onclick: () => { tab = id; select(); } }, name);
         element.dataset.tab = id;
+        if (id === 'emergency') element.className = 'emergency-tab';
         return element;
     }));
     let shownPhase = null;
@@ -257,7 +315,10 @@ export function renderFly(root, signal) {
             shownPhase = setup.key;
             now.replaceChildren(...createPhaseView());
         }
-        const views = h('div', {}, { now: () => [createProgress()], route: createRouteView, nearest: createNearestView }[tab]());
+        const views = h('div', {}, {
+            now: () => [createProgress()], route: createRouteView, nearest: createNearestView,
+            radio: () => [createRadioCard(isCurrent())], emergency: () => createEmergencyView(flyDirect, isCurrent())
+        }[tab]());
         const isSame = views.childNodes.length === content.childNodes.length &&
             [...views.childNodes].every((view, i) => view.isEqualNode(content.childNodes[i]));
         if (!isSame) content.replaceChildren(...views.childNodes);
@@ -318,12 +379,15 @@ export async function startFlight() {
     recorder = new FlightRecorder();
     snoozed.clear();
     tab = 'now';
+    runwayAlert = null;
+    unlockSound();
+    loadObstacles().catch(err => console.warn(err));
     app.active = flight;
     await updateFlight({
         status: 'flying', times: {}, landings: 0, activeLeg: 1, direct: null, fuelChecks: 0, phase: 'taxi', chosenPhase: null
     }, flight);
     app.map.centerOnAircraft();
-    toast('Recording. Off-block time is taken when you start to move.');
+    if (!flight.isSimulation) toast('Recording. Off-block time is taken when you start to move.');
 }
 
 /**
@@ -332,13 +396,14 @@ export async function startFlight() {
 export async function endFlight() {
     const flight = app.active;
     const isInAir = recorder.isAirborne;
-    if (!await confirmDialog({
+    if (!flight.isSimulation && !await confirmDialog({
         title: 'End the flight?',
         text: `${isInAir ? 'No landing was detected yet. ' : ''}${flight.checks.filed ? 'Recording stops. You filed a flight plan: close it now.' : 'Recording stops and the debriefing begins.'}`,
         confirm: 'End flight'
     })) return null;
     const times = await recorder.finish();
-    const notes = await finishNotes(flight.id);
+    const notes = flight.isSimulation ? '' : await finishNotes(flight.id);
+    stopSpeaking();
     recorder = null;
     app.active = null;
     showAlert(null);
@@ -352,18 +417,20 @@ function createProgress() {
     const guidance = getGuidance();
     if (!guidance) return h('p', { class: 'card secondary-text' }, 'No route. Tap an airfield on the map and choose "Direct to", or use Nearest.');
     const plan = computePlan(flight);
-    const now = Date.now();
+    const now = app.gps?.fix?.time && isCurrent() ? app.gps.fix.time : Date.now(); // A simulation has its own clock
     const row = (label, value) => h('div', { class: 'value-row' }, h('span', {}, label), h('b', {}, value));
     const aircraft = getAircraft(flight);
     const start = flight.times.offBlock;
-    const burned = aircraft?.fuelFlow && start ? (aircraft.taxiFuel || 0) + (flight.times.takeoff ? ((now - Date.parse(flight.times.takeoff)) / 3600000) * aircraft.fuelFlow : 0) : 0;
+    const { flow } = getCruise(aircraft, flight.altitude);
+    const burned = flow && start ? (aircraft.taxiFuel || 0) + (flight.times.takeoff ? ((now - Date.parse(flight.times.takeoff)) / 3600000) * flow : 0) : 0;
     const endName = (guidance.target.index < 0 ? guidance.target.to : flight.route.at(-1)).name;
     return h('div', { class: 'card' },
         row(`Distance to ${endName}`, guidance.totalLeft === undefined ? '--' : format('distance', guidance.totalLeft)),
         row('Arrival', guidance.totalMinutes == null ? '--' : `${formatClock(now + guidance.totalMinutes * 60000)} UTC`),
         plan.arrival && start && row('Planned arrival', `${formatClock(Date.parse(start) + plan.minutes * 60000)} UTC`),
         flight.times.takeoff && row('In the air', formatDuration((now - Date.parse(flight.times.takeoff)) / 60000)),
-        flight.fuelOnBoard !== null && aircraft?.fuelFlow && start && row('Fuel, calculated', format('fuel', Math.max(0, flight.fuelOnBoard - burned))),
+        flight.fuelOnBoard !== null && flow && start && row('Fuel, calculated', format('fuel', Math.max(0, flight.fuelOnBoard - burned))),
+        flight.turnBack && row('Turn around at', `${formatClock(flight.turnBack)} UTC`),
         flight.direct && button('Back to the route', { onClick: () => updateFlight({ direct: null }, flight) }));
 }
 

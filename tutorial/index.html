@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>Tutorial – FlightTrack</title>
+    <meta name="theme-color" content="#0f1419">
+    <link rel="stylesheet" href="../theme.css">
+    <style>
+        .card > * + * { margin-top: 8px; }
+        ol, .points { padding-left: 24px; }
+        .points { list-style: disc; }
+        li { padding: 4px 0; }
+        ol { margin: 0; }
+    </style>
+</head>
+
+<body>
+    <main class="page">
+        <header class="page-header">
+            <a class="btn quiet back" href="../" data-icon="back">Map</a>
+            <h1>Tutorial</h1>
+        </header>
+
+        <section class="card">
+            <h2>Your first flight, without leaving the ground</h2>
+            <ol>
+                <li>Tap <b>Plan</b> and then <b>New flight</b>.</li>
+                <li>Search the departure and the destination, or tap them on the map.</li>
+                <li>Tap <b>Continue to the details</b> and choose your aircraft.</li>
+                <li>Tap <b>Try in the simulator</b>. The app flies the route with a made-up position. Everything works as in a real flight, and nothing is stored.</li>
+                <li>Open the tabs of the flight: phase, route, nearest airfields, checklists, radio calls and emergency.</li>
+                <li>Tap <b>End</b> in the violet bar. You are back in your plan.</li>
+            </ol>
+            <p class="secondary-text">The violet bar is always there during a simulation. If you don't see it, the position is real.</p>
+        </section>
+
+        <section class="card">
+            <h2>A real flight</h2>
+            <ol>
+                <li><b>Plan</b>: route, altitude, fuel, flight phases. Accept or fix the open points.</li>
+                <li><b>Brief</b>: load the weather, read NOTAM and DABS, prepare the flight plan.</li>
+                <li><b>Preflight</b>: load, mass and balance, runways, documents, checklists. Maps and terrain are stored here, so do it while you have a connection.</li>
+                <li><b>Fly</b>: tap <b>Start flight</b> before you taxi. Times are taken automatically. Keep the app visible, otherwise there are no warnings.</li>
+                <li><b>Debrief</b>: check the times, look at the track, save to the logbook.</li>
+            </ol>
+        </section>
+
+        <section class="card">
+            <h2>Warnings in flight</h2>
+            <ul class="points">
+                <li>Red is urgent: terrain or an obstacle ahead, a runway that is too short, GPS lost.</li>
+                <li>Amber is a notice: an airspace ahead, fuel check, time to turn around soon.</li>
+                <li><b>OK</b> keeps the same warning quiet for ten minutes.</li>
+                <li>Warnings are spoken too. Switch the voice off under Layers.</li>
+            </ul>
+        </section>
+
+        <section class="card">
+            <h2>What the app can't do</h2>
+            <ul class="points">
+                <li>It doesn't replace the official charts, NOTAM, the DABS or the flight manual.</li>
+                <li>Traffic on the map is incomplete and late. Look outside.</li>
+                <li>The height comes from GPS, not from your altimeter.</li>
+                <li>Obstacles are only known in Switzerland, from 60 m on.</li>
+                <li>Fuel in flight is calculated, not measured.</li>
+            </ul>
+        </section>
+
+        <p><a class="btn primary" href="../">To the map</a></p>
+    </main>
+
+    <script type="module" src="../ui.js"></script>
+</body>
+
+</html>

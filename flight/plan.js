@@ -5,11 +5,16 @@ import { button, confirmDialog, createProgressBar, field, h, selectField, setCod
 import { findCrossings, formatLimits } from './airspaces.js';
 import { longestRunway } from './airfields.js';
 import { computePlan, getRouteKey, getWindKey } from './calculations.js';
+import { createAltitudeCard, createReturnCard } from './advice.js';
 import { createChart } from './charts.js';
 import {
-    addToRoute, app, deleteFlight, emitData, events, getAircraft, getField, getRouteName, setRoute, toWaypoint, updateFlight
+    addToRoute, app, createFlight, deleteFlight, emitData, events, getAircraft, getField, getRouteName, setRoute, toWaypoint, updateFlight
 } from './context.js';
 import { downloadFlightData, isDownloading } from './flightData.js';
+import { joinNotices } from './notam.js';
+import { findOnRoute, loadObstacles, OBSTACLE_NAMES } from './obstacles.js';
+import { searchPoints } from './places.js';
+import { createRoutesCard } from './routes.js';
 import { distance, formatClock, formatDirection, formatDuration, parsePosition } from './nav.js';
 import { createPhaseEditor } from './phaseEditor.js';
 import { createReadyCard } from './prepare.js';
@@ -27,7 +32,7 @@ export function renderRouteEditor(root, signal) {
     const data = h('div');
     const route = h('div', { class: 'card' });
     const summary = h('div');
-    root.append(data, route, summary);
+    root.append(data, route, summary, createRoutesCard());
     const refresh = () => {
         renderRoute(route);
         const plan = computePlan();
@@ -88,7 +93,8 @@ export function renderPlan(root, signal) {
                         updateFlight({ variation: v ?? 0 });
                     }, { type: 'number', unit: '°', min: -180 })
                 ))),
-        createPhaseEditor(signal), results, createReadyCard(signal, false),
+        createPhaseEditor(signal), createAltitudeCard(), results, createReadyCard(signal, false),
+        h('div', { class: 'button-row' }, button('Plan the next leg', { iconName: 'plus', onClick: planNextLeg }), button('Try in the simulator', { iconName: 'plane', onClick: () => app.simulate() })),
         button('Delete this flight', {
             className: 'danger', iconName: 'trash', onClick: async () => {
                 if (!await confirmDialog({ title: 'Delete this flight?', text: getRouteName(app.flight), confirm: 'Delete', danger: true })) return;
@@ -105,9 +111,25 @@ export function renderPlan(root, signal) {
         loadWinds();
         loadProfile(() => !signal.aborted && renderResults(results));
     };
+    loadObstacles().then(() => !signal.aborted && renderResults(results)).catch(err => console.warn(err));
     refresh();
     events.addEventListener('flight', refresh, { signal });
     events.addEventListener('data', refresh, { signal });
+}
+
+// A flight with several legs is a chain of flights. Each has its own fuel, load, weather and logbook entry.
+async function planNextLeg() {
+    const { flight } = app;
+    if (flight.route.length < 2) return toast('Add a departure and a destination first.', { type: 'error' });
+    const plan = computePlan();
+    const start = (plan.arrival ? plan.arrival.getTime() : Date.parse(flight.offBlock) + 3600000) + 45 * 60000;
+    const next = {
+        ...createFlight(), offBlock: new Date(Math.ceil(start / 900000) * 900000).toISOString(), aircraftId: flight.aircraftId, altitude: flight.altitude, variation: flight.variation,
+        route: [structuredClone(flight.route.at(-1))], loads: { ...flight.loads }, persons: flight.persons, previous: flight.id, expectedFuel: plan.fuel?.atLanding ?? null
+    };
+    await updateFlight({}, next);
+    app.showFlight(next);
+    toast(`Next leg from ${next.route[0].name}. Aircraft and load are taken over, choose the destination.`, { duration: 7000 });
 }
 
 export function createDataCard() {
@@ -122,6 +144,7 @@ export function createDataCard() {
             const airspaces = await downloadFlightData(app.storage, app.fields, bar.set);
             if (!isFirst) return;
             app.airspaces = airspaces;
+            await joinNotices();
             emitData();
             toast('Flight data is stored on this device');
         } catch (err) {
@@ -177,9 +200,9 @@ function createSearch() {
         const position = parsePosition(input.value);
         const matches = position
             ? [{ ident: 'Position', name: input.value.trim(), ...position }]
-            : app.fields.search(input.value);
+            : [...app.fields.search(input.value), ...searchPoints(input.value)];
         results.replaceChildren(...matches.map(match => h('li', {}, h('button', {
-            type: 'button', onclick: () => choose(position ? { name: 'WPT', ...position } : toWaypoint(match))
+            type: 'button', onclick: () => choose(position ? { name: 'WPT', ...position } : match.point ? { name: match.point.label, lng: match.lng, lat: match.lat } : toWaypoint(match))
         }, h('b', {}, match.ident), h('span', {}, match.name)))));
         if (!matches.length && input.value.trim().length > 1) results.replaceChildren(h('li', { class: 'secondary-text' }, 'Nothing found'));
     };
@@ -263,7 +286,7 @@ function renderResults(root) {
         plan.arrival && row('Arrival', `${formatClock(plan.arrival)} UTC`),
         plan.minutes && h('p', { class: 'small secondary-text' }, flight.manualWind ? `Your wind: ${formatWind(flight.manualWind)}`
             : plan.hasWind ? `Forecast wind of ${formatClock(flight.legWinds.loaded)} UTC` : 'Without wind, no forecast available for this time.',
-        '. Climb is not included.'))];
+        plan.climb ? `. With ${Math.round(plan.climb.minutes)} min of climb${plan.climb.descentDistance ? `, descent begins ${format('distance', plan.climb.descentDistance)} before the destination` : ''}${plan.climb.isShort ? '. The route is too short to reach this altitude' : ''}.` : '. Climb is not included, enter the climb of the aircraft for that.'))];
     if (fuel) {
         cards.push(h('div', { class: 'card' },
             h('h3', {}, 'Fuel'),
@@ -273,7 +296,8 @@ function renderResults(root) {
             h('div', { class: 'value-row total' }, h('span', {}, 'Minimum'), h('b', {}, format('fuel', fuel.required, { round: Math.ceil })))));
     }
     if (plan.minutes) cards.push(createNavLog(plan));
-    cards.push(createTerrainCard(), createAirspaceCard());
+    if (plan.minutes) cards.push(createReturnCard(plan));
+    cards.push(createTerrainCard(), createObstacleCard(), createAirspaceCard());
     cards.push(h('div', { class: 'button-row' },
         button('Print', { onClick: () => window.print() })));
     root.replaceChildren(...cards);
@@ -329,6 +353,16 @@ function createTerrainCard() {
     return card;
 }
 
+function createObstacleCard() {
+    const { route, altitude } = app.flight;
+    const found = findOnRoute(route, altitude);
+    if (!found.length) return '';
+    return h('div', { class: 'card' }, h('h3', {}, 'Obstacles near your altitude'),
+        h('ul', { class: 'plain-list' }, found.slice(0, 12).map(o => h('li', {}, h('b', {}, `${OBSTACLE_NAMES[o.kind]}, top ${format('altitude', o.top)}`), h('span', { class: 'secondary-text' }, `After ${format('distance', o.d)}, ${format('altitude', o.height)} above ground`)))),
+        found.length > 12 && h('p', {}, `And ${found.length - 12} more.`),
+        h('p', { class: 'small secondary-text' }, 'Close to the route, only Switzerland and only obstacles of 60 m or more.'));
+}
+
 function createAirspaceCard() {
     const card = h('div', { class: 'card' }, h('h3', {}, 'Airspaces on the route'));
     if (!app.airspaces.length) {
@@ -337,15 +371,15 @@ function createAirspaceCard() {
     }
     if (!profile.samples) return card;
     const samples = profile.samples.map(s => ({ ...s, altitude: app.flight.altitude }));
-    const crossings = findCrossings(app.airspaces, samples, app.flight.briefing?.qnh);
+    const crossings = findCrossings(app.airspaces, samples, app.flight.briefing?.qnh, Date.parse(app.flight.offBlock));
     // Climb and descent pass below the planned altitude, so the zones at both ends always count
-    const ends = [samples[0], samples.at(-1)].flatMap(s => findCrossings(app.airspaces, [{ ...s, altitude: (s.ground ?? 0) + 500 }], app.flight.briefing?.qnh));
+    const ends = [samples[0], samples.at(-1)].flatMap(s => findCrossings(app.airspaces, [{ ...s, altitude: (s.ground ?? 0) + 500 }], app.flight.briefing?.qnh, Date.parse(app.flight.offBlock)));
     const spaces = [...new Map([...ends, ...crossings].map(c => [c.space.id, c.space])).values()];
     card.append(
         spaces.length
             ? h('ul', { class: 'plain-list' }, spaces.map(s => h('li', {}, h('b', {}, s.name), h('span', { class: 'secondary-text' }, formatLimits(s)))))
             : h('p', {}, 'None of the loaded airspaces at this altitude.'),
-        h('p', { class: 'small secondary-text' }, 'CTR, TMA and FIZ of Switzerland and imported files. Restricted areas and class C above are not included, check the ICAO chart and DABS.')
+        h('p', { class: 'small secondary-text' }, app.airspaces.some(s => s.source === 'open flightmaps') ? 'CTR, TMA and FIZ of Switzerland, areas and neighbouring countries from open flightmaps (not certified), and what you imported. Class C above is not included. Check the ICAO chart and the DABS.' : 'CTR, TMA and FIZ of Switzerland and imported files. Restricted areas and neighbouring countries can be loaded in the settings. Check the ICAO chart and the DABS.')
     );
     return card;
 }

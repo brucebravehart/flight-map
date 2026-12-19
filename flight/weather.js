@@ -23,6 +23,34 @@ export async function fetchMetars(idents) {
     return (await response.text()).split('\n').map(line => line.trim()).filter(Boolean).map(line => parseMetar(line)).filter(Boolean);
 }
 
+/**
+ * Forecasts of the airfields, from the Norwegian weather service
+ * @returns {Promise<Array>} { ident, time, raw }, the latest of each station
+ */
+export async function fetchTafs(idents) {
+    if (!idents.length) return [];
+    const response = await fetch(`https://api.met.no/weatherapi/tafmetar/1.0/taf.txt?icao=${idents.join(',')}`);
+    if (!response.ok) throw new Error(`TAF: ${response.status}`);
+    return parseTafs(await response.text());
+}
+
+export function parseTafs(text, now = new Date()) {
+    const latest = new Map();
+    for (const part of text.split('=')) {
+        const raw = part.replace(/\s+/g, ' ').trim();
+        const header = raw.match(/^(?:TAF )?(?:(?:AMD|COR) )?([A-Z]{4}) (\d{2})(\d{2})(\d{2})Z/);
+        if (!header) continue;
+        const time = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), Number(header[2]), Number(header[3]), Number(header[4])));
+        if (time - now > 24 * HOUR) time.setUTCMonth(time.getUTCMonth() - 1);
+        const known = latest.get(header[1]);
+        if (!known || Date.parse(known.time) <= time) latest.set(header[1], { ident: header[1], time: time.toISOString(), raw });
+    }
+    return [...latest.values()].filter(t => now - Date.parse(t.time) < 30 * HOUR);
+}
+
+// Every change on its own line
+export const splitTaf = (raw) => raw.replace(/ (?=(?:PROB\d{2} )?(?:TEMPO|BECMG)|FM\d{6}|PROB\d{2} \d{4}\/)/g, '\n').replace(/(PROB\d{2})\n/g, '$1 ');
+
 export function parseMetar(raw, now = new Date()) {
     const header = raw.match(/^(?:METAR |SPECI )?([A-Z]{4}) (\d{2})(\d{2})(\d{2})Z/);
     if (!header) return null;
@@ -59,6 +87,15 @@ export function parseMetar(raw, now = new Date()) {
  */
 export async function fetchForecast(points, altitude) {
     const times = points.map(p => p.time.getTime());
+    const read = await loadForecast(points, new Date(Math.min(...times)), new Date(Math.max(...times)), altitude);
+    return points.map((point, i) => read(i, point.time));
+}
+
+/**
+ * Forecast for a period
+ * @returns {Promise<Function>} (index of the place, Date) => forecast, null outside the forecast period
+ */
+export async function loadForecast(points, from, to, altitude) {
     const hour = (time) => new Date(time).toISOString().slice(0, 13) + ':00';
     const upper = Math.max(1, LEVELS.findIndex(([, height]) => height >= altitude));
     const levels = altitude > LEVELS.at(-1)[1] ? LEVELS.slice(-2) : LEVELS.slice(upper - 1, upper + 1);
@@ -70,27 +107,28 @@ export async function fetchForecast(points, altitude) {
             'cloud_cover_low', 'cloud_cover_mid', 'visibility', 'freezing_level_height',
             ...levels.flatMap(([level]) => [`wind_speed_${level}hPa`, `wind_direction_${level}hPa`])
         ].join(),
-        start_hour: hour(Math.min(...times)),
-        end_hour: hour(Math.max(...times) + HOUR),
+        start_hour: hour(from.getTime()),
+        end_hour: hour(to.getTime() + HOUR),
         wind_speed_unit: 'kn',
         timezone: 'UTC'
     });
     const answer = await getJson(`https://api.open-meteo.com/v1/forecast?${params}`);
     const places = Array.isArray(answer) ? answer : [answer];
-    return points.map((point, i) => {
+    return (i, moment) => {
         const { hourly } = places[i];
-        const index = hourly.time.findIndex(time => Math.abs(Date.parse(`${time}Z`) - point.time) <= HOUR / 2);
+        const index = hourly.time.findIndex(time => Math.abs(Date.parse(`${time}Z`) - moment) <= HOUR / 2);
         const get = (name) => (index < 0 ? null : hourly[name][index] ?? null);
         if (get('temperature_2m') === null) return null;
         const winds = levels.map(([level]) => ({ dir: get(`wind_direction_${level}hPa`), speed: get(`wind_speed_${level}hPa`) }));
         const [low, high] = levels.map(([, height]) => height);
         const freezing = get('freezing_level_height');
         return {
-            time: point.time.toISOString(),
+            time: moment.toISOString(),
             wind: winds.some(w => w.speed === null) ? null : mixWinds(winds, Math.min(1, Math.max(0, (altitude - low) / (high - low)))),
             surfaceWind: { dir: get('wind_direction_10m'), speed: Math.round(get('wind_speed_10m')), gust: Math.round(get('wind_gusts_10m')) },
             temperature: Math.round(get('temperature_2m')),
             qnh: Math.round(get('pressure_msl')),
+            pressure: get('pressure_msl'),
             lowCloud: get('cloud_cover_low'),
             midCloud: get('cloud_cover_mid'),
             visibility: get('visibility'),
@@ -98,7 +136,7 @@ export async function fetchForecast(points, altitude) {
             precipitation: get('precipitation'),
             hasThunderstorm: get('weather_code') >= 95
         };
-    });
+    };
 }
 
 // Mixes the wind vectors, the directions alone would fail around north

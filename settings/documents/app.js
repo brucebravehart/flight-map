@@ -1,3 +1,4 @@
+import { imageToPdf } from '../../pdf.js';
 import { StorageManager } from '../../storageManager.js';
 import { button, chartTitle, confirmDialog, toast } from '../../ui.js';
 
@@ -70,14 +71,26 @@ function openEditor(params) {
 }
 
 async function addChart() {
-    const file = $('file-input').files[0];
+    let file = $('file-input').files[0];
     $('file-input').value = '';
     if (!file) return;
-    if (file.type !== 'application/pdf' && !/\.pdf$/i.test(file.name)) {
-        toast('This is not a PDF. Choose a PDF file.', { type: 'error' });
+    const isPhoto = file.type.startsWith('image/');
+    if (!isPhoto && file.type !== 'application/pdf' && !/\.pdf$/i.test(file.name)) {
+        toast('Choose a PDF or a photo.', { type: 'error' });
         return;
     }
     $('btn-add').disabled = true;
+    if (isPhoto) {
+        try {
+            // A photo becomes a PDF with one page, from there on it is a chart like the others
+            file = new File([await imageToPdf(file)], `${file.name.replace(/\.\w+$/, '')}.pdf`, { type: 'application/pdf' });
+        } catch (err) {
+            console.error(err);
+            toast('This photo could not be read.', { type: 'error' });
+            $('btn-add').disabled = false;
+            return;
+        }
+    }
     toast(`Saving ${chartTitle(file.name)}…`);
     try {
         await storage.savePDF(file.name, file);
