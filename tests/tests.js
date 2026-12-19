@@ -373,6 +373,11 @@ test('translations', () => {
     equal(twice, [], 'entries that are there twice');
 });
 
+// tools/run_tests.py opens the page with ?report and waits for these messages
+const report = async (path, text) => {
+    if (location.search === '?report') await fetch(`/report/${path}`, { method: 'POST', body: text });
+};
+
 let failed = 0;
 for (const { name, run } of tests) {
     const item = document.createElement('li');
@@ -386,7 +391,9 @@ for (const { name, run } of tests) {
         console.error(name, err);
     }
     document.getElementById('results').append(item);
+    await report('test', item.textContent);
 }
 const summary = failed ? `FAILED ${failed} of ${tests.length}` : `PASSED ${tests.length}`;
 document.getElementById('summary').textContent = summary;
 document.title = `${summary} – FlightTrack tests`;
+await report('end', summary);

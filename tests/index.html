@@ -14,6 +14,14 @@
     <h1>Tests</h1>
     <p id="summary">Running…</p>
     <ul id="results"></ul>
+    <script>
+        // A file that can't be loaded or read stops the tests before they begin
+        window.addEventListener('error', (event) => {
+            const text = `FAILED to start: ${event.message || event.target.src}`;
+            document.getElementById('summary').textContent = text;
+            if (location.search === '?report') fetch('/report/end', { method: 'POST', body: text });
+        }, true);
+    </script>
     <script type="module" src="tests.js"></script>
 </body>
 

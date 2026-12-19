@@ -58,7 +58,7 @@ If you want to use it as a PWA, on iOS go to "share" > "more" > "add to home scr
 
 ## Tests
 
-Open `tests/` on a local server, for example with `python -m http.server`. The page checks the calculations (navigation,
+Run `python tools/run_tests.py`, or open `tests/` on a local server. The page checks the calculations (navigation,
 fuel, performance, NOTAM and DABS, airspaces, translations and more). The same page runs before every deployment, and
 nothing is published if a test fails.
 
