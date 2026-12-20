@@ -2,11 +2,13 @@
 
 import { button, confirmDialog, field, h, selectField, toast } from './../ui.js';
 import { options } from './../options.js';
+import { liftCircuit, selectCircuit } from './circuits.js';
 import { app, emit, events, getAircraft, getField } from './context.js';
 import { loadPointNames } from './neighbours.js';
 import { distance, formatDirection, samplePath } from './nav.js';
+import { chooseRunway } from './performance.js';
 import { getCurrentPhase, getEnd } from './phases.js';
-import { format, unitField } from './../units.js';
+import { format, formatPointLimits, unitField } from './../units.js';
 
 const WEBCAMS = new URL('./../data/webcams.json', import.meta.url);
 const CIRCUIT_DISTANCE = 1.2; // NM from the airfield to the closest line of its circuit
@@ -127,11 +129,35 @@ export async function searchPlaces(text, signal) {
 export function findCircuit(airfield, charts = app.map?.charts || []) {
     const found = !airfield ? [] : charts.filter(({ circuits }) => circuits?.lines.some(
         ({ points }) => points.some(([lng, lat]) => distance(airfield, { lng, lat }) < CIRCUIT_DISTANCE)));
-    const chart = found.find(c => c.title.toUpperCase().includes(airfield.ident)) || found[0];
-    return chart ? { chart: chart.title, ...chart.circuits } : null;
+    const chart = found.find(c => c.config?.airport === airfield.ident) || found.find(c => c.title.toUpperCase().includes(airfield.ident)) || found[0];
+    const flight = app.active || app.flight;
+    return chart ? { chart: chart.title, ...selectCircuit(chart.circuits, flight ? getAircraft(flight) : null) } : null;
 }
 
-const withLabels = (circuit) => circuit && { ...circuit, lines: circuit.lines.map(l => ({ ...l, label: l.altitude && format('altitude', l.altitude) })) };
+const KINDS = { single: 'single engine', multi: 'multi engine' };
+const toLabel = ({ altitude, kind }) => [format('altitude', altitude), KINDS[kind]].filter(Boolean).join('\n');
+
+// Puts a circuit on the map, the 3D view draws it at its height
+function drawCircuit(airfield, circuit) {
+    app.shownCircuit = circuit && { airfield, circuit };
+    app.map.setCircuit(circuit && { ...circuit, lines: circuit.lines.map(l => ({ ...l, label: l.altitude && toLabel(l) })) });
+    emit('circuit');
+}
+
+function getRunwayInUse(flight, airfield) {
+    const wind = findWind(flight, airfield);
+    return (wind && chooseRunway(airfield, wind)?.ident) || null;
+}
+
+/**
+ * @param {object} circuit - See findCircuit()
+ * @returns {object} See liftCircuit(), each line with a label
+ */
+export function getLiftedCircuit({ airfield, circuit }) {
+    const flight = app.active || app.flight;
+    const lifted = liftCircuit(circuit, airfield, flight ? getAircraft(flight) : null, getNote(airfield.ident)?.circuitAltitude ?? null, getRunwayInUse(flight, airfield));
+    return { ...lifted, lines: lifted.lines.map(l => ({ ...l, label: toLabel(l) })) };
+}
 
 export function findWind(flight, airfield) {
     const report = flight?.briefing?.metars?.find(m => m.ident === airfield.ident);
@@ -140,8 +166,8 @@ export function findWind(flight, airfield) {
     return flight?.briefing?.places?.[which]?.surfaceWind || null;
 }
 
-export function describeCircuit({ chart, lines }) {
-    const altitudes = [...new Set(lines.map(l => l.altitude).filter(Boolean))].sort((a, b) => a - b).map(a => format('altitude', a));
+export function describeCircuit({ chart, lines, altitude }) {
+    const altitudes = [...new Set([...lines.map(l => l.altitude), altitude].filter(Boolean))].sort((a, b) => a - b).map(a => format('altitude', a));
     return `Circuit from the chart ${chart}${altitudes.length ? `, ${altitudes.join(' and ')}` : ''}`;
 }
 
@@ -155,7 +181,7 @@ export function followCircuit() {
     if (key === shown) return;
     shown = key;
     app.circuit = findCircuit(airfield);
-    app.map.setCircuit(withLabels(app.circuit));
+    drawCircuit(airfield, app.circuit);
 }
 
 // On the ground, from the card of an airfield
@@ -163,7 +189,7 @@ export function showCircuit(airfield) {
     const circuit = findCircuit(airfield);
     if (!circuit) return;
     shown = null;
-    app.map.setCircuit(withLabels(circuit));
+    drawCircuit(airfield, circuit);
     app.map.showPoints(circuit.lines.flatMap(l => l.points).map(([lng, lat]) => ({ lng, lat })), 14);
     toast(`${describeCircuit(circuit)}. Read the chart for its rules.`, { duration: 8000 });
 }
@@ -211,15 +237,23 @@ export function createWebcamCard() {
 
 export async function loadPoints() {
     let points = await app.storage.getAll('points');
-    // The area charts of the pilot have the official ones
+    loadPointNames(points, app.fields);
+    // The charts of the pilot have the official ones. They replace all others of this airfield.
     for (const { ident, issue, points: official } of app.fields.facts.values()) {
         if (!official?.length) continue;
-        const names = official.map(p => p.ident);
-        points = points.filter(p => p.field !== ident || !names.includes(p.ident))
-            .concat(official.map(p => ({ ...p, id: `aip-${ident}-${p.ident}`, name: p.ident, field: ident, source: `AIP ${issue}` })));
+        const added = official.map(p => ({ ...p, id: `aip-${ident}-${p.ident}`, name: p.ident, field: ident, source: `AIP ${issue}` }));
+        loadPointNames(added, app.fields);
+        points = points.filter(p => p.field !== ident && !p.label.startsWith(`${ident} `)).concat(added);
     }
-    loadPointNames(points, app.fields);
     app.points = points;
+}
+
+/**
+ * "Compulsory reporting point, max 4500 ft"
+ */
+export function describePoint(point) {
+    const kind = point.kind === 'inbound' ? 'Compulsory when arriving' : point.kind === 'request' ? 'Only on request' : point.isMandatory ? 'Compulsory reporting point' : 'Reporting point';
+    return [kind, formatPointLimits(point)].filter(Boolean).join(', ');
 }
 
 export const pointToWaypoint = (p) => ({ name: p.label, lng: p.lng, lat: p.lat });
@@ -230,7 +264,7 @@ export function searchPoints(text, limit = 4) {
     const own = app.ownPoints.filter(p => p.name.toLowerCase().includes(query)).slice(0, limit)
         .map(p => ({ ident: p.name, name: p.remark || 'My place', place: ownToWaypoint(p) }));
     return own.concat((app.points || []).filter(p => p.label.toLowerCase().startsWith(query) || p.name.toLowerCase().startsWith(query)).slice(0, limit)
-        .map(p => ({ ...pointToWaypoint(p), ident: p.label, name: p.isMandatory ? 'Compulsory reporting point' : 'Reporting point', point: p })));
+        .map(p => ({ ...pointToWaypoint(p), ident: p.label, name: describePoint(p), point: p })));
 }
 
 // "2 NM north of LSZB", for the radio and emergencies

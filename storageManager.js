@@ -7,7 +7,7 @@ const RECORD_STORES = {
     airfields: 'id', // Airfields and navaids, see flight/airfields.js
     airspaces: 'id',
     ink: 'id', // Handwritten notes, see flight/ink.js
-    chart_images: 'id', // Drawn first pages of the PDFs, the id is the name of the PDF
+    chart_images: 'id', // Drawn pages of the PDFs, the id is the name of the PDF, with the page for all but the first
     chart_facts: 'id', // What is written on the PDFs, see flight/chartFacts.js, with the same id
     routes: 'id', // Saved routes, see flight/routes.js
     points: 'id', // VFR reporting points, see flight/neighbours.js
@@ -245,11 +245,17 @@ export class StorageManager {
         });
     }
 
+    // The images of all pages but the first, see getImageId() in mapManager.js
+    _getFurtherPages(name) {
+        return IDBKeyRange.bound(`${name}#`, `${name}#\uffff`);
+    }
+
     async savePDF(name, fileBlob) {
         return new Promise((resolve, reject) => {
             const transaction = this.db.transaction(['pdf_charts', 'chart_images', 'chart_facts'], 'readwrite');
             const store = transaction.objectStore('pdf_charts');
             for (const other of ['chart_images', 'chart_facts']) transaction.objectStore(other).delete(name); // Belongs to the previous issue
+            transaction.objectStore('chart_images').delete(this._getFurtherPages(name));
 
             const dataRecord = {
                 name: name,
@@ -311,6 +317,7 @@ export class StorageManager {
         return new Promise((resolve, reject) => {
             const transaction = this.db.transaction(['pdf_charts', 'chart_configs', 'chart_images', 'chart_facts'], 'readwrite');
             for (const store of ['pdf_charts', 'chart_images', 'chart_facts']) transaction.objectStore(store).delete(name);
+            transaction.objectStore('chart_images').delete(this._getFurtherPages(name));
 
             const configStore = transaction.objectStore('chart_configs');
             configStore.index('by_pdf').getAllKeys(name).onsuccess = (event) => {

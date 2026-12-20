@@ -3,6 +3,7 @@
 
 import { button, h, toast } from './../ui.js';
 import { computePlan, getAltitudeProfile } from './calculations.js';
+import { getCircuitSlopes, getRunwayEnds, orientLines } from './circuits.js';
 import { app, getAircraft, getField } from './context.js';
 import { bearing, destination, distance, FEET, normalize, turn } from './nav.js';
 import { chooseRunway, getCruise } from './performance.js';
@@ -27,21 +28,13 @@ export const isSimulating = () => Boolean(state);
 
 // --- The path ---
 
-// Some airfields have no positions for the ends of their runway. Then it lies around the airfield, in the known direction.
-function getEnds(field, { ends, length }) {
-    if (ends.length !== 2) return null;
-    if (ends.every(e => Number.isFinite(e.lng) && Number.isFinite(e.lat))) return ends;
-    if (!length || !Number.isFinite(ends[0].heading)) return null;
-    return ends.map((e, i) => ({ ...e, ...destination(field, ends[0].heading + (i ? 0 : 180), length / 1852 / 2) }));
-}
-
 /**
  * The longest runway, in the direction that fits the course, from its beginning to its end
  */
 function findRunway(waypoint, course) {
     const field = getField(waypoint);
     const ways = (field?.runways || []).flatMap((runway) => {
-        const [a, b] = getEnds(field, runway) || [];
+        const [a, b] = getRunwayEnds(field, runway) || [];
         return a ? [{ length: runway.length || 0, ends: Math.abs(turn(bearing(a, b), course)) <= 90 ? [a, b] : [b, a] }] : [];
     });
     return ways.sort((a, b) => b.length - a.length)[0]?.ends || null;
@@ -121,54 +114,63 @@ function followCircuit(flight, from) {
     const field = getField(flight.route[0]);
     const circuit = findCircuit(field);
     if (!circuit) return null;
-    const usable = field.runways.map(r => ({ ...r, ends: getEnds(field, r) })).filter(r => r.ends);
-    const best = chooseRunway({ ...field, runways: usable }, findWind(flight, field));
-    const ways = usable.flatMap(r => [r.ends, r.ends.toReversed()]).sort((a, b) => (b[0].ident === best?.ident) - (a[0].ident === best?.ident));
-    for (const [threshold, end] of ways) {
-        const lines = joinCircuit(circuit.lines.map(l => ({ ...l, points: l.points.map(([lng, lat]) => ({ lng, lat })) })), end, threshold);
-        if (!lines) continue;
+    const usable = field.runways.map(r => ({ ...r, ends: getRunwayEnds(field, r) })).filter(r => r.ends);
+    const wind = findWind(flight, field);
+    const best = chooseRunway({ ...field, runways: usable }, wind);
+    const ways = usable.flatMap(r => [r.ends, r.ends.toReversed()]);
+    const found = ways.flatMap(([threshold, end]) => {
+        const lines = joinCircuit(orientLines(circuit, field, getAircraft(flight), threshold.ident), end, threshold);
+        if (!lines) return [];
         const course = bearing(threshold, end);
-        const touchdown = destination(threshold, course, 0.05);
-        const altitude = lines.find(l => l.altitude)?.altitude ?? getNote(field.ident)?.circuitAltitude ?? from + 1000;
-        // A wide turn if the circuit begins in another direction than the runway
-        const [first, second] = lines[0].points;
-        const away = destination(end, course, 0.3);
-        const start = Math.abs(turn(course, bearing(end, first))) > 45 ? createCurve(away, course, first, bearing(first, second)) : [];
-        return {
-            points: [threshold, end, ...start, ...lines.flatMap(l => l.points), threshold, touchdown, destination(touchdown, course, Math.min(STOP, distance(threshold, end) * 0.8))].map(({ lng, lat }) => ({ lng, lat, d: null })),
-            touchdown, altitude
-        };
-    }
-    return null;
+        const points = lines.flatMap(l => l.points);
+        // The final has to lead to this runway, and not to its other end
+        const isWrong = Math.abs(turn(course, bearing(points.at(-2), points.at(-1)))) > 60;
+        return [{ threshold, end, course, lines, points, isWrong, isOther: Boolean(wind) && threshold.ident !== best?.ident, length: points.slice(1).reduce((sum, p, i) => sum + distance(points[i], p), 0) }];
+    }).sort((a, b) => a.isWrong - b.isWrong || a.isOther - b.isOther || a.length - b.length);
+    if (!found.length) return null;
+    const { threshold, end, course, lines, points } = found[0];
+    const touchdown = destination(threshold, course, 0.05);
+    const altitude = lines.find(l => l.altitude)?.altitude ?? circuit.altitude ?? getNote(field.ident)?.circuitAltitude ?? from + 1000;
+    // A wide turn if the circuit begins in another direction than the runway
+    const [first, second] = points;
+    const away = destination(end, course, 0.3);
+    const start = Math.abs(turn(course, bearing(end, first))) > 45 ? createCurve(away, course, first, bearing(first, second)) : [];
+    return {
+        points: [threshold, end, ...start, ...points, threshold, touchdown, destination(touchdown, course, Math.min(STOP, distance(threshold, end) * 0.8))].map(({ lng, lat }) => ({ lng, lat, d: null })),
+        touchdown, altitude
+    };
 }
 
+const FIRST_GAP = 2.5; // NM from the runway to the first line, some charts draw the departure as another arrow
 const TOUCH = 0.15; // NM between two lines that belong together
+const LAST_GAP = 1.5; // NM to the runway, if an arrow points to it
 const MAX_GAP = 1; // NM between two lines of a circuit, where the chart has an arrow or the number of the runway
 
 /**
  * Puts the lines of a circuit in the order of the flight, from one place to another
- * @param {{ points: { lng, lat }[], altitude }[]} lines
+ * @param {{ points: { lng, lat }[], altitude, isKnown }[]} lines - isKnown: only in this direction
  * @returns {Array|null} Lines in their direction of flight
  */
 export function joinCircuit(lines, from, to) {
     const reverse = (line) => ({ ...line, points: line.points.toReversed() });
+    const both = (line) => (line.isKnown ? [line] : [line, reverse(line)]);
     const getLength = ({ points }) => points.slice(1).reduce((sum, p, i) => sum + distance(points[i], p), 0);
-    const gaps = (line) => [distance(from, line.points[0]), distance(line.points.at(-1), to)];
+    const fits = (line) => distance(from, line.points[0]) < (line.isKnown ? FIRST_GAP : MAX_GAP) && distance(line.points.at(-1), to) < (line.isKnown ? LAST_GAP : MAX_GAP);
     // One line for everything. The shortest one is the inner circuit.
-    const whole = lines.filter(l => getLength(l) > 2).sort((a, b) => getLength(a) - getLength(b)).flatMap(l => [l, reverse(l)]).find(l => Math.max(...gaps(l)) < MAX_GAP);
+    const whole = lines.filter(l => getLength(l) > 2).sort((a, b) => getLength(a) - getLength(b)).flatMap(both).find(fits);
     if (whole) return [whole];
     const rest = new Set(lines.filter(l => getLength(l) > 0.5));
     const way = [];
     let position = from;
     while (rest.size) {
-        const next = [...rest].flatMap(l => [{ line: l, way: l }, { line: l, way: reverse(l) }])
+        const next = [...rest].flatMap(l => both(l).map(way => ({ line: l, way })))
             .map(o => ({ ...o, gap: distance(position, o.way.points[0]) })).sort((a, b) => a.gap - b.gap)[0];
-        if (next.gap > MAX_GAP) return null;
+        if (!next || next.gap > (!way.length && next.way.isKnown ? FIRST_GAP : MAX_GAP)) return null;
         way.push(next.way);
         rest.delete(next.line);
         position = next.way.points.at(-1);
         // Already close to the runway, but the next line may begin right here and lead closer
-        const goesOn = [...rest].flatMap(l => [l, reverse(l)]).some(l => distance(position, l.points[0]) < TOUCH && distance(l.points.at(-1), to) < distance(position, to));
+        const goesOn = [...rest].flatMap(both).some(l => distance(position, l.points[0]) < TOUCH && distance(l.points.at(-1), to) < distance(position, to));
         if (distance(position, to) < MAX_GAP / 2 && !goesOn) return way;
     }
     // The last piece of the final approach can be too short to be in the list
@@ -211,6 +213,7 @@ function describePath(flight, { points, touchdown, altitudeAt, altitude: level }
     const plan = computePlan(flight);
     const cruise = getCruise(aircraft, flight.altitude).tas || 100;
     const climbSpeed = aircraft?.climbSpeed || 75;
+    const circuit = getCircuitSlopes(aircraft);
     const ends = []; // Of the legs, with their ground speeds
     plan.legs.reduce((d, leg) => { ends.push([d + leg.distance, leg.groundSpeed || cruise]); return d + leg.distance; }, 0);
     const slope = last ? Math.max(GLIDE, (altitudeAt(last.d) - to) / Math.max(0.1, landing - last.s)) : GLIDE;
@@ -225,7 +228,7 @@ function describePath(flight, { points, touchdown, altitudeAt, altitude: level }
         else if (p.d !== null) altitude = altitudeAt(p.d);
         else if (first && p.s < first.s) altitude = from + (altitudeAt(first.d) - from) * Math.max(0, (p.s - ROLL) / (first.s - ROLL));
         else if (last) altitude = Math.min(altitudeAt(last.d), to + (landing - p.s) * slope);
-        else altitude = Math.min(level, from + Math.max(0, p.s - ROLL) * STEEPEST, to + (landing - p.s) * GLIDE);
+        else altitude = Math.min(level, from + Math.max(0, p.s - ROLL) * circuit.up, to + (landing - p.s) * circuit.down);
         const left = landing - p.s;
         let speed;
         if (left <= 0) speed = LANDING_SPEED * Math.sqrt(Math.max(0, (total - p.s) / (total - landing)));

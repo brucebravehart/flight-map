@@ -64,9 +64,10 @@ export const saveQueue = (queue) => sessionStorage.setItem(QUEUE_KEY, JSON.strin
  * Opens the editor, which aligns these charts and then shows one after the other
  * @param {string[]} names - PDFs
  * @param {'charts'|'map'} returnTo - Page at the end
+ * @param {boolean} isMore - These charts are already in use, only their further pages are added
  */
-export function startAligning(names, returnTo = 'charts', problems = []) {
-    saveQueue({ names, items: null, index: 0, saved: 0, problems, returnTo });
+export function startAligning(names, returnTo = 'charts', problems = [], isMore = false) {
+    saveQueue({ names, items: null, index: 0, saved: 0, problems, returnTo, isMore });
     window.location.href = EDITOR;
 }
 
@@ -79,10 +80,11 @@ export function startReview(configs) {
 /**
  * @param {number} saved - How many charts were confirmed
  */
-export function finishQueue({ saved, problems, returnTo }) {
+export function finishQueue({ saved, problems, returnTo, isMore, items }) {
     sessionStorage.removeItem(QUEUE_KEY);
     const done = saved && `${saved === 1 ? '1 chart is' : `${saved} charts are`} ready. They appear by themselves in the phases of a flight.`;
-    leaveMessage([...problems, done].filter(Boolean).join(' '), problems.length > 0, returnTo);
+    const nothing = isMore && !items?.length && 'No further pages could be placed on the map.';
+    leaveMessage([...problems, done, nothing].filter(Boolean).join(' '), problems.length > 0, returnTo);
 }
 
 // The next page shows it

@@ -7,7 +7,12 @@ import { listTiles, toShapes } from './../settings/storage/coverage.js';
 import { readPhotoTime } from './../flight/papers.js';
 import { describeFoehn, findMinimumIssues, isUsualAltitude } from './../flight/advice.js';
 import { AirfieldDirectory, estimateVariation, getAvailable, getRunwayKey, parseCsv, toMorse } from './../flight/airfields.js';
-import { mergeFacts, readFacts } from './../flight/chartFacts.js';
+import { mergeFacts, mergePoints, readFacts } from './../flight/chartFacts.js';
+import { readPoints } from './../chartPoints.js';
+import { readChart } from './../settings/overlays/edit/chartDetection.js';
+import { matchPages } from './../settings/overlays/edit/chartPages.js';
+import { suggestCharts } from './../flight/phases.js';
+import { placementTitle } from './../ui.js';
 import { applyOfficial, describeSources, getInformationAlong, getInformationAt, informationToGeoJson, loadOfficial } from './../flight/official.js';
 import { checkRunway } from './../flight/assist.js';
 import { findCrossings, findSections, parseLimit, parseOpenAir } from './../flight/airspaces.js';
@@ -19,6 +24,7 @@ import { formatElapsed, getElapsed } from './../flight/clock.js';
 import { createGrid, interpolate } from './../flight/forecastMap.js';
 import { findCircuit, parsePlaces } from './../flight/places.js';
 import { clipLine, placeCircuits } from './../chartCircuits.js';
+import { getCircuitSlopes, liftCircuit, selectCircuit } from './../flight/circuits.js';
 import { createInactiveTest, findAreas, findMarkable, getActiveSpaces, getDabs, isInDabs, saveDabs } from './../flight/activity.js';
 import { createPath, getPosition, joinCircuit, move } from './../flight/simulator.js';
 import { parseStations, parseTraffic, rateMetar } from './../flight/live.js';
@@ -161,6 +167,79 @@ test('runway of an airfield sheet', () => {
     equal(points, [{ page: [0.35, 0.2], map: e }, { page: [0.72, 0.8], map: w }], 'each number at its end');
     equal(matchRunway({ ...runway, length: 850 }, runways, [7.4164, 47.1814]), null, 'other length');
     equal(matchRunway({ ...runway, ends: [{ number: 15, page: [0, 0] }, { number: 33, page: [1, 1] }] }, runways, [7.4164, 47.1814]), null, 'other direction');
+});
+
+test('enlarged plan of an airfield', () => {
+    // Two rows of buildings in meters, on a plan with 4 m per point and on a turned one with 1 m per point
+    const buildings = [[300, 200, 60, 25], [390, 210, 33, 48], [470, 190, 80, 20], [310, 300, 22, 70], [420, 320, 95, 31], [900, 700, 40, 40], [1200, 900, 70, 20]];
+    const corners = buildings.flatMap(([x, y, w, h]) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]);
+    const toPage = (metersPerPoint, list, directions) => ({ width: 400, height: 500, corners: list, directions, printed: { drawing: { metersPerPoint } } });
+    const turn = (28 * Math.PI) / 180;
+    const move = ([x, y]) => [(x - 280) * Math.cos(turn) - (y - 180) * Math.sin(turn) + 160, (x - 280) * Math.sin(turn) + (y - 180) * Math.cos(turn) + 20];
+    const match = matchPages(toPage(4, corners, [0]), toPage(1, corners.slice(0, 20).map(move), [28]));
+    equal(match.count, 20, 'all corners');
+    const [x, y] = match.place(move([420, 320]).map((v, i) => v / [400, 500][i]));
+    near(x * 1600, 420, 0.5, 'to the right');
+    near(y * 2000, 320, 0.5, 'down');
+    const other = [[50, 60], [93, 60], [93, 170], [141, 170], [141, 222], [207, 222], [207, 301], [19, 301], [19, 187], [50, 187], [260, 41], [333, 99]];
+    equal(matchPages(toPage(4, corners, [0]), toPage(1, other, [0])), null, 'another airfield');
+});
+
+// A page of a chart, with only what the readers need from pdf.js
+function createPage(texts, paths) {
+    const OPS = Object.fromEntries(['save', 'restore', 'transform', 'setFillRGBColor', 'setStrokeRGBColor', 'paintFormXObjectBegin', 'paintFormXObjectEnd', 'constructPath', 'rectangle', 'moveTo', 'lineTo', 'curveTo', 'curveTo2', 'curveTo3', 'closePath', 'fill', 'eoFill', 'stroke', 'closeStroke', 'fillStroke', 'eoFillStroke', 'closeFillStroke', 'closeEOFillStroke'].map((name, i) => [name, i + 1]));
+    const transform = (a, b) => [a[0] * b[0] + a[2] * b[1], a[1] * b[0] + a[3] * b[1], a[0] * b[2] + a[2] * b[3], a[1] * b[2] + a[3] * b[3], a[0] * b[4] + a[2] * b[5] + a[4], a[1] * b[4] + a[3] * b[5] + a[5]];
+    globalThis.pdfjsLib = { OPS, Util: { transform, applyTransform: ([x, y], m) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]] } };
+    const height = 600;
+    const list = paths.flatMap(({ points, color, isFill }) => [
+        [isFill ? OPS.setFillRGBColor : OPS.setStrokeRGBColor, color],
+        [OPS.constructPath, [points.map((_, i) => (i ? OPS.lineTo : OPS.moveTo)), points.flatMap(([x, y]) => [x, height - y])]],
+        [isFill ? OPS.fill : OPS.stroke, null]
+    ]);
+    return {
+        rotate: 0,
+        getViewport: () => ({ width: 420, height, transform: [1, 0, 0, -1, 0, height], convertToViewportPoint: (x, y) => [x, height - y] }),
+        getTextContent: async () => ({ items: texts.map(([str, x, y, size = 10]) => ({ str, width: str.length * size * 0.5, transform: [size, 0, 0, size, x, height - y] })) }),
+        getOperatorList: async () => ({ fnArray: list.map(l => l[0]), argsArray: list.map(l => l[1]) })
+    };
+}
+
+test('reporting points drawn on a chart', async () => {
+    const dark = [47, 41, 18];
+    const square = (x, y, w, h) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+    const symbol = (x, y, isFull, color = dark) => [
+        ...[0, 1, 2, 3, 4].map(k => ({ color, points: [0, 1, 2, 3].map(i => ((k * 72 + i * 18) * Math.PI) / 180).map(a => [x + 6.6 * Math.cos(a), y + 6.6 * Math.sin(a)]) })),
+        ...(isFull ? [{ color, isFill: true, points: [[x, y + 6.7], [x + 4.7, y + 14.5], [x - 4.7, y + 14.5]] }] : []),
+        { color, points: [[x, y + 6.7], [x + 4.7, y + 14.5], [x - 4.7, y + 14.5], [x, y + 6.7]] }
+    ];
+    const page = createPage([
+        ['2 600 000', 52, 498, 5], ['1 200 000', 56, 496, 5], ['W', 128, 150], ['MAX', 130, 162, 5.7], ['4500', 130, 168, 5.7], ['ABM', 300, 300], ['ALTREU', 300, 311], ['E', 380, 60], ['HE', 222, 390, 7]
+    ], [{ color: dark, points: square(50, 50, 350, 450) }, ...symbol(115, 148, true), ...symbol(285, 305, false), ...symbol(210, 390, true, [162, 44, 40])]);
+    const points = (await readPoints(page)).sort((a, b) => b.ident.localeCompare(a.ident));
+    equal(points.map(p => [p.ident, p.kind, p.limits]), [['W', 'compulsory', [{ type: 'MAX', value: 4500 }]], ['ABM ALTREU', 'request', []]], 'without the letters at the edge and the points of helicopters');
+    near(points[0].page[0] * 420, 115, 0.1, 'in the middle of the circle');
+    near(points[0].page[1] * 600, 148, 0.1, 'not at the triangle');
+});
+
+test('runway of three pieces on a turned sheet', async () => {
+    // 1:10 000 is 3.528 m per point. The runway lies from left to right, with north at the right the numbers are 36 and 18.
+    const bar = (x, length) => ({ color: [40, 40, 40], isFill: true, points: [[x, 300], [x + length, 300], [x + length, 308.5], [x, 308.5]] });
+    const page = createPage([['skyguide', 20, 590], ['LSTT', 300, 40], ['1:10 000', 60, 500], ['1000 x 30', 200, 290]], [bar(60, 20), bar(80, 240), bar(320, 23.4)]);
+    const { runway, drawing, airports } = await readChart(page);
+    equal([Math.round(runway.length / 10), runway.ends.map(e => e.number)], [100, [9, 27]], 'joined');
+    equal([drawing.turn, airports], [0, ['LSTT']], 'sheet');
+});
+
+test('charts and reporting points of an airfield', () => {
+    const at = (ident, lng, more = {}) => ({ ident, lng, lat: 47, ...more });
+    const merged = mergePoints([at('E', 7.6, { isMandatory: true })], [at('E', 7.601, { kind: 'inbound', max: 4500 }), at('W', 7.2, { kind: 'request' })]);
+    equal(merged, [at('E', 7.6, { isMandatory: true, kind: 'inbound', max: 4500 }), at('W', 7.2, { kind: 'request' })], 'printed position, drawn altitude');
+    equal(mergePoints([at('E', 7.6, { max: 4500 })], [at('E', 7.6, { max: 4000 })])[0].max, 4000, 'the lower limit counts');
+    const place = { center: [7.4, 47.18], scale: 0.01, orientation: 0, aspect: 0.7 };
+    const charts = [{ page: 1 }, { page: 2, scale: 0.002 }, { page: 3 }].map((c, i) => ({ id: i, title: 'x', config: { ...place, pdf_name: 'LSTT.pdf', airport: 'LSTT', ...c } }));
+    charts.push({ id: 9, title: 'LSTT', config: { ...place, center: [9, 46], pdf_name: 'a.pdf', airport: 'LSXX' } });
+    equal(suggestCharts({ name: 'LSTT', lng: 7.4, lat: 47.18 }, charts), [0, 1], 'without the repeated plan and the chart of another airfield');
+    equal([placementTitle({ pdf_name: 'LSTT.pdf', part: 'CTR' }), placementTitle({ pdf_name: 'LSTT.pdf', page: 2, part: 'RMZ' })], ['LSTT', 'LSTT – 2 RMZ'], 'titles');
 });
 
 test('turn-back point', () => {
@@ -457,6 +536,56 @@ test('circuits of a chart', () => {
     const around = { points: [place(0.8, 0), place(1.1, 0.4), place(0, 0.4)], altitude: 2300 };
     const base = { points: [place(0, 0.4), place(-0.6, 0.3), place(-0.3, 0)], altitude: null };
     equal(joinCircuit([base, around], place(0.3, 0), place(0, 0)).length, 2, 'no corner is cut');
+});
+
+test('circuit at its real height', () => {
+    const field = { ident: 'LSTT', lng: 8, lat: 47, elevation: 1000, runways: [] };
+    const at = (x, y) => { const p = destination(destination(field, 90, x), 0, y); return [p.lng, p.lat]; };
+    const end = (x) => { const [lng, lat] = at(x, 0); return { lng, lat }; };
+    field.runways = [{ length: 741, ends: [{ ident: '09', heading: 90, ...end(-0.2) }, { ident: '27', heading: 270, ...end(0.2) }] }];
+    // An arrowhead at the end of a line, with its tip in this direction (east, north)
+    const arrow = (x, y, u, v) => [at(x + u * 0.1, y + v * 0.1), at(x - v * 0.03, y + u * 0.03), at(x + v * 0.03, y - u * 0.03)];
+    const first = { points: [at(0.4, 0), at(2, 0), at(2, 1)], altitude: null };
+    const downwind = { points: [at(1.9, 1.1), at(-3, 1.1)], altitude: 2000 };
+    const last = { points: [at(-3.1, 1), at(-3.1, 0), at(-0.4, 0)], altitude: null };
+    const arrows = [arrow(2, 1, 0, 1), arrow(-3, 1.1, -1, 0), arrow(-0.4, 0, 1, 0)];
+    const { lines, arrows: heads } = liftCircuit({ lines: [first, downwind, last], arrows, altitude: null }, field, null);
+    const height = (line, i) => lines[line].points.at(i).altitude;
+    // 500 ft/min at 75 kt are 400 ft per NM, from the middle of the runway
+    near(height(0, 0), 1160, 5, 'begins to climb');
+    near(height(0, -1), 2000, 1, 'has reached the circuit');
+    equal([lines[0].altitude, lines[2].altitude, lines[2].isAssumed], [2000, 2000, false], 'all lines of a circuit have its altitude');
+    near(height(2, -1), 1080, 5, 'shortly before the threshold');
+    ok(lines.flatMap(l => l.points).every(p => p.altitude >= 1000 && p.altitude <= 2000), 'between the airfield and the circuit');
+    equal(heads.length, 3, 'arrowheads');
+    // The same lines, drawn from their end to their beginning
+    const turned = [first, downwind, last].map(l => ({ ...l, points: l.points.toReversed() }));
+    const again = liftCircuit({ lines: turned, arrows, altitude: null }, field, null);
+    near(again.lines[0].points[0].altitude, 1160, 5, 'the arrowheads tell the direction');
+    const slow = liftCircuit({ lines: [first, downwind, last], arrows, altitude: null }, field, { climbRate: 250, climbSpeed: 75, descentRate: 500 });
+    near(slow.lines[0].points[0].altitude, 1080, 5, 'a weak aircraft');
+    const unknown = liftCircuit({ lines: [{ ...downwind, altitude: null }], arrows: [], altitude: null }, field, null);
+    equal([unknown.lines[0].altitude, unknown.lines[0].isAssumed], [2000, true], '1000 ft above the airfield is assumed');
+    equal(liftCircuit({ lines: [{ ...downwind, altitude: null }], arrows: [], altitude: 2500 }, field, null).lines[0].altitude, 2500, 'altitude of the legend');
+    equal(getCircuitSlopes(null), { up: 400, down: 400 }, 'without an aircraft');
+    const kinds = { lines: [{ kind: 'single' }, { kind: 'multi' }, { kind: null }], arrows: ['a', 'b'], arrowKinds: ['single', 'multi'] };
+    const select = (aircraft) => { const c = selectCircuit(kinds, aircraft); return [c.lines.length, c.arrows.join('')]; };
+    equal([null, { engine: 'SE' }, { engine: 'ME' }].map(select), [[3, 'ab'], [2, 'a'], [2, 'b']], 'one or several engines');
+    // A circuit in both directions: the runway in use decides
+    const both = [arrow(1.9, 1.1, 1, 0), arrow(-3, 1.1, -1, 0), arrow(0.4, 0, -1, 0), arrow(-0.4, 0, 1, 0)];
+    for (const [runway, end] of [['09', 2], ['27', 0]]) {
+        const { lines: way } = liftCircuit({ lines: [first, downwind, last], arrows: both, altitude: null }, field, null, null, runway);
+        near(way[end].points.at(-1).altitude, 1080, 5, `lands on runway ${runway}`);
+        near(way[2 - end].points[0].altitude, 1160, 5, `takes off from runway ${runway}`);
+    }
+});
+
+test('cruise climb', () => {
+    const aircraft = { climbRate: 800, climbSpeed: 70, cruiseClimbRate: 500, cruiseClimbSpeed: 90, descentRate: 500 };
+    near(getClimb(aircraft, 6500, { from: 1500, to: 1500 }, 120, 60).minutes, 10, 0.001, 'counts for the route');
+    near(getClimb(aircraft, 6500, { from: 1500, to: 1500 }, 120, 60).distance, 15, 0.001, 'with its own speed');
+    near(getCircuitSlopes(aircraft).up, 685.7, 0.1, 'the circuit uses the climb after take-off');
+    near(getCircuitSlopes({ ...aircraft, climbRate: null }).up, 333.3, 0.1, 'or the only one there is');
 });
 
 test('areas that are not active', () => {

@@ -23,6 +23,12 @@ export function getCruise(aircraft, altitude) {
     return { tas: a.tas + (b.tas - a.tas) * share, flow: a.flow + (b.flow - a.flow) * share };
 }
 
+// The climb on the route: the cruise climb, or the climb after take-off if it is the only one
+export function getRouteClimb(aircraft) {
+    const isCruise = Boolean(aircraft?.cruiseClimbRate);
+    return { rate: (isCruise ? aircraft.cruiseClimbRate : aircraft?.climbRate) || null, speed: (isCruise && aircraft.cruiseClimbSpeed) || aircraft?.climbSpeed || null };
+}
+
 /**
  * Climb and descent as distances along the route
  * @param {{ from: number, to: number }} elevation - Of the airfields in ft
@@ -30,10 +36,11 @@ export function getCruise(aircraft, altitude) {
  *   rate descentDistance is null.
  */
 export function getClimb(aircraft, altitude, elevation, groundSpeed, total) {
-    if (!aircraft?.climbRate || !aircraft.climbSpeed || elevation.from === null) return null;
+    const { rate, speed } = getRouteClimb(aircraft);
+    if (!rate || !speed || elevation.from === null) return null;
     let up = Math.max(0, altitude - elevation.from);
     const down = elevation.to === null ? 0 : Math.max(0, altitude - elevation.to - CIRCUIT_HEIGHT);
-    const climbDistance = (feet) => (feet / aircraft.climbRate / 60) * aircraft.climbSpeed;
+    const climbDistance = (feet) => (feet / rate / 60) * speed;
     let descentDistance = aircraft.descentRate && elevation.to !== null ? (down / aircraft.descentRate / 60) * groundSpeed : null;
     const needed = climbDistance(up) + (descentDistance || 0);
     const isShort = needed > total && needed > 0;
@@ -41,7 +48,7 @@ export function getClimb(aircraft, altitude, elevation, groundSpeed, total) {
         up *= total / needed;
         descentDistance = descentDistance && (descentDistance * total) / needed;
     }
-    return { minutes: up / aircraft.climbRate, distance: climbDistance(up), flow: aircraft.climbFlow || null, descentDistance, isShort };
+    return { minutes: up / rate, distance: climbDistance(up), flow: aircraft.climbFlow || null, descentDistance, isShort };
 }
 
 /**
@@ -50,7 +57,8 @@ export function getClimb(aircraft, altitude, elevation, groundSpeed, total) {
  *   limits: see getLimits() }
  */
 export function getPlannedAltitude(aircraft, altitude, { from, to, flown, left, limits = [] }) {
-    const up = aircraft?.climbRate && aircraft.climbSpeed ? (aircraft.climbRate * 60) / aircraft.climbSpeed : USUAL_SLOPE;
+    const climb = getRouteClimb(aircraft);
+    const up = climb.rate && climb.speed ? (climb.rate * 60) / climb.speed : USUAL_SLOPE;
     const speed = getCruise(aircraft, altitude).tas;
     const down = aircraft?.descentRate && speed ? (aircraft.descentRate * 60) / speed : USUAL_SLOPE;
     // Descends before a maximum and climbs again after it. A minimum comes last, it is usually there because of the terrain.

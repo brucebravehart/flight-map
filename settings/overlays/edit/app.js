@@ -3,8 +3,11 @@ import {
     fitChart, fitScaledChart, fitSwissChart, fromMercator, getGridCorners, getManualCorners, toMercator
 } from './../../../chartGeometry.js';
 import { matchRunway, mergeRunways, readChart } from './chartDetection.js';
+import { matchPages, readPages } from './chartPages.js';
+import { addFindings, drawFindings, readFindings, setFindingsVisible } from './findings.js';
+import { drawPage } from './../../../pdf.js';
 import { finishQueue, getQueue, leaveMessage, saveQueue } from './../queue.js';
-import { button, chartTitle, h, parseNumber, perFrame, setFieldError, toast } from './../../../ui.js';
+import { button, chartTitle, h, placementTitle, parseNumber, perFrame, setFieldError, toast } from './../../../ui.js';
 
 const storage = new StorageManager();
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
@@ -14,6 +17,9 @@ const urlParams = new URLSearchParams(window.location.search);
 const queue = urlParams.has('review') ? getQueue() : null;
 let targetConfigId = urlParams.get('configId');
 let targetPdfName = null;
+let target = {}; // { page, clip, part, spots, source }: which part of the PDF, see alignChart()
+let airport = null; // Code of the airfield this chart belongs to
+let isAirportChosen = false; // By the pilot
 
 const CHARTS_PAGE = '../../documents/';
 const SOURCE_ID = 'overlay-preview-source';
@@ -113,6 +119,11 @@ Promise.all([storage.init(), loaded(map), loaded(chart)]).then(async () => {
         hasSavedPlacement = true;
     }
 
+    if (config) {
+        target = { page: config.page, clip: config.clip, part: config.part, spots: config.spots, source: config.source };
+        ({ airport = null, isAirportChosen = false } = config);
+    }
+
     map.on('click', (e) => addLandmark('map', [e.lngLat.lng, e.lngLat.lat]));
     chart.on('click', (e) => addLandmark('page', toPage(e.lngLat)));
     map.on('move', () => {
@@ -126,7 +137,7 @@ Promise.all([storage.init(), loaded(map), loaded(chart)]).then(async () => {
         window.location.replace(CHARTS_PAGE); // Nothing to align
         return;
     }
-    $('chart-title').textContent = `${queue ? 'Check' : 'Align'} ${chartTitle(targetPdfName)}`;
+    $('chart-title').textContent = `${queue ? 'Check' : 'Align'} ${getTitle()}`;
     await loadChart();
 }).catch((err) => {
     console.error(err);
@@ -136,16 +147,17 @@ Promise.all([storage.init(), loaded(map), loaded(chart)]).then(async () => {
 
 const createId = () => `cfg-${Date.now()}-${Math.round(Math.random() * 1e6)}`; // Several charts in the same moment
 
-async function openPage(name) {
+const getTitle = () => placementTitle({ pdf_name: targetPdfName, ...target });
+
+async function openPdf(name) {
     const blob = await storage.getPDF(name);
     if (!blob) throw new Error(`"${name}" is not stored on this device`);
-    const pdf = await pdfjsLib.getDocument({ data: await blob.arrayBuffer() }).promise;
-    return { pdf, page: await pdf.getPage(1) };
+    return pdfjsLib.getDocument({ data: await blob.arrayBuffer() }).promise;
 }
 
 const readPage = (page) => readChart(page).catch((err) => {
     console.warn('Could not read the chart:', err);
-    return { idents: [], position: null, swiss: null, runway: null };
+    return { idents: [], airports: [], position: null, swiss: null, runway: null };
 });
 
 // --- Several charts ---
@@ -168,8 +180,9 @@ async function alignAll() {
         $('load-text').textContent = queue.names.length > 1 ? `${chartTitle(name)} (${i + 1} of ${queue.names.length})` : chartTitle(name);
         $('load-bar').firstElementChild.style.width = `${(i / queue.names.length) * 100}%`;
         try {
-            const { isAligned, items } = await alignChart(name);
-            (isAligned ? aligned : others).push(...items);
+            const items = await alignChart(name, queue.isMore);
+            aligned.push(...items.aligned);
+            others.push(...items.others);
         } catch (err) {
             console.error(err);
             queue.problems.push(`${chartTitle(name)} could not be read.`);
@@ -188,26 +201,145 @@ async function alignAll() {
     mode = 'match';
 }
 
-async function alignChart(name) {
-    const { pdf, page } = await openPage(name);
-    const { width, height } = page.getViewport({ scale: 1 });
-    const printed = await readPage(page);
+/**
+ * Places all pages of a PDF that can be placed. The first page is always in the list, so the pilot can place it by hand.
+ * @param {boolean} isMore - The PDF is already in use, only further pages are added
+ * @returns {Promise<{ aligned: object[], others: object[] }>} Items of the queue. The others need work.
+ */
+async function alignChart(name, isMore = false) {
+    const pdf = await openPdf(name);
+    const text = $('load-text').textContent;
+    const pages = await readPages(pdf, (number, count) => { if (count > 3) $('load-text').textContent = `${text}, page ${number} of ${count}`; });
+    $('load-text').textContent = text;
     pdf.destroy();
-    const grid = printed.swiss?.grid;
-    const points = grid ? null : (await findAirfield(printed, name)).points;
+    const placements = await placePages(pages, name);
     const placed = await storage.getConfigsForPDF(name);
-    if (!grid && !points) {
-        // A newer issue of a chart that was placed by hand keeps its position, but somebody has to look at it
-        for (const config of placed) await storage.saveChartConfig({ ...config, needsReview: config.needsReview || 'kept' });
-        return { isAligned: false, items: placed.length ? placed.map(({ configId }) => ({ name, configId })) : [{ name, configId: null }] };
+    const rest = new Set(placed);
+    const aligned = [];
+    const isSame = (config, { page, clip, part }) => (config.page || 1) === page && Boolean(config.clip) === Boolean(clip) && (!clip || config.part === part);
+    for (const { corners, aspect, ...placement } of placements) {
+        const old = [...rest].find(config => isSame(config, placement));
+        if (old) rest.delete(old);
+        if (old && isMore) continue;
+        const configId = old?.configId || createId();
+        // A newer issue belongs to the same airfield, if the pilot has chosen it
+        const chosen = old?.isAirportChosen ? { airport: old.airport, isAirportChosen: true } : {};
+        await storage.saveChartConfig({ configId, pdf_name: name, aspect, hasAllPages: true, ...placement, ...chosen, ...toManual(corners, aspect), needsReview: 'aligned' });
+        aligned.push({ name, configId });
     }
-    const corners = grid ? getGridCorners(grid) : fitChart(points, width / height).corners;
-    const configId = placed[0]?.configId || createId();
-    await storage.saveChartConfig({ configId, pdf_name: name, ...toManual(corners, width / height), ...(grid ? { grid } : { points }), needsReview: 'aligned' });
-    // Further positions of the same chart belong to its previous issue
-    for (const config of placed.slice(1)) await storage.saveChartConfig({ ...config, needsReview: 'kept' });
-    return { isAligned: true, items: [{ name, configId }, ...placed.slice(1).map(c => ({ name, configId: c.configId }))] };
+    const kept = [...rest];
+    // Nobody has to look again at what hasn't changed. Otherwise it belongs to the previous issue: it keeps its position, but that has to be checked.
+    for (const config of placed) if (isMore) await storage.saveChartConfig({ ...config, hasAllPages: true });
+    if (isMore) return { aligned, others: [] };
+    for (const config of kept) await storage.saveChartConfig({ ...config, hasAllPages: true, needsReview: config.needsReview || 'kept' });
+    const others = kept.map(({ configId }) => ({ name, configId }));
+    const isFirstPlaced = placements.some(p => p.page === 1) || kept.some(c => (c.page || 1) === 1);
+    // A cover or a page of text in front of the charts is not a chart
+    const isText = placements.length && !pages[0]?.printed.drawing && !pages[0]?.printed.swiss;
+    if (!isFirstPlaced && !isText) others.push({ name, configId: null });
+    return { aligned, others };
 }
+
+/**
+ * The grid comes first, then the runway. Enlarged plans without a whole runway are placed with the plan of the same airfield.
+ */
+async function placePages(pages, name) {
+    const placements = [];
+    const add = async (entry, corners, more) => {
+        const { page, clip, part, printed, width, height } = entry;
+        const placement = { page, clip: clip || undefined, part: part || undefined, corners, aspect: width / height, airport: await findAirport(printed, name), ...more };
+        placements.push(placement);
+        return placement;
+    };
+    const overviews = [];
+    const rest = [];
+    for (const entry of pages) {
+        const { printed, width, height } = entry;
+        if (printed.swiss?.grid) {
+            await add(entry, getGridCorners(printed.swiss.grid), { grid: printed.swiss.grid, source: 'grid' });
+            continue;
+        }
+        const points = printed.runway && (await findAirfield(printed, name)).points;
+        if (points) overviews.push({ entry, placement: await add(entry, fitChart(points, width / height).corners, { points, source: 'runway' }) });
+        else if (printed.drawing) rest.push(entry);
+    }
+    const angles = new Map(); // Plans on the same page are turned in the same way
+    const place = async (entry, known) => {
+        const best = overviews.map(overview => ({ overview, match: matchPages(overview.entry, entry, known) })).filter(o => o.match).sort((a, b) => b.match.count - a.match.count)[0];
+        if (!best) return false;
+        const { match: { spots, place: toOverview, angle }, overview } = best;
+        const [a, b, c, d] = overview.placement.corners.map(toMercator);
+        const toMap = (spot) => {
+            const [x, y] = toOverview(spot);
+            return fromMercator([0, 1].map(k => (1 - y) * ((1 - x) * a[k] + x * b[k]) + y * ((1 - x) * d[k] + x * c[k])));
+        };
+        // The two corners of buildings that are furthest apart, like landmarks set by hand
+        let pair = { away: 0 };
+        for (const p of spots) for (const q of spots) {
+            const away = Math.hypot((p[0] - q[0]) * entry.width, (p[1] - q[1]) * entry.height);
+            if (away > pair.away) pair = { away, spots: [p, q] };
+        }
+        const points = pair.spots.map(page => ({ page, map: toMap(page) }));
+        await add(entry, fitChart(points, entry.width / entry.height).corners, { points, spots, source: 'page' });
+        angles.set(entry.page, angle);
+        return true;
+    };
+    const open = [];
+    for (const entry of rest) if (!await place(entry, null)) open.push(entry);
+    for (const entry of open) if (angles.has(entry.page)) await place(entry, angles.get(entry.page));
+    return placements.sort((a, b) => a.page - b.page);
+}
+
+// --- Airfield ---
+
+const getAirfield = async (ident) => {
+    const field = await storage.get('airfields', ident).catch(() => null);
+    return field?.kind === 'airfield' || (field && !field.kind) ? field : null;
+};
+
+const getCodes = (name) => name.toUpperCase().split(/[^A-Z]+/).filter(part => part.length === 4);
+
+/**
+ * The airfield a chart belongs to: its code stands in the head of the page, otherwise in the name of the file or in the text
+ * @returns {Promise<string|null>}
+ */
+async function findAirport({ airports = [], idents }, name) {
+    const codes = [...airports, ...getCodes(name), ...idents];
+    for (const ident of codes) if (await getAirfield(ident)) return ident;
+    // The airfields are not loaded yet
+    return codes.find(ident => /^LS[A-Z]{2}$/.test(ident)) || null;
+}
+
+// For photos and charts without a code, once they are placed: an airfield in the middle of the chart
+let allFields = null;
+async function suggestAirport() {
+    const corners = mode === 'manual' ? null : getCorners();
+    if (airport || isAirportChosen || !corners) return;
+    allFields ??= storage.getAll('airfields');
+    const center = { lng: (corners[0][0] + corners[2][0]) / 2, lat: (corners[0][1] + corners[2][1]) / 2 };
+    const fields = (await allFields).filter(f => f.kind === 'airfield' && !f.isHeliport && /^[A-Z]{4}$/.test(f.ident));
+    const away = (f) => Math.hypot((f.lng - center.lng) * Math.cos((center.lat * Math.PI) / 180), f.lat - center.lat) * 111;
+    const nearest = fields.map(f => ({ ident: f.ident, km: away(f) })).sort((a, b) => a.km - b.km)[0];
+    if (!nearest || nearest.km > 3 || airport || isAirportChosen) return;
+    airport = nearest.ident;
+    await showAirport();
+}
+
+async function showAirport() {
+    $('airport').value = airport || '';
+    const field = airport && await getAirfield(airport);
+    $('airport-name').textContent = field ? field.name : airport ? '' : 'No airfield found. Enter its code, then the chart appears in flights to and from there.';
+    setFieldError($('airport-row'), '');
+}
+
+$('airport').addEventListener('change', async ({ target: input }) => {
+    const ident = input.value.trim().toUpperCase();
+    if (ident && !await getAirfield(ident)) return setFieldError($('airport-row'), 'This airfield is not known. Enter a code like LSZB.');
+    airport = ident || null;
+    isAirportChosen = true;
+    await showAirport();
+    if (!ident) $('airport-name').textContent = 'The chart belongs to no airfield.';
+});
 
 function showReview() {
     $('review-head').hidden = false;
@@ -226,22 +358,19 @@ function goToNext(isSaved = false) {
 }
 
 /**
- * Renders page 1 and shows it in the chart pane and, once placed, on the map
+ * Renders the page and shows it in the chart pane and, once placed, on the map
  */
 async function loadChart() {
-    const { page } = await openPage(targetPdfName);
-    const size = page.getViewport({ scale: 1 });
-    const viewport = page.getViewport({ scale: RENDER_SIZE / Math.max(size.width, size.height) });
-    const canvas = document.createElement('canvas');
-    canvas.width = viewport.width;
-    canvas.height = viewport.height;
-    await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
-    const printed = await readPage(page);
+    const pdf = await openPdf(targetPdfName);
+    const page = await pdf.getPage(Math.min(target.page || 1, pdf.numPages));
+    const { canvas, width, height } = await drawPage(page, target.clip, RENDER_SIZE);
+    const whole = await readPage(page);
+    const printed = target.clip ? { ...whole, swiss: null, runway: null } : whole;
 
     const url = canvas.toDataURL('image/png');
     // Must match the main map, which also uses the unrounded page size
-    pageAspectRatio = size.width / size.height;
-    paperSize = [size.width, size.height].map(points => (points / 72) * 0.0254);
+    pageAspectRatio = width / height;
+    paperSize = [width, height].map(points => (points / 72) * 0.0254);
 
     const pageCorners = [[0, 0], [1, 0], [1, 1], [0, 1]].map(fromPage);
     chart.addSource(CHART_ID, { type: 'image', url, coordinates: pageCorners });
@@ -257,16 +386,22 @@ async function loadChart() {
     });
     map.addSource(AERIAL_ID, AERIAL);
     map.addLayer({ id: AERIAL_ID, type: 'raster', source: AERIAL_ID, layout: { visibility: 'none' }, paint: { 'raster-fade-duration': 0 } }, LAYER_ID);
+    addFindings(map);
+    const findings = await readFindings(target.clip ? null : page, printed, target.spots);
+    $('findings').hidden = !findings.length;
+    $('findings-list').replaceChildren(...findings.map(({ color, text }) => h('li', {}, h('i', { style: `background:${color}` }), h('span', {}, text))));
     swissChart = printed.swiss;
     update(); // Gives the panes their final size, before a placement depends on the map center
     const found = await findAirfield(printed, targetPdfName, !runwayPoints && !hasSavedPlacement);
     airfield = found.center;
     runwayPoints ||= found.points;
+    if (!airport && !isAirportChosen) airport = await findAirport(printed, targetPdfName);
+    await showAirport();
     if (!canPlaceAlone() && mode === 'auto') mode = 'match';
     if (!hasSavedPlacement) mode = canPlaceAlone() ? 'auto' : 'match';
     side = mode === 'match' ? 'chart' : 'map';
     if (queue && mode !== 'auto') {
-        if (!hasSavedPlacement) $('chart-title').textContent = `Align ${chartTitle(targetPdfName)}`;
+        if (!hasSavedPlacement) $('chart-title').textContent = `Align ${getTitle()}`;
         $('review-note').hidden = false;
         $('review-note').textContent = hasSavedPlacement ? 'This is a new issue of a chart you already had. It keeps its position: check that it still fits.'
             : 'This chart could not be aligned by itself. Help with landmarks, or skip it for now.';
@@ -281,22 +416,25 @@ async function loadChart() {
  * Moves the map to where the chart belongs. An airfield sheet is placed with its runway, if that is found on the map.
  * @returns {Promise<{ center: number[]|null, points: object[]|null }>} points: both ends of the runway as landmarks
  */
-async function findAirfield({ idents, position, swiss, runway }, name, isRunwayNeeded = true) {
+async function findAirfield({ airports = [], idents, position, swiss, runway }, name, isRunwayNeeded = true) {
     let field = null;
-    for (const ident of [...name.toUpperCase().split(/[^A-Z]+/).filter(part => part.length === 4), ...idents]) {
-        field ||= await storage.get('airfields', ident).catch(() => null);
-    }
+    for (const ident of [...airports, ...getCodes(name), ...idents]) field ||= await getAirfield(ident);
+    // A PDF with charts of several airfields
     const center = position || (field && [field.lng, field.lat]);
     if (!center || swiss?.grid) return { center, points: null };
-    map.jumpTo({ center, zoom: runway ? RUNWAY_ZOOM : SURROUNDINGS_ZOOM });
+    const isThere = shownCenter === `${center}`;
+    if (!isThere || !runway) map.jumpTo({ center, zoom: runway ? RUNWAY_ZOOM : SURROUNDINGS_ZOOM });
     if (!runway || !isRunwayNeeded) return { center, points: null };
     // Without a connection the map stays empty, then the stored airfields have to be enough. They are less accurate.
-    await Promise.race([map.once('idle'), new Promise(resolve => setTimeout(resolve, 6000))]);
+    if (!isThere) await Promise.race([map.once('idle'), new Promise(resolve => setTimeout(resolve, 6000))]);
+    shownCenter = `${center}`; // The next page of this airfield doesn't have to wait
     const lines = !map.getSource(MAP_SOURCE) ? [] : map.querySourceFeatures(MAP_SOURCE, { sourceLayer: 'aeroway', filter: ['==', ['get', 'class'], 'runway'] })
         .flatMap(({ geometry: { type, coordinates } }) => (type === 'LineString' ? [coordinates] : type === 'MultiLineString' ? coordinates : []));
     const known = (field?.runways || []).map(({ ends }) => ends.map(e => [e.lng, e.lat])).filter(ends => ends.length === 2 && ends.flat().every(Number.isFinite));
     return { center, points: matchRunway(runway, mergeRunways(lines), center) || matchRunway(runway, known, center) };
 }
+
+let shownCenter = null;
 
 const canPlaceAlone = () => Boolean(swissChart?.grid || runwayPoints);
 
@@ -411,6 +549,7 @@ function update() {
     }
     drawMarkers();
     drawOverlay();
+    if (pageLoaded) suggestAirport().catch(err => console.warn(err));
 }
 
 function drawMarkers() {
@@ -481,6 +620,7 @@ function drawOverlay() {
         if (mode !== 'manual' && corners) placement = toManual(corners);
         if (corners) map.getSource(SOURCE_ID).setCoordinates(corners);
         map.setLayoutProperty(LAYER_ID, 'visibility', corners ? 'visible' : 'none');
+        drawFindings(map, corners);
     }
 
     if (placement) {
@@ -494,7 +634,8 @@ function drawOverlay() {
     showHints();
     $('auto-status').textContent = swissChart?.grid
         ? `Placed with the Swiss grid printed on the chart (1:${swissChart.scale.toLocaleString('de-CH')}). Check that runways, roads and rivers line up with the map.`
-        : 'Placed with the runway: both ends are on the real runway. Check that the taxiways and roads around it fit too.';
+        : target.source === 'page' ? 'Placed with the plan of the whole airfield in the same PDF, the corners of the buildings are the same on both. Check that the buildings and taxiways fit.'
+            : 'Placed with the runway: both ends are on the real runway. Check that the taxiways and roads around it fit too.';
     $('compare').hidden = !getCorners();
     $('zoom-btn').hidden = wholeZoom > 13 || !isOnChart(airfield); // Airfield sheets are already close
     $('zoom-btn').textContent = isClose ? 'Show the whole chart' : 'Zoom to the airfield';
@@ -569,6 +710,10 @@ $('zoom-btn').addEventListener('click', () => {
     update();
 });
 $('correct-btn').addEventListener('click', () => setMode('match'));
+$('findings-toggle').addEventListener('change', ({ target: input }) => {
+    setFindingsVisible(map, input.checked);
+    $('findings-list').hidden = !input.checked;
+});
 $('slider-opacity').addEventListener('input', (e) => {
     if (pageLoaded) map.setPaintProperty(LAYER_ID, 'raster-opacity', Number(e.target.value));
 });
@@ -599,7 +744,11 @@ sliderRotate.addEventListener('input', () => {
 });
 
 $('save-config-btn').addEventListener('click', async () => {
-    const record = { configId: targetConfigId, pdf_name: targetPdfName, ...placement };
+    const { page, clip, part, spots } = target;
+    const record = {
+        configId: targetConfigId, pdf_name: targetPdfName, ...placement, page, clip, part, aspect: pageAspectRatio, hasAllPages: true, airport,
+        ...(isAirportChosen && { isAirportChosen }), ...(mode === 'auto' && { spots, source: target.source })
+    };
     if (mode === 'match') record.points = points.filter(isComplete);
     if (mode === 'match' && paperScale && record.points.length === 1) record.paperScale = paperScale;
     else if (mode === 'auto' && runwayPoints) record.points = runwayPoints;
@@ -608,7 +757,7 @@ $('save-config-btn').addEventListener('click', async () => {
     try {
         await storage.saveChartConfig(record);
         if (queue) goToNext(true);
-        else leaveMessage(`${chartTitle(targetPdfName)} is saved`);
+        else leaveMessage(`${getTitle()} is saved`);
     } catch (err) {
         console.error(err);
         toast('The chart could not be saved. Check the free storage and try again.', { type: 'error' });

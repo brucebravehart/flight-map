@@ -28,6 +28,15 @@ export const TEXTS = [
     ['Plan it again', 'Nochmals planen', 'Planifier à nouveau', 'Pianifica di nuovo'], ['Measure from here', 'Von hier messen', 'Mesurer d’ici', 'Misura da qui'],
     ['Measure on from here', 'Von hier weiter messen', 'Continuer d’ici', 'Continua da qui'], ['Stop measuring', 'Messen beenden', 'Arrêter la mesure', 'Termina misura'],
     ['METAR of airfields', 'METAR der Flugplätze', 'METAR des aérodromes', 'METAR degli aerodromi'],
+    ['Belongs to the airfield', 'Gehört zum Flugplatz', 'Appartient à l’aérodrome', 'Appartiene all’aerodromo'],
+    ['Recognized on this chart', 'Auf diesem Blatt erkannt', 'Reconnu sur cette fiche', 'Riconosciuto su questa scheda'],
+    ['This airfield is not known. Enter a code like LSZB.', 'Dieser Flugplatz ist nicht bekannt. Gib einen Code wie LSZB ein.', 'Cet aérodrome est inconnu. Saisissez un code comme LSZB.', 'Questo aerodromo non è noto. Inserisci un codice come LSZB.'],
+    ['The chart belongs to no airfield.', 'Das Blatt gehört zu keinem Flugplatz.', 'La fiche n’appartient à aucun aérodrome.', 'La scheda non appartiene a nessun aerodromo.'],
+    ['No airfield found. Enter its code, then the chart appears in flights to and from there.', 'Kein Flugplatz gefunden. Gib seinen Code ein, dann erscheint das Blatt bei Flügen von und nach dort.', 'Aucun aérodrome trouvé. Saisissez son code, la fiche apparaîtra dans les vols vers et depuis celui-ci.', 'Nessun aerodromo trovato. Inserisci il suo codice, la scheda apparirà nei voli da e per quel luogo.'],
+    ['Find more pages', 'Weitere Seiten suchen', 'Chercher d’autres pages', 'Cerca altre pagine'],
+    ['No further pages could be placed on the map.', 'Keine weiteren Seiten konnten auf der Karte platziert werden.', 'Aucune autre page n’a pu être placée sur la carte.', 'Nessun’altra pagina è stata posizionata sulla mappa.'],
+    ['Compulsory when arriving', 'Beim Anflug obligatorisch', 'Obligatoire à l’arrivée', 'Obbligatorio in arrivo'],
+    ['Only on request', 'Nur auf Verlangen', 'Seulement sur demande', 'Solo su richiesta'],
     ['Landmarks', 'Punkte', 'Repères', 'Punti'], ['Manual', 'Von Hand', 'Manuel', 'Manuale'],
     ['Tap a spot you also find on the map', 'Tippe auf eine Stelle, die du auch auf der Karte findest', 'Touchez un endroit visible aussi sur la carte', 'Tocca un punto che trovi anche sulla mappa'],
     ['Now tap the same spot here', 'Tippe jetzt hier auf dieselbe Stelle', 'Touchez le même endroit ici', 'Ora tocca qui lo stesso punto'],
@@ -300,6 +309,10 @@ export const TEXTS = [
 
 // $1 is what the brackets have found
 export const PATTERNS = [
+    [/^(\d+) reporting points?: (.+)$/, '$1 Meldepunkte: $2', '$1 points de report: $2', '$1 punti di riporto: $2'],
+    [/^(\d+) printed coordinates?$/, '$1 gedruckte Koordinaten', '$1 coordonnées imprimées', '$1 coordinate stampate'],
+    [/^(\d+) corners of buildings as on the plan of the whole airfield$/, '$1 Gebäudeecken wie auf dem Plan des ganzen Flugplatzes', '$1 coins de bâtiments comme sur le plan de tout l’aérodrome', '$1 angoli di edifici come sul piano di tutto l’aerodromo'],
+    [/^(Compulsory when arriving|Only on request|Compulsory reporting point|Reporting point), (.+)$/, '$1, $2', '$1, $2', '$1, $2'],
     [/^Chart (\d+) of (\d+)$/, 'Karte $1 von $2', 'Carte $1 sur $2', 'Carta $1 di $2'],
     [/^(\d+) charts$/, '$1 Karten', '$1 cartes', '$1 carte'],
     [/^Last backup (\d{4}-\d\d-\d\d)$/, 'Letzte Sicherung $1', 'Dernière sauvegarde $1', 'Ultimo backup $1'],

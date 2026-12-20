@@ -272,3 +272,5 @@ document.addEventListener('click', (e) => {
 document.addEventListener('touchstart', () => { }, { passive: true });
 
 export const chartTitle = (pdfName) => pdfName.replace(/\.pdf$/i, '');
+// One PDF can have several charts: further pages, or several plans on one page
+export const placementTitle = ({ pdf_name: name, page = 1, part, clip }) => [chartTitle(name), page > 1 && `– ${page}`, (page > 1 || clip) && part].filter(Boolean).join(' ');

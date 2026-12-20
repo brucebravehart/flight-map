@@ -14,24 +14,25 @@ const UNITS = {
     fuel: { l: [1, 0, 1], gal: [0.264172, 1, 1] }, // US gallons
     mass: { kg: [1, 0, 1], lb: [2.204623, 0, 1] },
     arm: { m: [1, 3, 3], cm: [100, 1, 1], mm: [1000, 0, 0], in: [39.37008, 1, 2] },
-    length: { m: [1, 0, 0], ft: [3.28084, 0, 0] }
+    length: { m: [1, 0, 0], ft: [3.28084, 0, 0] },
+    climb: { 'ft/min': [1, 0, 0], 'm/s': [0.00508, 1, 1] }
 };
 const NAMES = {
-    speed: 'Speed and wind', distance: 'Distance', altitude: 'Altitude and height', fuel: 'Fuel', mass: 'Mass', arm: 'Arm', length: 'Runway length'
+    speed: 'Speed and wind', distance: 'Distance', altitude: 'Altitude and height', fuel: 'Fuel', mass: 'Mass', arm: 'Arm', length: 'Runway length', climb: 'Climb and descent'
 };
 // The unit comes first, the names may be cut off on phones
 const UNIT_NAMES = {
     kt: 'kt, knots', 'km/h': 'km/h', mph: 'mph', NM: 'NM, nautical miles', km: 'km', mi: 'mi, statute miles', ft: 'ft, feet', m: 'm, meters',
-    l: 'l, liters', gal: 'gal, US gallons', kg: 'kg', lb: 'lb, pounds', cm: 'cm', mm: 'mm', in: 'in, inches'
+    l: 'l, liters', gal: 'gal, US gallons', kg: 'kg', lb: 'lb, pounds', cm: 'cm', mm: 'mm', in: 'in, inches', 'ft/min': 'ft/min', 'm/s': 'm/s'
 };
 const PRESETS = {
-    Aviation: { speed: 'kt', distance: 'NM', altitude: 'ft', fuel: 'l', mass: 'kg', arm: 'm', length: 'm' },
-    Metric: { speed: 'km/h', distance: 'km', altitude: 'm', fuel: 'l', mass: 'kg', arm: 'm', length: 'm' },
-    Imperial: { speed: 'mph', distance: 'mi', altitude: 'ft', fuel: 'gal', mass: 'lb', arm: 'in', length: 'ft' }
+    Aviation: { speed: 'kt', distance: 'NM', altitude: 'ft', fuel: 'l', mass: 'kg', arm: 'm', length: 'm', climb: 'ft/min' },
+    Metric: { speed: 'km/h', distance: 'km', altitude: 'm', fuel: 'l', mass: 'kg', arm: 'm', length: 'm', climb: 'm/s' },
+    Imperial: { speed: 'mph', distance: 'mi', altitude: 'ft', fuel: 'gal', mass: 'lb', arm: 'in', length: 'ft', climb: 'ft/min' }
 };
 
 // These belong to the aircraft. Distances and altitudes fit the chart and are the same for all.
-const AIRCRAFT_QUANTITIES = ['speed', 'fuel', 'mass', 'arm', 'length'];
+const AIRCRAFT_QUANTITIES = ['speed', 'fuel', 'mass', 'arm', 'length', 'climb'];
 
 const changes = new EventTarget();
 let general = { ...PRESETS.Aviation };
@@ -117,6 +118,9 @@ export function formatNumber(quantity, value, { step, round = Math.round } = {})
 
 export const format = (quantity, value, options) => `${formatNumber(quantity, value, options)} ${unitOf(quantity)}`;
 
+// "max 4500 ft" of a reporting point, or ""
+export const formatPointLimits = ({ min, max }) => [min && `min ${format('altitude', min)}`, max && `max ${format('altitude', max)}`].filter(Boolean).join(', ');
+
 /**
  * Input for a stored value. onChange gets it in the stored unit.
  * @param {string} note - Shown after the unit
@@ -151,7 +155,7 @@ export function createUnitsForm({ isAircraft = false, note } = {}) {
         h('div', { class: 'fields' }, quantities.map(quantity => selectField(NAMES[quantity], chosen[quantity],
             Object.keys(UNITS[quantity]).map(unit => [unit, UNIT_NAMES[unit]]), (unit) => { setUnits({ [quantity]: unit }); render(); }))),
         h('p', { class: 'small secondary-text' }, note || (owner
-            ? `Speed, fuel, mass, arm and runway length belong to ${owner.name || 'this aircraft'}, distance and altitude to the whole app.`
+            ? `Speed, climb, fuel, mass, arm and runway length belong to ${owner.name || 'this aircraft'}, distance and altitude to the whole app.`
             : 'Aviation is the usual choice in Europe, with the units of the ICAO chart. New aircraft start with these units, and each can have its own.'))
     );
     render();

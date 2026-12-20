@@ -1,4 +1,4 @@
-const VERSION = '0.0.48'
+const VERSION = '0.0.50'
 // One app cache per version, so an update can't overwrite the files of the running version
 const CACHE_PREFIX = 'flight-tracker-';
 const CACHE_NAME = `${CACHE_PREFIX}${VERSION}`;
@@ -61,6 +61,7 @@ const ASSETS_TO_CACHE = [
     `${REPO_NAME}flight/airspaces.js`,
     `${REPO_NAME}flight/brief.js`,
     `${REPO_NAME}flight/chartFacts.js`,
+    `${REPO_NAME}flight/circuits.js`,
     `${REPO_NAME}flight/calculations.js`,
     `${REPO_NAME}flight/charts.js`,
     `${REPO_NAME}flight/context.js`,
@@ -108,6 +109,8 @@ const ASSETS_TO_CACHE = [
     `${REPO_NAME}settings/aircraft/form.css`,
     `${REPO_NAME}mapManager.js`,
     `${REPO_NAME}chartCircuits.js`,
+    `${REPO_NAME}chartPaths.js`,
+    `${REPO_NAME}chartPoints.js`,
     `${REPO_NAME}chartGeometry.js`,
     `${REPO_NAME}storageManager.js`,
     `${REPO_NAME}manifest.json`,
@@ -124,6 +127,8 @@ const ASSETS_TO_CACHE = [
     `${REPO_NAME}settings/overlays/edit/style.css`,
     `${REPO_NAME}settings/overlays/edit/app.js`,
     `${REPO_NAME}settings/overlays/edit/chartDetection.js`,
+    `${REPO_NAME}settings/overlays/edit/chartPages.js`,
+    `${REPO_NAME}settings/overlays/edit/findings.js`,
     // images
     `${REPO_NAME}img/icon192.png`,
     `${REPO_NAME}img/icon512.png`,

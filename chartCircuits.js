@@ -1,17 +1,19 @@
 // Reads the circuits that are drawn on a Swiss visual approach chart. The PDF holds them as lines, so nothing has to be
 // recognized in a picture: on these charts only the circuits are solid, dark and about 2 points wide.
 // Dashed lines (routes of helicopters, circuits for special conditions) are left out.
+// Where the legend says so, violet lines are for aircraft with one engine and the dark ones for those with several.
 
 import { fromMercator, getChartCorners, toMercator } from './chartGeometry.js';
 import { findMapFrame } from './settings/overlays/edit/chartDetection.js';
 
-export const CIRCUIT_VERSION = 2; // Higher when the reader changes, then all charts are read again
+export const CIRCUIT_VERSION = 4; // Higher when the reader changes, then all charts are read again
 
-const WIDTH = [1.6, 2.2]; // Points on paper. Other arrows are thinner, the frames and roads are wider or have a color.
+const WIDTH = [1.6, 2.4]; // Points on paper. Other arrows are thinner, the frames and roads are wider or have a color.
 const DARK = 90; // Brightest part of the color, of 255
 const MIN_PIECE = 8; // Points, shorter strokes are symbols
 const MIN_CIRCUIT = 40; // At least one line has to be this long, otherwise there is no circuit
 const ARROW = [3, 22]; // Size of an arrowhead
+const LONG_ARROW = 60; // Violet arrowheads can be one shape with the last curve
 const ARROW_GAP = 7; // Points from the end of a line to its arrowhead
 const LABEL_DISTANCE = 9; // Points from the middle of an altitude to its line
 const LABEL_TURN = 15; // Degrees, altitudes are written along the line
@@ -19,18 +21,18 @@ const CURVE_STEPS = 8;
 
 /**
  * @param {object} page - Of pdf.js
- * @returns {Promise<{ lines: { points: number[][], altitude: number|null }[], arrows: number[][][] }|null>}
- *   Places are fractions of the page, altitudes in ft. null if there is no circuit on this page.
+ * @returns {Promise<{ lines: { points: number[][], altitude: number|null, kind: 'single'|'multi'|null }[], arrows: number[][][], arrowKinds: Array, altitude: number|null }|null>}
+ *   Places are fractions of the page, altitudes in ft. The altitude of the whole circuit comes from the legend. null if there is no circuit on this page.
  */
 export async function readCircuits(page) {
     const { items } = await page.getTextContent();
     const text = items.map(i => i.str).join(' ');
     if (!/VISUAL APPROACH CHART/i.test(text) || !/skyguide/i.test(text)) return null;
     const viewport = page.getViewport({ scale: 1 });
-    const { strokes, fills } = await findPaths(page, viewport);
+    const { strokes, fills } = await findPaths(page, viewport, /Single-engine airplanes/i.test(text));
     const frame = await findMapFrame(page);
-    const lines = strokes.flatMap(({ points }) => (frame ? clipLine(points, frame) : [points]))
-        .filter(points => getSize(points) >= MIN_PIECE).map(points => ({ points, altitude: null }));
+    const lines = strokes.flatMap(({ points, kind }) => (frame ? clipLine(points, frame) : [points]).map(part => ({ points: part, altitude: null, kind })))
+        .filter(({ points }) => getSize(points) >= MIN_PIECE);
     if (!lines.some(({ points }) => getSize(points) >= MIN_CIRCUIT)) return null;
 
     for (const { str, transform, width, fontName } of items) {
@@ -45,9 +47,9 @@ export async function readCircuits(page) {
         if (nearest.distance <= LABEL_DISTANCE && off <= LABEL_TURN) nearest.line.altitude = Number(str);
     }
     const isAtEnd = (points) => lines.some(line => [line.points[0], line.points.at(-1)].some(end => points.some(p => Math.hypot(p[0] - end[0], p[1] - end[1]) < ARROW_GAP)));
-    const arrows = fills.filter(points => points.length >= 3 && getSize(points) >= ARROW[0] && getSize(points) <= ARROW[1] && isAtEnd(points));
+    const arrows = fills.filter(({ points, kind }) => points.length >= 3 && getSize(points) >= ARROW[0] && getSize(points) <= (kind === 'single' ? LONG_ARROW : ARROW[1]) && isAtEnd(points));
     const toPage = ([x, y]) => [x / viewport.width, y / viewport.height].map(v => Number(v.toFixed(5)));
-    return { lines: lines.map(({ points, altitude }) => ({ points: points.map(toPage), altitude })), arrows: arrows.map(points => points.map(toPage)) };
+    return { lines: lines.map(l => ({ ...l, points: l.points.map(toPage) })), arrows: arrows.map(({ points }) => points.map(toPage)), arrowKinds: arrows.map(a => a.kind), altitude: findLegend(page, items) };
 }
 
 /**
@@ -55,10 +57,18 @@ export async function readCircuits(page) {
  * @param {object} config - Placement of the chart
  * @returns {object} The same with [lng, lat]
  */
-export function placeCircuits({ lines, arrows }, config, aspect) {
+export function placeCircuits({ lines, arrows, arrowKinds = [], altitude = null }, config, aspect) {
     const [a, b, c, d] = getChartCorners(config, aspect).map(toMercator);
     const place = ([x, y]) => fromMercator([0, 1].map(k => (1 - y) * ((1 - x) * a[k] + x * b[k]) + y * ((1 - x) * d[k] + x * c[k])));
-    return { lines: lines.map(({ points, altitude }) => ({ points: points.map(place), altitude })), arrows: arrows.map(points => points.map(place)) };
+    return { lines: lines.map(l => ({ ...l, points: l.points.map(place) })), arrows: arrows.map(points => points.map(place)), arrowKinds, altitude };
+}
+
+// "AD CIRCUITS: 2500"
+function findLegend(page, items) {
+    const label = items.find(({ str }) => /^\s*AD CIRCUITS?\s*:?\s*$/i.test(str));
+    const beside = label && items.filter(({ str, transform: [, , , , x, y], fontName }) => /^\s*\d{4,5}\s*$/.test(str) && isBoldItalic(page, fontName)
+        && x > label.transform[4] && x < label.transform[4] + 120 && Math.abs(y - label.transform[5]) < 10).sort((a, b) => a.transform[4] - b.transform[4])[0];
+    return beside ? Number(beside.str) : null;
 }
 
 /**
@@ -114,9 +124,11 @@ function findNearest(points, [x, y]) {
 
 /**
  * The dark lines of the right width, and the small dark areas
- * @returns {Promise<{ strokes: { points: number[][] }[], fills: number[][][] }>}
+ * @param {boolean} hasKinds - Whether violet lines are circuits too
+ * @returns {Promise<{ strokes: { points: number[][], kind }[], fills: { points: number[][], kind }[] }>}
  */
-async function findPaths(page, viewport) {
+async function findPaths(page, viewport, hasKinds) {
+    const isViolet = ([r, g, b]) => hasKinds && r < 150 && r - g > 20 && b - g > 40;
     const { OPS, Util } = pdfjsLib;
     const { fnArray, argsArray } = await page.getOperatorList();
     const isStroke = new Set([OPS.stroke, OPS.closeStroke]);
@@ -142,15 +154,14 @@ async function findPaths(page, viewport) {
         } else if (fn === OPS.constructPath) {
             const next = fnArray[i + 1];
             const width = state.width * Math.hypot(state.matrix[0], state.matrix[1]);
-            const isLine = isStroke.has(next) && !state.isDashed && Math.max(...state.stroke) < DARK && width >= WIDTH[0] && width <= WIDTH[1];
-            const isArea = isFill.has(next) && Math.max(...state.fill) < DARK && args[0].length <= 14;
+            const isLine = isStroke.has(next) && !state.isDashed && (Math.max(...state.stroke) < DARK || isViolet(state.stroke)) && width >= WIDTH[0] && width <= WIDTH[1];
+            const isArea = isFill.has(next) && (Math.max(...state.fill) < DARK || isViolet(state.fill)) && args[0].length <= (isViolet(state.fill) ? 120 : 14);
             if (!isLine && !isArea) return;
             for (const points of readPath(args, OPS, (x, y) => viewport.convertToViewportPoint(...Util.applyTransform([x, y], state.matrix)))) {
                 const key = `${isLine} ${points.map(p => p.map(Math.round)).join()}`;
                 if (points.length < 2 || seen.has(key)) continue;
                 seen.add(key);
-                if (isLine) strokes.push({ points });
-                else fills.push(points);
+                (isLine ? strokes : fills).push({ points, kind: !hasKinds ? null : isViolet(isLine ? state.stroke : state.fill) ? 'single' : 'multi' });
             }
         }
     });

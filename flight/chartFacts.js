@@ -2,19 +2,24 @@
 // pages, the head of the approach charts and the reporting points of the area charts.
 // Everything is found by its label and has to look right. What isn't found stays unknown, nothing is guessed.
 
+import { fromSwissGrid, gridPosition } from './../chartGeometry.js';
+import { readPoints as readDrawnPoints } from './../chartPoints.js';
 import { loadPdfJs } from './../pdf.js';
+import { readChart as readPlacement } from './../settings/overlays/edit/chartDetection.js';
+import { distance } from './nav.js';
 
-const VERSION = 2; // Higher when the reader finds more, then all charts are read again
+const VERSION = 4; // Higher when the reader finds more, then all charts are read again
 const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 const STATION = /^(AD|AFIS|ATIS|TWR|GND|DEL|APP|DEP|TERMINAL|APRON [NSEW]|APRON|GLD|INFO|VOLMET)(?= RWY|\/| \(|$)/;
 const NOT_LOCAL = ['INFO', 'VOLMET']; // Stations of the whole area
 const FREQUENCY = /^1[1-3]\d\.\d{3}$/;
 const MAX_PAGES = 40;
+const CHART = /VISUAL (APPROACH|DEPARTURE) CHART|VFR AREA CHART/;
 
 /**
  * @param {Array} pages - For each page the list of its texts, [{ text, x, y }] in points from the lower left corner
  * @returns {object|null} { ident, issue: '2026-03-19', elevation (ft), variation: { value, year }, isPpr, overflight (ft),
- *   frequencies: [{ type, mhz }], runways: see airfields.js, points: [{ ident, lng, lat, isMandatory }], hours, phone, website, fuel, rules: [text] }
+ *   frequencies: [{ type, mhz }], runways: see airfields.js, points: [{ ident, lng, lat, isMandatory, kind, min, max (ft) }], hours, phone, website, fuel, rules: [text] }
  */
 export function readFacts(pages) {
     const facts = {};
@@ -23,10 +28,11 @@ export function readFacts(pages) {
         if (!/skyguide/i.test(all)) continue;
         const ident = items.filter(i => /^LS[A-Z]{2}$/.test(i.text)).sort((a, b) => b.y - a.y)[0]?.text;
         const issue = items.map(i => readIssue(i.text)).find(Boolean);
-        if (!ident || !issue || (facts.ident && facts.ident !== ident)) continue;
+        if (!ident || (facts.ident && facts.ident !== ident)) continue;
         facts.ident = ident;
-        if (!facts.issue || issue > facts.issue) facts.issue = issue;
-        const isChart = /VISUAL (APPROACH|DEPARTURE) CHART|VFR AREA CHART/.test(all);
+        // One page can have a misprint in its date, then those of the others count
+        if (issue && (!facts.issue || issue > facts.issue)) facts.issue = issue;
+        const isChart = CHART.test(all);
         const isInfo = !isChart && /AD INFO/.test(all);
         const found = isChart ? readChart(items, all) : isInfo ? readInfo(items) : {};
         for (const [name, value] of Object.entries(found)) {
@@ -36,7 +42,7 @@ export function readFacts(pages) {
         }
     }
     const { ident, issue, ...rest } = facts;
-    return Object.keys(rest).length ? facts : null;
+    return issue && Object.keys(rest).length ? facts : null;
 }
 
 // "03/26 MAR 19" is the 19 March 2026
@@ -84,10 +90,42 @@ function readPoints(items, isMandatory) {
     return items.flatMap((item) => {
         const numbers = item.text.match(COORDINATES)?.slice(1).map(Number);
         const name = numbers && items.filter(i => /^[A-Z]{1,2}\d?:?$/.test(i.text) && isSameLine(i, item) && i.x < item.x && i.x > item.x - 25)[0];
-        if (!name) return [];
+        if (!name || /^H[A-Z]/.test(name.text)) return []; // HN, HE and HS are only for helicopters
         const [a, b, c, d, e, f] = numbers;
         return [{ ident: name.text.replace(':', ''), lat: a + b / 60 + c / 3600, lng: d + e / 60 + f / 3600, isMandatory }];
     });
+}
+
+/**
+ * The reporting points that are drawn on a chart with the Swiss grid
+ * @returns {Promise<object[]>} Like those in the text, with the altitude
+ */
+async function locatePoints(page) {
+    const { swiss } = await readPlacement(page);
+    if (!swiss?.grid) return [];
+    return (await readDrawnPoints(page)).map(({ ident, page: at, kind, limits: [limit] }) => {
+        const [lng, lat] = fromSwissGrid(gridPosition(swiss.grid, at));
+        return { ident, lng, lat, kind, isMandatory: kind !== 'request', ...(limit && { [limit.type === 'MAX' ? 'max' : 'min']: limit.value }) };
+    });
+}
+
+const RANK = ['request', 'inbound', 'compulsory'];
+
+/**
+ * The same point on two charts, or in the text and in the drawing of one. Nothing that limits the pilot gets lost.
+ * @param {object[]} points - Their positions count
+ * @param {object[]} others
+ */
+export function mergePoints(points, others) {
+    const merged = points.map((point) => {
+        const other = others.find(o => o.ident === point.ident && distance(o, point) < 0.5);
+        if (!other) return point;
+        const kind = RANK[Math.max(RANK.indexOf(point.kind), RANK.indexOf(other.kind))];
+        const max = Math.min(point.max ?? Infinity, other.max ?? Infinity);
+        const min = Math.max(point.min ?? 0, other.min ?? 0);
+        return { ...point, ...(kind && { kind }), isMandatory: kind ? kind !== 'request' : point.isMandatory || other.isMandatory, ...(max < Infinity && { max }), ...(min && { min }) };
+    });
+    return [...merged, ...others.filter(o => !points.some(p => p.ident === o.ident))];
 }
 
 // --- AD INFO pages ---
@@ -114,7 +152,7 @@ function readSections(items) {
     const numbers = items.filter(i => /^\d{1,2}(\.\d{1,2})?$/.test(i.text) && items.some(o => isSameLine(o, i) && o.x > i.x + 8 && o.x < i.x + 34));
     // The same numbers stand in both columns
     // A lonely "c" is the bar that marks a change
-    const right = numbers.filter(n => numbers.some(o => o.text === n.text && isSameLine(o, n, 4) && o.x < n.x - 120));
+    const right = numbers.filter(n => items.some(o => (o.text === n.text || o.text.startsWith(`${n.text} `)) && isSameLine(o, n, 4) && o.x < n.x - 120));
     if (!right.length || !(items.some(i => heading.test(i.text)) || right.some(n => n.text.includes('.')))) return [];
     const left = Math.min(...right.map(n => n.x));
     const column = items.filter(i => i.x > left + 7 && i.y > 20 && !right.includes(i) && i.text !== 'c');
@@ -197,6 +235,8 @@ export function mergeFacts(list) {
             fields.set(facts.ident, { ...facts });
             continue;
         }
+        // Each chart of an airfield has only some of its reporting points, and the charts have different dates
+        if (facts.points && field.points) field.points = mergePoints(field.points, facts.points);
         for (const [name, value] of Object.entries(facts)) field[name] ??= value;
         // There can be one chart with a tower and one without. Its name counts if both have the same frequency.
         if (facts.issue === field.issue && facts.frequencies && field.frequencies !== facts.frequencies) {
@@ -216,23 +256,36 @@ export async function updateFacts(storage) {
     const missing = names.filter(name => !stored.some(s => s.id === name && s.version === VERSION));
     for (const name of missing) {
         let facts = null;
+        let count = 1;
         try {
             const blob = await storage.getPDF(name);
             await loadPdfJs();
             const pdf = await pdfjsLib.getDocument({ data: await blob.arrayBuffer() }).promise;
             const pages = [];
+            const drawn = [];
+            count = pdf.numPages;
             for (let i = 1; i <= Math.min(pdf.numPages, MAX_PAGES); i++) {
-                const { items } = await (await pdf.getPage(i)).getTextContent();
+                const page = await pdf.getPage(i);
+                const { items } = await page.getTextContent();
                 pages.push(items.map(({ str, transform }) => ({ text: str.trim(), x: transform[4], y: transform[5] })).filter(i => i.text));
+                if (CHART.test(items.map(i => i.str).join(' '))) drawn.push(...await locatePoints(page).catch((err) => { console.warn(`The reporting points of ${name} could not be read:`, err); return []; }));
             }
             pdf.destroy();
             facts = readFacts(pages);
+            if (facts && drawn.length) facts.points = mergePoints(facts.points || [], drawn);
         } catch (err) {
             console.warn(`The facts of ${name} could not be read:`, err); // For example photos, which have no text
         }
-        await storage.put('chart_facts', { id: name, version: VERSION, facts });
+        await storage.put('chart_facts', { id: name, version: VERSION, facts, pages: count });
     }
     return missing.length > 0;
 }
 
-export const loadFacts = async (storage) => mergeFacts((await storage.getAll('chart_facts')).map(r => r.facts));
+export async function loadFacts(storage) {
+    const [records, configs] = await Promise.all(['chart_facts', 'chart_configs'].map(s => storage.getAll(s)));
+    return mergeFacts(records.map(({ id, facts }) => {
+        // The pilot has corrected to which airfield the chart belongs. The first page stands for the PDF.
+        const chosen = configs.find(c => c.pdf_name === id && (c.page || 1) === 1 && c.isAirportChosen);
+        return !chosen ? facts : facts && chosen.airport ? { ...facts, ident: chosen.airport } : null;
+    }));
+}

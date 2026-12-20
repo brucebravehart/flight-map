@@ -3,8 +3,8 @@ import { getChartCorners } from './chartGeometry.js';
 import { samplePath } from './flight/nav.js';
 import { fillTemplate, getOfficialUrl, getSwissMapUrl, OFFICIAL_CHARTS, SWISS_MAPS } from './flight/tiles.js';
 import { addShade } from './flight/shade.js';
-import { loadPdfJs } from './pdf.js';
-import { chartTitle } from './ui.js';
+import { drawPage, loadPdfJs } from './pdf.js';
+import { placementTitle } from './ui.js';
 
 const CAMERA_KEY = 'flighttrack_camera';
 const LAYERS_KEY = 'flighttrack_layers';
@@ -16,6 +16,7 @@ const ACCURACY_ID = 'aircraft-accuracy';
 const AIRSPACE_ID = 'airspaces'; // The lowest layer of the flight data, PDF charts go below it
 const EMPTY = { type: 'FeatureCollection', features: [] };
 const FONT = ['Noto Sans Bold'];
+const CHART_SIZE = 1684; // Pixels of the longer side, twice the points of an A4 page
 export const AIRSPACE_COLORS = { CTR: '#c93a2e', TMA: '#1466c9', R: '#b3261e', P: '#b3261e', Q: '#b35c00', NOTAM: '#d0007f', other: '#8a3fa0' };
 // What can be switched under Layers, and the map layers that belong to it
 const EXTRA_LAYERS = {
@@ -24,6 +25,7 @@ const EXTRA_LAYERS = {
 };
 // Layers that the map library draws on the terrain. All others stand above it.
 const GROUND_TYPES = ['background', 'fill', 'line', 'raster', 'hillshade'];
+const DRAWN_3D = [AIRSPACE_ID, 'point-labels']; // The 3D view has its own
 const AIRSPACE_MARGIN = 2000; // ft, also covers the difference between flight levels and altitudes
 const REMEMBERED = { airspaces: true, airfields: true, points: false, obstacles: false, webcams: false, own: true, glide: true };
 
@@ -374,7 +376,7 @@ export class MapManager {
             ...extra('points'), id: 'points', type: 'circle', minzoom: 8,
             paint: { 'circle-radius': 5, 'circle-color': ['case', ['get', 'isMandatory'], '#0b1015', '#ffffff'], 'circle-stroke-color': '#0b1015', 'circle-stroke-width': 2 }
         });
-        map.addLayer({ id: 'point-labels', type: 'symbol', source: 'points', minzoom: 9, paint: halo, layout: { ...visibility('points'), ...label, 'text-field': ['get', 'ident'], 'text-anchor': 'left', 'text-offset': [0.7, 0] } });
+        map.addLayer({ id: 'point-labels', type: 'symbol', source: 'points', minzoom: 9, paint: halo, layout: { ...visibility('points'), ...label, 'text-field': ['step', ['zoom'], ['get', 'ident'], 9.5, ['format', ['get', 'ident'], {}, ['get', 'limits'], { 'font-scale': 0.85 }]], 'text-justify': 'left', 'text-anchor': 'left', 'text-offset': [0.7, 0] } });
         map.addLayer({ ...extra('webcams'), id: 'webcams', type: 'circle', minzoom: 7, paint: { 'circle-radius': 7, 'circle-color': '#6a3fb0', 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2 } });
         map.addLayer({ id: 'circuit', type: 'line', source: 'circuit', filter: ['==', ['geometry-type'], 'LineString'], layout: round, paint: { 'line-color': '#0c5fa8', 'line-width': 3 } });
         map.addLayer({ id: 'circuit-arrows', type: 'fill', source: 'circuit', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'fill-color': '#0c5fa8' } });
@@ -434,7 +436,7 @@ export class MapManager {
         this.extras[name] = visible;
         this._saveLayers({ extras: this.extras });
         const show = (id, isShown) => this.map.getLayer(id) && this.map.setLayoutProperty(id, 'visibility', isShown ? 'visible' : 'none');
-        (EXTRA_LAYERS[name] || [name]).forEach(id => show(id, visible && !(this.is3d && id === AIRSPACE_ID)));
+        (EXTRA_LAYERS[name] || [name]).forEach(id => show(id, visible && !(this.is3d && DRAWN_3D.includes(id))));
         for (const id of ['airspace-labels', 'information-labels']) show(id, this._showsAirspaceLabels());
         this._updateBase();
         this._updateNames();
@@ -559,7 +561,7 @@ export class MapManager {
         this.map.getContainer().classList.toggle('view-3d', isOn);
         // On the ground only the outline of those that begin there
         this.map.setFilter('airspace-lines', isOn ? ['get', 'isOnGround'] : null);
-        this.setExtra('airspaces', this.extras.airspaces);
+        for (const name of ['airspaces', 'points']) this.setExtra(name, this.extras[name]);
         this._updateBase();
         this._groupGround(isOn);
         this._skipEmpty();
@@ -655,6 +657,12 @@ export class MapManager {
         for (const id of ['route-casing', 'waypoint-labels']) this.map.setLayoutProperty(id, 'visibility', isLifted ? 'none' : 'visible');
         this.map.setPaintProperty('route', 'line-width', isLifted ? 2 : 4);
         this.map.setPaintProperty('route', 'line-opacity', isLifted ? 0.45 : 1);
+    }
+
+    // While the 3D view draws the circuit in the air, only a weak line stays on the ground
+    liftCircuit(isLifted) {
+        for (const id of ['circuit-arrows', 'circuit-labels']) this.map.setLayoutProperty(id, 'visibility', isLifted ? 'none' : 'visible');
+        this.map.setPaintProperty('circuit', 'line-opacity', isLifted ? 0.35 : 1);
     }
 
     setAirfields(geoJson) {
@@ -884,7 +892,8 @@ export class MapManager {
             console.error('Could not read the saved charts:', err);
         }
         // "corners" are set once the chart is drawn. Hidden charts wait until they are switched on.
-        this.charts = configs.map(config => ({ id: config.configId, title: chartTitle(config.pdf_name), config, corners: null }));
+        this.charts = configs.map(config => ({ id: config.configId, title: placementTitle(config), config, corners: null }))
+            .sort((a, b) => a.config.pdf_name.localeCompare(b.config.pdf_name) || (a.config.page || 1) - (b.config.page || 1));
         this.events.onChartsChange();
         for (const chart of [...this.charts]) {
             if (this.isChartVisible(chart.id)) await this._drawChart(chart);
@@ -895,11 +904,12 @@ export class MapManager {
     // The circuits printed on the charts. Reading them takes a moment for each new chart, never in flight.
     async _loadCircuits() {
         for (const chart of this.charts) {
-            const name = chart.config.pdf_name;
+            const { config } = chart;
+            if (config.clip) continue; // Plans of parking areas
             try {
-                let page = await this.storage.get('chart_images', name);
-                if (page?.circuitVersion !== CIRCUIT_VERSION && !this.hasDisplays) page = page ? await this._addCircuits(page) : await this._getPage(name);
-                chart.circuits = page?.circuits ? placeCircuits(page.circuits, chart.config, page.aspectRatio) : null;
+                let page = await this.storage.get('chart_images', getImageId(config));
+                if (page?.circuitVersion !== CIRCUIT_VERSION && !this.hasDisplays) page = page ? await this._addCircuits(page, config) : await this._getPage(config);
+                chart.circuits = page?.circuits ? placeCircuits(page.circuits, config, page.aspectRatio) : null;
             } catch (err) {
                 console.warn(`The circuits of ${chart.title} could not be read:`, err); // Again with the next start
             }
@@ -908,9 +918,9 @@ export class MapManager {
     }
 
     // For charts that were converted before the app could read circuits, or read them worse
-    async _addCircuits(record) {
-        const pdf = await this._openPdf(record.id);
-        const complete = { ...record, circuits: await readCircuits(await pdf.getPage(1)), circuitVersion: CIRCUIT_VERSION };
+    async _addCircuits(record, config) {
+        const pdf = await this._openPdf(config.pdf_name);
+        const complete = { ...record, circuits: await readCircuits(await pdf.getPage(config.page || 1)), circuitVersion: CIRCUIT_VERSION };
         pdf.destroy();
         await this.storage.put('chart_images', complete);
         return complete;
@@ -925,11 +935,11 @@ export class MapManager {
 
     // Converts the PDFs of hidden charts too, so switching them on in flight is quick
     async prepareCharts() {
-        for (const name of new Set(this.charts.map(chart => chart.config.pdf_name))) {
+        for (const { title, config } of this.charts) {
             try {
-                if (!await this.storage.has('chart_images', name)) await this._getPage(name);
+                if (!await this.storage.has('chart_images', getImageId(config))) await this._getPage(config);
             } catch (err) {
-                console.error(`Could not prepare ${name}:`, err);
+                console.error(`Could not prepare ${title}:`, err);
             }
         }
     }
@@ -955,9 +965,12 @@ export class MapManager {
 
     async _addChart(chart) {
         const { id, config } = chart; // One PDF can be placed several times
-        const { image, aspectRatio } = await this._getPage(config.pdf_name);
+        const { image, aspectRatio } = await this._getPage(config);
         const url = URL.createObjectURL(image);
         const corners = getChartCorners(config, aspectRatio);
+        // The plan of an airfield lies above the chart of its surroundings, and an enlarged part above that plan
+        const size = getChartSize(corners);
+        const above = this.charts.filter(c => c.corners && getChartSize(c.corners) <= size).sort((a, b) => getChartSize(b.corners) - getChartSize(a.corners))[0];
         this.map.addSource(`src-${id}`, { type: 'image', url, coordinates: corners });
         this.map.addLayer({
             id: `lyr-${id}`,
@@ -965,29 +978,37 @@ export class MapManager {
             source: `src-${id}`,
             layout: { visibility: this.isChartVisible(id) ? 'visible' : 'none' },
             paint: { 'raster-opacity': this.layers.opacity, 'raster-fade-duration': 0 }
-        }, AIRSPACE_ID); // Below the flight data and the aircraft, which must never be covered
+        }, above ? `lyr-${above.id}` : AIRSPACE_ID); // Below the flight data and the aircraft, which must never be covered
         chart.corners = corners;
         setTimeout(() => URL.revokeObjectURL(url), 60000);
     }
 
-    // First page of a PDF as an image. Drawing a PDF is expensive, so it only happens once.
-    async _getPage(name) {
-        const saved = await this.storage.get('chart_images', name);
+    // A page of a PDF as an image. Drawing a PDF is expensive, so it only happens once.
+    async _getPage(config) {
+        const id = getImageId(config);
+        const saved = await this.storage.get('chart_images', id);
         if (saved) return saved;
-        const pdf = await this._openPdf(name);
-        const page = await pdf.getPage(1);
-        const viewport = page.getViewport({ scale: 2.0 });
-        const canvas = document.createElement('canvas');
-        canvas.width = viewport.width;
-        canvas.height = viewport.height;
-        await page.render({ canvasContext: canvas.getContext('2d', { willReadFrequently: true }), viewport }).promise;
+        const pdf = await this._openPdf(config.pdf_name);
+        const page = await pdf.getPage(config.page || 1);
+        const { width, height } = page.getViewport({ scale: 1 });
+        const { canvas, ...paper } = await drawPage(page, config.clip, config.clip ? CHART_SIZE : 2 * Math.max(width, height));
         const image = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
-        const circuits = await readCircuits(page).catch(err => console.warn('The circuits could not be read:', err));
+        const circuits = config.clip ? null : await readCircuits(page).catch(err => console.warn('The circuits could not be read:', err));
         pdf.destroy();
-        const record = { id: name, image, aspectRatio: viewport.width / viewport.height, circuits, circuitVersion: circuits === undefined ? 0 : CIRCUIT_VERSION };
+        const record = { id, image, aspectRatio: paper.width / paper.height, circuits, circuitVersion: circuits === undefined ? 0 : CIRCUIT_VERSION };
         await this.storage.put('chart_images', record).catch(err => console.warn('The chart image was not stored:', err));
         return record;
     }
+}
+
+// The first page has the name of its PDF, so images from earlier versions still count
+export function getImageId({ pdf_name: name, page = 1, clip }) {
+    return page === 1 && !clip ? name : `${name}#${[page, ...(clip || [])].join(':')}`;
+}
+
+// About the area on the map, to compare charts
+function getChartSize([a, , c]) {
+    return Math.hypot(c[0] - a[0], (c[1] - a[1]) * 1.45);
 }
 
 function isInChartArea({ x, y, z }) {

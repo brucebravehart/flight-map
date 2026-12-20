@@ -608,6 +608,7 @@ body { display: flex; flex-direction: column; }
 .space-label { position: absolute; top: 0; left: 0; padding: 2px 6px; border-radius: 4px; background: rgb(255 255 255 / 0.82); font-size: 12px; font-weight: 700; line-height: 15px; text-align: center; white-space: pre; }
 .space-label[hidden] { display: none; }
 .way-label { color: #0b1015; font-size: 13px; }
+.point-label { color: #0b1015; }
 
 .notice-text { margin-top: 4px; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .field-note textarea { width: 100%; }

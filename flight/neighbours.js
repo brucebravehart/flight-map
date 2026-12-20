@@ -6,6 +6,7 @@ import { getRunwayKey } from './airfields.js';
 import { parseOpenAir } from './airspaces.js';
 import { downloadFlightData, isDownloading } from './flightData.js';
 import { FEET, isInside, samplePath } from './nav.js';
+import { formatPointLimits } from './../units.js';
 
 const BASE = 'https://snapshots.openflightmaps.org/live';
 export const OFM_SOURCE = 'open flightmaps';
@@ -263,5 +264,5 @@ export function loadPointNames(points, fields) {
 
 export const pointsToGeoJson = (points) => ({
     type: 'FeatureCollection',
-    features: points.map(p => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [p.lng, p.lat] }, properties: { id: p.id, ident: p.ident, isMandatory: p.isMandatory } }))
+    features: points.map(p => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [p.lng, p.lat] }, properties: { id: p.id, ident: p.ident, isMandatory: p.isMandatory, limits: formatPointLimits(p) && `\n${formatPointLimits(p)}` } }))
 });

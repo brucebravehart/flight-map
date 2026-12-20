@@ -22,6 +22,25 @@ export function loadPdfJs() {
 }
 
 /**
+ * Draws a page, or only a part of it
+ * @param {number[]|null} clip - [left, top, right, bottom] as fractions of the page
+ * @param {number} size - Of the longer side in pixels
+ * @returns {Promise<{ canvas: HTMLCanvasElement, width: number, height: number }>} Width and height on paper, in points
+ */
+export async function drawPage(page, clip, size) {
+    const whole = page.getViewport({ scale: 1 });
+    const [left, top, right, bottom] = clip || [0, 0, 1, 1];
+    const [width, height] = [(right - left) * whole.width, (bottom - top) * whole.height];
+    const scale = size / Math.max(width, height);
+    const viewport = page.getViewport({ scale, offsetX: -left * whole.width * scale, offsetY: -top * whole.height * scale });
+    const canvas = document.createElement('canvas');
+    canvas.width = width * scale;
+    canvas.height = height * scale;
+    await page.render({ canvasContext: canvas.getContext('2d', { willReadFrequently: true }), viewport }).promise;
+    return { canvas, width, height };
+}
+
+/**
  * Photo as JPEG, not larger than needed
  * @returns {Promise<{ blob: Blob, width: number, height: number }>}
  */

@@ -113,11 +113,12 @@ function focusAirspaces() {
     mapUI.setAirspaceFocus(flight?.route.length > 1 && flight.altitude ? Math.max(flight.altitude, actual, ...flight.route.map(w => w.minAltitude || 0)) : null);
 }
 const drawAirspaces = () => mapUI.setAirspaces(airspacesToGeoJson(app.airspaces, createInactiveTest(app.flight)));
+const drawPoints = () => mapUI.setPoints(pointsToGeoJson((app.points || []).map(p => ({ ...p, ident: p.label }))));
 let shownMarks = 'null';
 events.addEventListener('data', () => {
     mapUI.setAirfields(app.fields.toGeoJson());
     drawAirspaces();
-    mapUI.setPoints(pointsToGeoJson(app.points.map(p => ({ ...p, ident: p.label }))));
+    drawPoints();
 });
 // Before all other listeners, the panels already need the units of the aircraft
 events.addEventListener('flight', () => {
@@ -184,6 +185,7 @@ function handlePosition(state) {
 for (const id of ['btn-units', 'data-strip']) $(id).addEventListener('click', () => { closeSheets(); openUnits(); });
 showUnits();
 onUnitsChange(() => {
+    drawPoints();
     showUnits();
     if (app.gps) showPosition(app.gps);
     renderStrip();

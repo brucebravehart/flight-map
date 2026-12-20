@@ -28,7 +28,7 @@ This is both a website and Progressive Web-App (PWA) to plan and execute flights
 - Guided from the first start: first steps, the five stages of a flight at the top, and a button at every open point that leads to the place to solve it
 - Flight information for every leg of the route: Zurich, Geneva or Basel with its frequency, and the place where it changes. The border between them is drawn on the map like on the ICAO chart. In flight, the station of the own position comes first
 - Official data first in Switzerland: places, elevations and main frequencies of all airfields. From the AIP charts you add, the app also reads runways with TORA and LDA, all frequencies, reporting points, operating hours, fuel and local rules, and names source and date
-- Circuits read from the Swiss visual approach charts you add, with their altitude. There are no ready-made circuits, because most Swiss ones are not standard. Dashed circuits, photos and charts of other countries can't be read
+- Circuits read from the Swiss visual approach charts you add, with their altitude, from the line or from the legend. In the 3D view they stand at their real height: they climb and descend with the rates of your aircraft, or with 500 ft/min without one. Where a chart has other circuits for one and for several engines, you get those of your aircraft. There are no ready-made circuits, because most Swiss ones are not standard. Dashed circuits, photos and charts of other countries can't be read
 - Simulator that follows the planned route exactly and only leaves it for take-off and landing, and a help page with the words used in aviation
 - Typed and handwritten notes, with finger, Apple Pencil or any other pen
 - Flown track on the map during the flight, and airspaces drawn weaker if they begin far above the planned altitude
@@ -48,6 +48,10 @@ This is both a website and Progressive Web-App (PWA) to plan and execute flights
 - Open Source Vector Map
 - GPS Tracking
 - Adding charts as PDF or photo, several at once. Swiss approach, area and airfield charts are aligned automatically and the pilot only checks the result. Others need two landmarks, or one landmark and the scale
+- All pages of a chart PDF are used: parking plans and enlarged sectors of an airfield are found by comparing the corners of their buildings with the plan of the whole airfield, also when they are turned or when one page has several plans. Pages of text are left out. For charts added earlier, "Find more pages" under Charts does the same
+- Reporting points read from the drawing of Swiss approach and area charts, with name, highest or lowest altitude, and whether they are compulsory, only inbound or on request. They replace the community data of that airfield, and stand at their altitude in the 3D view. Switch them on under Layers
+- When a chart is checked, everything the app has recognized is drawn over the map: reporting points, circuits, runway, printed coordinates and matched corners
+- Each chart belongs to an airfield, which is read from the chart and can be changed while checking it
 - Charts stay off the normal map. They appear in the flight phases at their airfield, or when switched on under Layers
 - A map under Storage shows for which areas maps are downloaded, and what the next download adds
 - Offline Capability
@@ -90,7 +94,7 @@ nothing is published if a test fails.
 | Obstacles in Switzerland from 60 m | FOCA, on opendata.swiss. `python tools/build_obstacles.py` makes a new `data/obstacles.json` |
 | Swiss airfields: place, elevation, main frequency | FOCA on geo.admin.ch and the ICAO chart 2026. `python tools/build_official.py` makes a new `data/official.json`. The numbers of the chart are in this script, compare them with every new issue. |
 | Flight information (Zurich, Geneva, Basel) | Frequencies and border as on the ICAO chart 2026, in the same file. The border between Zurich and Geneva has the coordinates of the two control areas (CTA) of the FOCA. |
-| What the pilot's own AIP charts say | Read from the text of the PDF on the device: elevation, frequencies, runways with TORA and LDA, variation, reporting points, hours, local rules. It replaces all other data of this airfield. |
+| What the pilot's own AIP charts say | Read from the text of the PDF on the device: elevation, frequencies, runways with TORA and LDA, variation, hours, local rules. Reporting points are read from the drawing, their position from the printed coordinates where there are some. It replaces all other data of this airfield. |
 | Other airfields, runways, frequencies and navaids | OurAirports |
 | Restricted and danger areas, neighbouring countries, and where no own AIP chart is there also reporting points, TORA and LDA | [open flightmaps](https://www.openflightmaps.org/), made by volunteers, not certified. There is no official source for these areas that a web app can read, the ICAO chart is only a picture. Please report errors there. The files of Switzerland and Austria are used, the other neighbours have none of their own. Outside are the north of Germany, most of France and the south of Italy; a route that goes there becomes an open point. |
 | Magnetic variation | Own AIP charts, otherwise open flightmaps, only values with a year that is not too old |
@@ -150,7 +154,7 @@ Some earlier ideas only work partly, and some can't work in a web app:
 | Opening a route directly in Garmin Pilot | Garmin describes no link for it. The route is handed over as a file through the share menu of the device. [ForeFlight has such a link](https://foreflight.com/support/app-urls/), it opens the route there. |
 | Search for towns in other countries | The swisstopo search only knows Switzerland. Elsewhere, tap the place on the map or enter coordinates. |
 | Charts of the neighbouring countries | Airspaces and reporting points of the parts near Switzerland and Austria are there. The official charts are not free, they can be added as PDF. |
-| Altitudes of reporting points, reporting sectors | The points are there, but the open flightmaps data has no altitudes or sectors for them. navplan.ch shows them. Check the approach chart. |
+| Altitudes of reporting points without a chart, reporting sectors | Altitudes come from your own Swiss approach and area charts. The open flightmaps data for all other points has none, and no sectors. navplan.ch shows them. |
 | Approach charts that are already there | navplan.ch has some on its server. Here each pilot adds the PDF, Swiss ones are then placed automatically. |
 | Several legs in one flight | Each leg is a flight of its own with its own load and fuel. "Plan the next leg" continues at the destination. |
 | Obstacles and cables | Switzerland only, from 60 m above ground. Lower cables are missing. |

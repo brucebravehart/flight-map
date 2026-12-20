@@ -9,20 +9,25 @@ import { bearing, destination, distance, FEET, isInside, samplePath, turn } from
 import { loadObstacles } from './obstacles.js';
 import { getLimits, getPlannedAltitude } from './performance.js';
 import { Scene3d } from './scene3d.js';
+import { getLiftedCircuit } from './places.js';
 import { getElevation } from './terrain.js';
 import { AIRSPACE_COLORS } from './../mapManager.js';
 import { toMercator } from './../chartGeometry.js';
 import { h } from './../ui.js';
-import { format, onUnitsChange } from './../units.js';
+import { format, formatPointLimits, onUnitsChange } from './../units.js';
 
 const TERRAIN = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
 const METERS = 1852; // per NM
+const POLE_STEP = 0.5; // NM between the lines from the circuit to the ground
 const ROUTE_STEP = 0.5; // NM, short enough for climbs and descents
 const GATE_STEP = 0.5; // NM
 const GATE_RANGE = 10; // NM ahead of the aircraft
 const GATE = { width: 320, height: 110 }; // m
 const OBSTACLE_RANGE = 6; // NM
 const AIRSPACE_RANGE = 15; // NM
+const POINT_RANGE = 12; // NM
+const POINT_HEIGHT = 300; // m above the ground, where no altitude is known
+const POINT_SIZE = 70; // m
 const AIRSPACE_ABOVE = 5000; // ft, higher floors don't matter yet
 const MOVED = 1.5; // NM until the surroundings are collected again
 const MAX_LABELS = 5;
@@ -45,6 +50,8 @@ let pace = PACE.max;
 let pause = null; // Until the next picture is due
 let away = 450; // m from the camera to the aircraft
 let way3d = { key: null, labels: [] }; // The route in the air
+let circuit3d = { key: null, labels: [] }; // The circuit in the air
+let points3d = { key: null, labels: [] }; // The reporting points nearby
 let spaceLabels = [];
 let surroundings = null; // { key, position, rings } for obstacles and airspaces
 let isBuilding = false;
@@ -77,8 +84,8 @@ export async function set3d(wanted) {
             });
             map.on('moveend', () => { if (isOn && !app.map.following) timer ??= setTimeout(showPlace, 250); });
             setupGestures(map.getCanvasContainer());
-            const redraw = () => { if (isOn) buildRoute().catch(err => console.error(err)); };
-            for (const name of ['flight', 'data']) events.addEventListener(name, redraw);
+            const redraw = () => { if (isOn) Promise.all([buildRoute(), buildCircuit(), showPlace()]).catch(err => console.error(err)); };
+            for (const name of ['flight', 'data', 'notes', 'circuit']) events.addEventListener(name, redraw);
             onUnitsChange(redraw);
         }
         isPlaced = isHeld = false;
@@ -92,10 +99,12 @@ export async function set3d(wanted) {
         if (pictures?._size < GROUND_PICTURES) pictures._size = GROUND_PICTURES;
         surroundings = shown = movement = null;
         way3d = { key: null, labels: [] };
+        circuit3d = { key: null, labels: [] };
+        points3d = { key: null, labels: [] };
         spaceLabels = [];
         const wasFollowing = app.map.following;
         app.map.set3d(true, changeDistance);
-        buildRoute().catch(err => console.error(err));
+        Promise.all([buildRoute(), buildCircuit()]).catch(err => console.error(err));
         if (!wasFollowing || !app.gps?.fix) {
             isPlaced = true;
             map.jumpTo({ pitch: 60, zoom: Math.max(map.getZoom(), 10) });
@@ -112,6 +121,7 @@ export async function set3d(wanted) {
         labels.replaceChildren();
         app.map.set3d(false);
         app.map.liftRoute(false);
+        app.map.liftCircuit(false);
         map.setMaxPitch(60);
     }
 }
@@ -372,7 +382,7 @@ async function showPlace() {
     isBuilding = true;
     try {
         buildGates(fix || place);
-        await buildSurroundings(place);
+        await Promise.all([buildSurroundings(place), buildPoints(place)]);
         if (!isOn) return;
         if (following && movement) chooseLabels(fix, movement.to);
         else {
@@ -470,8 +480,71 @@ async function buildRoute() {
     showLabels();
 }
 
+/**
+ * The circuit from an approach chart as a band from the ground up to its altitude, with its arrowheads. It climbs and
+ * descends with the rates of the aircraft.
+ */
+async function buildCircuit() {
+    const { shownCircuit } = app;
+    const key = JSON.stringify(shownCircuit && [shownCircuit.airfield.ident, shownCircuit.circuit.chart, shownCircuit.circuit.lines.length, shownCircuit.airfield.elevation,
+        getAircraft(app.active || app.flight || null), app.fieldNotes?.get(shownCircuit.airfield.ident)?.circuitAltitude, format('altitude', 1000)]);
+    if (key === circuit3d.key) return;
+    const current = circuit3d = { key, labels: circuit3d.labels };
+    app.map.liftCircuit(Boolean(shownCircuit));
+    const lines = new Lines();
+    const band = new Solids();
+    const heads = new Solids();
+    const places = [];
+    const origin = shownCircuit?.airfield || { lng: 0, lat: 0 };
+    if (shownCircuit) {
+        const local = toLocal(origin);
+        const white = toColor('#ffffff', 0.85);
+        const getColor = (kind, alpha) => toColor(kind === 'single' ? '#79518f' : '#0c5fa8', alpha);
+        const lifted = getLiftedCircuit(shownCircuit);
+        const grounds = await Promise.all(lifted.lines.map(l => Promise.all(l.points.map(getElevation))));
+        if (!isOn || current !== circuit3d) return; // Another one was chosen meanwhile
+        lifted.lines.forEach((line, i) => {
+            const color = getColor(line.kind);
+            const top = line.points.map(p => [...local(p), p.altitude / FEET]);
+            // Without the height of the ground it ends at sea level, the terrain covers the rest
+            const bottom = top.map(([x, y, z], k) => [x, y, Math.min(z, (grounds[i][k] ?? 0) / FEET - 20)]);
+            let way = Infinity;
+            top.forEach((p, k) => {
+                if (k) {
+                    way += distance(line.points[k - 1], line.points[k]);
+                    band.quad(bottom[k - 1], bottom[k], p, top[k - 1], getColor(line.kind, 0.16));
+                }
+                if (way < POLE_STEP && k < top.length - 1) return;
+                way = 0;
+                lines.add(bottom[k], p, getColor(line.kind, 0.6), 1.5);
+            });
+            for (const [c, width] of [[white, 7], [color, 4]]) top.slice(1).forEach((p, k) => lines.add(top[k], p, c, width));
+            // The name stands where the circuit is highest, in the middle of that part
+            const highest = Math.max(...line.points.map(p => p.altitude));
+            const level = line.points.filter(p => p.altitude > highest - 1);
+            const isFirst = !lifted.lines.slice(0, i).some(l => l.altitude === line.altitude && l.kind === line.kind && l.points.length >= line.points.length);
+            const isLast = !lifted.lines.slice(i + 1).some(l => l.altitude === line.altitude && l.kind === line.kind && l.points.length > line.points.length);
+            if (isFirst && isLast) places.push({ ...level[Math.floor(level.length * (line.kind === 'multi' ? 0.25 : 0.5))], color, name: `${line.isAssumed ? 'About ' : ''}${line.label}` });
+        });
+        for (const arrow of lifted.arrows) {
+            const at = (p) => [...local(p), arrow.altitude / FEET + 2];
+            const ring = arrow.points.map(at);
+            ring.forEach((p, i) => heads.triangle(at(arrow), p, ring[(i + 1) % ring.length], getColor(arrow.kind)));
+        }
+    }
+    scene.set('circuit-band', band.data, origin, { isTransparent: true });
+    scene.set('circuit-arrows', heads.data, origin);
+    scene.set('circuit', lines.data, origin, { isLine: true, isTransparent: true });
+    current.labels = places.map((place) => {
+        const element = h('span', { class: 'space-label way-label', hidden: true }, place.name);
+        element.place = { lng: place.lng, lat: place.lat, altitude: place.altitude / FEET };
+        return element;
+    });
+    showLabels();
+}
+
 function showLabels() {
-    labels.replaceChildren(...way3d.labels, ...spaceLabels);
+    labels.replaceChildren(...way3d.labels, ...circuit3d.labels, ...points3d.labels, ...spaceLabels);
     app.map.map.triggerRepaint();
 }
 
@@ -578,6 +651,45 @@ async function buildSurroundings(fix) {
     surroundings = { key, position: { lng: fix.lng, lat: fix.lat }, rings };
 }
 
+/**
+ * The reporting points nearby: a pole up to the printed altitude, with a pyramid that points down to the place.
+ * Without an altitude the pyramid stands low above the ground.
+ */
+async function buildPoints(center) {
+    const near = !app.map.extras.points ? [] : (app.points || []).filter(p => distance(p, center) < POINT_RANGE);
+    const key = JSON.stringify([near.map(p => [p.id, p.lng, p.min, p.max]), format('altitude', 1000)]);
+    if (key === points3d.key) return;
+    const grounds = await Promise.all(near.map(getElevation));
+    if (!isOn) return;
+    const local = toLocal(center);
+    const [poles, signs] = [new Lines(), new Solids()];
+    const dark = toColor('#0b1015');
+    const orange = toColor('#e07b00');
+    const places = near.map((point, i) => {
+        const [x, y] = local(point);
+        const ground = (grounds[i] ?? 0) / FEET;
+        const altitude = point.max ?? point.min;
+        const top = altitude ? Math.max(altitude / FEET, ground + 50) : ground + POINT_HEIGHT;
+        const color = point.isMandatory ? dark : orange;
+        poles.add([x, y, ground - 20], [x, y, top], toColor('#ffffff', 0.85), 5);
+        poles.add([x, y, ground - 20], [x, y, top], color, 2.5);
+        const ring = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([dx, dy]) => [x + dx * POINT_SIZE, y + dy * POINT_SIZE, top + POINT_SIZE * 1.6]);
+        ring.forEach((p, k) => signs.triangle([x, y, top], p, ring[(k + 1) % 4], color.map((c, n) => (n < 3 ? Math.min(1, c + (k % 2) * 0.12) : c))));
+        signs.quad(...ring, color);
+        return { lng: point.lng, lat: point.lat, altitude: top + POINT_SIZE * 1.6, name: [point.label, formatPointLimits(point)].filter(Boolean).join('\n') };
+    });
+    scene.set('points', signs.data, center);
+    scene.set('point-poles', poles.data, center, { isLine: true, isTransparent: true });
+    points3d = {
+        key, labels: places.map((place) => {
+            const element = h('span', { class: 'space-label point-label', hidden: true }, place.name);
+            element.place = place;
+            return element;
+        })
+    };
+    showLabels();
+}
+
 function isNearby(space, { lng, lat }) {
     const [x, y] = [AIRSPACE_RANGE / (60 * Math.cos(lat * RAD)), AIRSPACE_RANGE / 60];
     return space.polygons.some((polygon) => {
@@ -623,8 +735,8 @@ function placeLabels() {
     const taken = [];
     const { clientWidth, clientHeight } = labels;
     // The waypoints come first, the closest ones before those behind them
-    const ways = way3d.labels.map(element => ({ element, p: scene.project(element.place) })).sort((a, b) => (a.p?.distance ?? Infinity) - (b.p?.distance ?? Infinity));
-    for (const { element, p } of ways) {
+    const order = (list) => list.map(element => ({ element, p: scene.project(element.place) })).sort((a, b) => (a.p?.distance ?? Infinity) - (b.p?.distance ?? Infinity));
+    for (const { element, p } of [...order([...way3d.labels, ...circuit3d.labels]), ...order(points3d.labels)]) {
         element.hidden = !p || p.x < 0 || p.x > clientWidth || p.y < 40 || p.y > clientHeight || taken.some(q => Math.abs(q.x - p.x) < 90 && Math.abs(q.y - p.y + 26) < 40);
         if (element.hidden) continue;
         taken.push({ x: p.x, y: p.y - 26 });

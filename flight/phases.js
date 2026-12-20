@@ -123,15 +123,25 @@ function suggestAlongRoute(flight) {
     return along.frequencies;
 }
 
-export function suggestCharts(waypoint) {
-    return (app.map?.charts || []).filter(({ title, config }) => {
-        if (title.toUpperCase().includes(waypoint.name)) return true;
+/**
+ * The charts of an airfield, and those of others on which it is. Of two pages of a PDF with the same area only the first.
+ */
+export function suggestCharts(waypoint, charts = app.map?.charts || []) {
+    const corners = new Map(charts.map((chart) => {
         try {
-            return isInside(waypoint, getChartCorners(config, 0.7)); // Most pages are upright, exact enough for this
+            return [chart, getChartCorners(chart.config, chart.config.aspect ?? 0.7)]; // Most pages are upright, exact enough for this
         } catch {
-            return false;
+            return [chart, null];
         }
-    }).map(c => c.id);
+    }));
+    const isSame = (a, b) => a && b && a.every((p, i) => Math.hypot(p[0] - b[i][0], p[1] - b[i][1]) < Math.hypot(a[0][0] - a[2][0], a[0][1] - a[2][1]) * 0.08);
+    const found = charts.filter((chart) => {
+        const { title, config } = chart;
+        if (config.airport ? config.airport === waypoint.name : title.toUpperCase().includes(waypoint.name)) return true;
+        return Boolean(corners.get(chart)) && isInside(waypoint, corners.get(chart));
+    });
+    const isRepeated = (chart) => found.some(o => o !== chart && o.config.pdf_name === chart.config.pdf_name && (o.config.page || 1) < (chart.config.page || 1) && isSame(corners.get(o), corners.get(chart)));
+    return found.filter(chart => !isRepeated(chart)).map(c => c.id);
 }
 
 /**

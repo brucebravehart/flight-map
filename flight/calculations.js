@@ -8,7 +8,7 @@ import {
 } from './nav.js';
 import { getInformationAlong } from './official.js';
 import { findUnknownLeg, hasNeighbours } from './neighbours.js';
-import { getClimb, getCruise, getLimits, getPlannedAltitude } from './performance.js';
+import { getClimb, getCruise, getLimits, getPlannedAltitude, getRouteClimb } from './performance.js';
 import { describeWeatherIssues } from './weather.js';
 import { format } from './../units.js';
 
@@ -107,8 +107,9 @@ export function computePlan(flight = app.flight) {
     const climb = isComplete && total > 1 ? getClimb(aircraft, flight.altitude, { from: elevation(flight.route[0]), to: elevation(flight.route.at(-1)) }, legs.at(-1).groundSpeed, total) : null;
     // The climb is slower than the cruise. The difference is added where it happens.
     let climbLeft = climb?.distance || 0;
-    const extraClimb = climb ? getExtraClimb(flight, legs, climb.minutes * aircraft.climbRate) : [];
-    const extraMinutes = extraClimb.reduce((sum, feet) => sum + feet, 0) / (aircraft?.climbRate || 1);
+    const usual = getRouteClimb(aircraft);
+    const extraClimb = climb ? getExtraClimb(flight, legs, climb.minutes * usual.rate) : [];
+    const extraMinutes = extraClimb.reduce((sum, feet) => sum + feet, 0) / (usual.rate || 1);
     for (const [i, leg] of legs.entries()) {
         if (!leg.groundSpeed) continue;
         if (climbLeft > 0) {
@@ -116,7 +117,7 @@ export function computePlan(flight = app.flight) {
             leg.minutes += Math.max(0, climb.minutes * (part / climb.distance) - (part / tas) * 60);
             climbLeft -= part;
         }
-        if (extraClimb[i]) leg.minutes += (extraClimb[i] / aircraft.climbRate) * Math.max(0, 1 - aircraft.climbSpeed / tas);
+        if (extraClimb[i]) leg.minutes += (extraClimb[i] / usual.rate) * Math.max(0, 1 - usual.speed / tas);
         elapsed += leg.minutes;
         leg.eta = new Date(Date.parse(flight.offBlock) + elapsed * 60000);
     }

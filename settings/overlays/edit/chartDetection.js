@@ -3,12 +3,15 @@
 // plus one known position is enough. Airfield sheets have no grid, but their runway is drawn to scale.
 
 import { fromSwissGrid, gridPosition, toSwissGrid } from './../../../chartGeometry.js';
+import { readPaths } from './../../../chartPaths.js';
 
 const MAX_TICK_ERROR = 2; // Points on paper. A chart drawn to true north or another scale exceeds this.
 const MAX_LABEL_ERROR = 4; // For one label in ten, some are not printed exactly at their tick
 const METERS_PER_DEGREE = 111200;
 // Some charts print latitude and longitude in the old Swiss datum CH1903, about 165 m away from GPS coordinates
 const MAX_DATUM_SHIFT = 250;
+const DARK = 90; // Brightest part of the color, of 255
+const MIN_PATHS = 200; // A page of text has about 50, a drawing of an airfield more than 400
 
 /**
  * @returns {Promise<object>}
@@ -16,29 +19,56 @@ const MAX_DATUM_SHIFT = 250;
  *   position: [lng, lat] of the aerodrome reference point, or null
  *   swiss: null if this is not a chart on the Swiss grid, otherwise the result of detectSwissChart
  *   runway: null, or { length (m), ends: [{ number, page: [x, y] }, ...] } of the longest runway drawn to scale
+ *   drawing: null, or { metersPerPoint, turn: degrees that the map is turned to the left on the page } of an airfield sheet
+ *   airports: codes with four letters in the head of the page. Some are other words, like ATIS.
  */
 export async function readChart(page) {
     const viewport = page.getViewport({ scale: 1 });
     const texts = await readTexts(page, viewport);
     const counts = new Map();
     for (const { str } of texts) for (const ident of str.match(/\b[A-Z]{4}\b/g) || []) counts.set(ident, (counts.get(ident) || 0) + 1);
-    const result = { idents: [...counts.keys()].sort((a, b) => counts.get(b) - counts.get(a)), position: findPosition(texts), swiss: null, runway: null };
+    const result = {
+        idents: [...counts.keys()].sort((a, b) => counts.get(b) - counts.get(a)), position: findPosition(texts), swiss: null, runway: null, drawing: null,
+        airports: [...new Set(texts.filter(t => /^[A-Z]{4}$/.test(t.str) && t.y < viewport.height * 0.16).sort((a, b) => b.size - a.size).map(t => t.str))]
+    };
 
-    const scales = new Set(texts.map(({ str }) => str.match(/^1\s?:\s?(\d{1,3})[\s'’]?(\d{3})$/)).filter(Boolean).map(m => Number(m[1] + m[2])));
-    if (!texts.some(({ str }) => /swisstopo|skyguide/i.test(str)) || !scales.size) return result;
-    const shapes = await findShapes(page, viewport);
+    const scales = new Set(findScales(texts).map(s => s.scale));
+    if (!texts.some(({ str }) => /swisstopo|skyguide/i.test(str)) || page.rotate % 360) return result;
+    const paths = await readPaths(page);
+    if (!scales.size && paths.length < MIN_PATHS) return result;
+    const shapes = findShapes(paths);
     // A detail of the airfield can have a scale of its own. Only the one of the map fits the printed coordinates.
-    const charts = page.rotate % 360 ? [] : [...scales].map(scale => detectSwissChart(texts, shapes, scale, viewport)).filter(Boolean);
+    const charts = [...scales].map(scale => detectSwissChart(texts, shapes, scale, viewport)).filter(Boolean);
     result.swiss = charts.find(c => c.verified) || (scales.size === 1 && charts[0]) || null;
-    if (!result.swiss && scales.size === 1) result.runway = findRunway(texts, shapes, [...scales][0], viewport);
+    if (result.swiss || scales.size > 1) return result;
+    const bars = findBars(paths);
+    const metersPerPoint = scales.size ? ([...scales][0] * 0.0254) / 72 : findScale(bars, readDimensions(texts));
+    if (!metersPerPoint) return result;
+    result.drawing = { metersPerPoint, turn: findTurn(texts) };
+    result.runway = findRunway(texts, bars, result.drawing, viewport);
     return result;
 }
 
-async function readTexts(page, viewport) {
+export const findScales = (texts) => texts.flatMap((text) => {
+    const m = text.str.match(/^1\s?:\s?(\d{1,3})[\s'’]?(\d{3})$/);
+    return m ? [{ ...text, scale: Number(m[1] + m[2]) }] : [];
+});
+
+// Some maps are turned to fit on the page. Their scale is written along the map, otherwise most of the texts are.
+function findTurn(texts) {
+    const scale = findScales(texts)[0];
+    if (scale) return scale.angle;
+    const counts = new Map();
+    for (const { str, angle } of texts) if (angle % 90 === 0) counts.set(angle, (counts.get(angle) || 0) + str.length);
+    return [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 0;
+}
+
+export async function readTexts(page, viewport = page.getViewport({ scale: 1 })) {
     const seen = new Set();
     return (await page.getTextContent()).items.map(({ str, width, transform }) => {
         const [x, y] = viewport.convertToViewportPoint(transform[4], transform[5]);
-        return { str: str.trim(), x, y, width };
+        const angle = (Math.round((Math.atan2(transform[1], transform[0]) * 180) / Math.PI) + 360) % 360;
+        return { str: str.trim(), x, y, width, angle, size: Math.hypot(transform[2], transform[3]) };
     }).filter(({ str, x, y }) => {
         // Labels with an outline are printed twice on the same spot
         const key = `${str} ${Math.round(x)} ${Math.round(y)}`;
@@ -52,7 +82,7 @@ async function readTexts(page, viewport) {
  */
 export async function findMapFrame(page) {
     const viewport = page.getViewport({ scale: 1 });
-    return findGridCorner(await readTexts(page, viewport), await findShapes(page, viewport))?.frame ?? null;
+    return findGridCorner(await readTexts(page, viewport), findShapes(await readPaths(page)))?.frame ?? null;
 }
 
 /**
@@ -60,6 +90,7 @@ export async function findMapFrame(page) {
  *   scale: the printed scale, size: [width, height] of the page in meters,
  *   verified: true if the printed coordinates confirm scale and direction
  *   grid: the placement, or null if the chart prints no usable Swiss grid reference
+ *   ticks: the printed coordinates, [{ axis: 'lng'|'lat', value, page }]
  */
 function detectSwissChart(texts, shapes, scale, viewport) {
     const metersPerPoint = (scale * 0.0254) / 72;
@@ -77,11 +108,14 @@ function detectSwissChart(texts, shapes, scale, viewport) {
     // The ticks don't tell which datum they use, so only the Swiss grid reference gives the exact position
     const corner = findGridCorner(texts, shapes);
     // A single tick on each side doesn't confirm the scale, but together with the corner it does
-    if (!corner) return { scale, size, verified: Math.min(...counts) > 1, grid: null };
+    if (!corner) return { scale, size, verified: Math.min(...counts) > 1, grid: null, ticks };
     const [x, y] = toPage(corner.x, corner.y);
     const origin = [corner.easting - x * size[0], corner.northing + y * size[1]];
-    if (Math.hypot(origin[0] - tickGrid.origin[0], origin[1] - tickGrid.origin[1]) > MAX_DATUM_SHIFT) return null;
-    return { scale, size, verified: true, grid: { origin, size } };
+    // On some area charts the edge is not exactly at the printed reference. Latitude and longitude are right then.
+    const shift = Math.hypot(origin[0] - tickGrid.origin[0], origin[1] - tickGrid.origin[1]);
+    if (shift > MAX_DATUM_SHIFT + MAX_LABEL_ERROR * metersPerPoint) return null;
+    if (shift > MAX_DATUM_SHIFT) return { scale, size, verified: true, grid: tickGrid, ticks };
+    return { scale, size, verified: true, grid: { origin, size }, ticks };
 }
 
 // "47° 12’ 17” N / 008° 52’ 03” E" next to "ARP", the nearest one if there are several
@@ -101,22 +135,90 @@ function findPosition(texts) {
 // --- Runway of an airfield sheet ---
 
 /**
- * A dark bar that is as long and wide as one of the printed runway dimensions, with the runway numbers on it.
- * Enlarged details of the same runway don't fit the scale.
+ * Long dark areas that may be a runway
+ * @returns {{ start: number[], end: number[], length: number, width: number }[]} In points on the page
  */
-function findRunway(texts, shapes, scale, viewport) {
-    const metersPerPoint = (scale * 0.0254) / 72;
-    const dimensions = texts.map(({ str }) => str.match(/\b(\d{3,4})\s?x\s?(\d{2})\b/)).filter(Boolean).map(m => [Number(m[1]), Number(m[2])]);
-    const gap = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
-    const middle = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+function findBars(paths) {
+    const parts = paths.flatMap(({ points, hasCurves, isFill, fill }) => {
+        if (!isFill || hasCurves || points.length < 4 || points.length > 12 || Math.max(...fill) >= DARK) return [];
+        let [longest, direction] = [0, null];
+        points.forEach(([x, y], i) => {
+            const [u, v] = points[(i + 1) % points.length];
+            const length = Math.hypot(u - x, v - y);
+            if (length > longest) [longest, direction] = [length, [(u - x) / length, (v - y) / length]];
+        });
+        if (longest < 15) return [];
+        const { along, across, area } = measure(points, direction);
+        const length = Math.max(...along) - Math.min(...along);
+        // Blast pads and turning areas make the outline wider, the area tells the width of the runway itself
+        const width = area / length;
+        return width > 2 && width < 30 && Math.max(...across) - Math.min(...across) < width * 2.6 ? [{ points, direction, length, width }] : [];
+    });
+    return parts.filter(part => part.length > part.width * 8).flatMap((part) => {
+        // Displaced thresholds can be areas of their own, in line with the rest
+        const others = parts.filter(p => p !== part && Math.abs(p.width / part.width - 1) < 0.3);
+        const joined = [part];
+        for (let next = part; next;) {
+            const { start, end, length } = toBar(joined, part);
+            const [dx, dy] = [(end[0] - start[0]) / length, (end[1] - start[1]) / length];
+            next = others.find(({ points }) => {
+                const along = points.map(([x, y]) => (x - start[0]) * dx + (y - start[1]) * dy);
+                const isInLine = points.every(([x, y]) => Math.abs((x - start[0]) * dy - (y - start[1]) * dx) < part.width * 0.8);
+                const [from, to] = [Math.min(...along), Math.max(...along)];
+                return isInLine && ((from < -1 && to > -part.width) || (to > length + 1 && from < length + part.width));
+            });
+            if (next) joined.push(others.splice(others.indexOf(next), 1)[0]);
+        }
+        return joined.length > 1 ? [toBar([part], part), toBar(joined, part)] : [toBar(joined, part)];
+    });
+}
+
+function measure(points, [dx, dy]) {
+    const area = Math.abs(points.reduce((sum, [x, y], i) => {
+        const [u, v] = points[(i + 1) % points.length];
+        return sum + x * v - u * y;
+    }, 0)) / 2;
+    return { along: points.map(([x, y]) => x * dx + y * dy), across: points.map(([x, y]) => x * dy - y * dx), area };
+}
+
+function toBar(parts, { points, direction, width }) {
+    const [dx, dy] = direction;
+    const { along: places, across } = measure(points, direction);
+    // The middle between the two long sides, whatever is added to one of them
+    let [side, weight] = [0, 0];
+    points.forEach((_, i) => {
+        const k = (i + 1) % points.length;
+        const length = Math.abs(places[k] - places[i]);
+        side += ((across[i] + across[k]) / 2) * length;
+        weight += length;
+    });
+    const middle = side / weight;
+    const along = parts.flatMap(p => measure(p.points, direction).along);
+    const [from, to] = [Math.min(...along), Math.max(...along)];
+    const at = (a) => [a * dx + middle * dy, a * dy - middle * dx];
+    return { start: at(from), end: at(to), length: to - from, width };
+}
+
+const readDimensions = (texts) => texts.map(({ str }) => str.match(/\b(\d{3,4})\s?x\s?(\d{2})\b/)).filter(Boolean).map(m => [Number(m[1]), Number(m[2])]);
+
+// Without a printed scale, two runways that fit their lengths tell it
+function findScale(bars, dimensions) {
+    const lengths = [...new Set(dimensions.map(d => d[0]))];
+    const options = bars.flatMap(bar => lengths.map(length => ({ length, scale: length / bar.length })));
+    const count = ({ scale }) => new Set(options.filter(o => Math.abs(o.scale / scale - 1) < 0.01).map(o => o.length)).size;
+    const best = options.map(o => ({ ...o, count: count(o) })).sort((a, b) => b.count - a.count)[0];
+    return best?.count > 1 ? best.scale : null;
+}
+
+/**
+ * A dark bar that is as long and wide as one of the printed runway dimensions. The numbers on it tell its direction,
+ * otherwise north at the top of the map does. Enlarged details of the same runway don't fit the scale.
+ */
+function findRunway(texts, bars, { metersPerPoint, turn }, viewport) {
+    const dimensions = readDimensions(texts);
     const found = [];
-    for (const { points: [a, b, c, d], isDark } of shapes) {
-        if (!isDark) continue;
-        const isLong = gap(a, b) > gap(b, c);
-        const [start, end] = isLong ? [middle(a, d), middle(b, c)] : [middle(a, b), middle(c, d)];
-        const length = gap(start, end);
-        const width = isLong ? gap(b, c) : gap(a, b);
-        const fits = dimensions.some(([l, w]) => Math.abs((length * metersPerPoint) / l - 1) < 0.02 && Math.abs((width * metersPerPoint) / w - 1) < 0.2);
+    for (const { start, end, length, width } of bars) {
+        const fits = dimensions.some(([l, w]) => Math.abs((length * metersPerPoint) / l - 1) < 0.02 && Math.abs((width * metersPerPoint) / w - 1) < 0.25);
         if (!fits) continue;
         const [ux, uy] = [(end[0] - start[0]) / length, (end[1] - start[1]) / length];
         const numbers = texts.filter(t => /^(0[1-9]|[12]\d|3[0-6])$/.test(t.str)).flatMap(({ str, x, y }) => {
@@ -124,11 +226,13 @@ function findRunway(texts, shapes, scale, viewport) {
             const along = px * ux + py * uy;
             return Math.abs(px * uy - py * ux) < width && along > 0 && along < length ? [{ number: Number(str), along }] : [];
         }).sort((p, q) => p.along - q.along);
-        const [first, last] = [numbers[0], numbers.at(-1)];
-        if (!first || Math.abs(first.number - last.number) !== 18) continue;
+        const isPair = numbers.length > 1 && Math.abs(numbers[0].number - numbers.at(-1).number) === 18;
+        const heading = ((Math.atan2(ux, -uy) * 180) / Math.PI + turn + 360) % 360;
+        const first = isPair ? numbers[0].number : Math.round(heading / 10) || 36;
+        const last = first > 18 ? first - 18 : first + 18;
         found.push({
             length: length * metersPerPoint,
-            ends: [[first, start], [last, end]].map(([{ number }, [x, y]]) => ({ number, page: [x / viewport.width, y / viewport.height] }))
+            ends: [[first, start], [last, end]].map(([number, [x, y]]) => ({ number, page: [x / viewport.width, y / viewport.height] }))
         });
     }
     return found.sort((a, b) => b.length - a.length)[0] || null;
@@ -203,8 +307,9 @@ function findGridCorner(texts, shapes) {
     const found = [];
     for (const { points } of shapes) {
         const [xs, ys] = [points.map(p => p[0]), points.map(p => p[1])];
-        const [x, y] = [Math.min(...xs), Math.max(...ys)];
-        const isUpright = points.every((p, i) => { const q = points[(i + 1) % 4]; return Math.min(Math.abs(p[0] - q[0]), Math.abs(p[1] - q[1])) < 0.5; });
+        const y = Math.max(...ys);
+        const x = Math.min(...points.filter(p => y - p[1] < 0.5).map(p => p[0])); // Some maps are wider further up
+        const isUpright = points.every((p, i) => { const q = points[(i + 1) % points.length]; return Math.min(Math.abs(p[0] - q[0]), Math.abs(p[1] - q[1])) < 0.5; });
         if (!isUpright || Math.max(...xs) - x < 150 || y - Math.min(...ys) < 150) continue;
         const isNear = (distance) => distance > 0 && distance < 10;
         if (isNear(eastings[0].x - x) && isNear(y - northings[0].y)) {
@@ -268,55 +373,5 @@ function solveGrid(ticks, size) {
     return grid;
 }
 
-/**
- * Everything on the page with four corners and straight sides
- * @returns {Promise<{ points: number[][], isDark: boolean }[]>} isDark if it is filled with a dark color
- */
-async function findShapes(page, viewport) {
-    const { OPS, Util } = pdfjsLib;
-    const { fnArray, argsArray } = await page.getOperatorList();
-    const argumentCount = {
-        [OPS.moveTo]: 2, [OPS.lineTo]: 2, [OPS.curveTo]: 6, [OPS.curveTo2]: 4, [OPS.curveTo3]: 4, [OPS.closePath]: 0, [OPS.rectangle]: 4
-    };
-    const fills = new Set([OPS.fill, OPS.eoFill, OPS.fillStroke, OPS.eoFillStroke, OPS.closeFillStroke, OPS.closeEOFillStroke]);
-    const stack = [];
-    const found = [];
-    let state = { matrix: [1, 0, 0, 1, 0, 0], color: [0, 0, 0] };
-    const transform = (matrix) => { state = { ...state, matrix: Util.transform(state.matrix, matrix) }; };
-    fnArray.forEach((fn, i) => {
-        const args = argsArray[i];
-        if (fn === OPS.save) stack.push(state);
-        else if (fn === OPS.restore || fn === OPS.paintFormXObjectEnd) state = stack.pop() || state;
-        else if (fn === OPS.transform) transform(args);
-        else if (fn === OPS.setFillRGBColor) state = { ...state, color: Array.from(args) };
-        else if (fn === OPS.paintFormXObjectBegin) {
-            stack.push(state);
-            if (args[0]) transform(args[0]);
-        } else if (fn === OPS.constructPath) {
-            const [ops, values] = args;
-            const isDark = fills.has(fnArray[i + 1]) && Math.max(...state.color) < 90;
-            const corner = (x, y) => viewport.convertToViewportPoint(...Util.applyTransform([x, y], state.matrix));
-            const add = (points) => {
-                const [first, last] = [points[0], points.at(-1)];
-                if (points.length === 5 && Math.hypot(first[0] - last[0], first[1] - last[1]) < 0.1) points.pop();
-                if (points.length === 4) found.push({ points, isDark });
-            };
-            let k = 0;
-            let line = [];
-            for (const op of ops) {
-                const numbers = values.slice(k, k + argumentCount[op]);
-                if (op === OPS.rectangle) {
-                    const [x, y, w, h] = numbers;
-                    add([corner(x, y), corner(x + w, y), corner(x + w, y + h), corner(x, y + h)]);
-                } else if (op === OPS.moveTo) {
-                    add(line);
-                    line = [corner(...numbers)];
-                } else if (op === OPS.lineTo) line.push(corner(...numbers));
-                else if (op !== OPS.closePath) line = []; // Curves
-                k += argumentCount[op] ?? 0;
-            }
-            add(line);
-        }
-    });
-    return found;
-}
+// Everything on the page that can be the frame of a map
+const findShapes = (paths) => paths.filter(p => p.points.length >= 4 && p.points.length <= 12 && !p.hasCurves);

@@ -21,6 +21,10 @@
         <p id="review-note" class="review-note" hidden></p>
 
         <div id="controls" class="controls" hidden>
+            <label id="airport-row" class="field airport-row"><span>Belongs to the airfield</span>
+                <input id="airport" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="8" placeholder="LSZB">
+                <small id="airport-name" class="secondary-text"></small></label>
+
             <div class="segmented" role="group" aria-label="How to place the chart">
                 <button id="mode-auto" type="button">Automatic</button>
                 <button id="mode-match" type="button">Landmarks</button>
@@ -47,6 +51,11 @@
                 <input type="range" id="slider-scale" min="0.001" max="0.5" step="0.0001" value="0.015">
                 <label for="slider-rotate">Rotation <span id="val-rotate" class="secondary-text">0.0°</span></label>
                 <input type="range" id="slider-rotate" min="-180" max="180" step="0.1" value="0">
+            </div>
+
+            <div id="findings" hidden>
+                <label class="findings-switch"><input id="findings-toggle" type="checkbox" class="switch" checked><span>Recognized on this chart</span></label>
+                <ul id="findings-list" class="findings-list"></ul>
             </div>
 
             <div id="compare">

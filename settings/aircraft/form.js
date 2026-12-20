@@ -21,7 +21,7 @@ export function createAircraft() {
     const station = (name) => ({ name, arm: null, max: null });
     return {
         id: `aircraft-${Date.now()}`, registration: '', type: '', engine: 'SE', equipment: 'VY/S', tas: null, fuelFlow: null, usableFuel: null,
-        powerSettings: [], climbRate: null, climbSpeed: null, climbFlow: null, descentRate: null, glideRatio: null, glideSpeed: null,
+        powerSettings: [], climbRate: null, climbSpeed: null, climbFlow: null, cruiseClimbRate: null, cruiseClimbSpeed: null, descentRate: null, glideRatio: null, glideSpeed: null,
         hourPrice: null, priceBasis: 'block', maintenance: {},
         taxiFuel: null, fuelReminder: 30, fuelDensity: 0.72, fuelArm: null, emptyMass: null, emptyArm: null, mtom: null,
         stations: [station('Front seats'), station('Rear seats'), station('Baggage')],
@@ -90,10 +90,11 @@ export function createAircraftForm(original, { isShort = false } = {}) {
                     check(unitField('True airspeed', 'speed', row.tas, (v) => { row.tas = v; }), () => !row.tas && row.altitude !== null && 'Enter the speed'),
                     check(unitField('Fuel flow', 'flow', row.flow, (v) => { row.flow = v; }), () => !row.flow && row.altitude !== null && 'Enter the fuel flow')])),
             !isShort && h('section', { class: 'card' }, h('h2', {}, 'Climb, descent and gliding'),
-                h('p', { class: 'secondary-text' }, 'Average values up to your usual altitude. Without them climb and descent are left out, and there is no glide range on the map.'),
+                h('p', { class: 'secondary-text' }, 'Average values. The climb after take-off is used for the circuit, the cruise climb for the route. If you enter only one of them, it counts for both. Without a glide ratio there is no glide range on the map.'),
                 h('div', { class: 'fields' },
-                    number('Rate of climb', 'climbRate', 'ft/min'), measure('Climb speed', 'climbSpeed', 'speed'), measure('Fuel flow in the climb', 'climbFlow', 'flow'),
-                    number('Rate of descent', 'descentRate', 'ft/min'), number('Glide ratio, 1 to', 'glideRatio', ''), measure('Best glide speed', 'glideSpeed', 'speed'))),
+                    measure('Climb after take-off', 'climbRate', 'climb'), measure('Speed in this climb', 'climbSpeed', 'speed'),
+                    measure('Cruise climb', 'cruiseClimbRate', 'climb'), measure('Speed in the cruise climb', 'cruiseClimbSpeed', 'speed'), measure('Fuel flow in the climb', 'climbFlow', 'flow'),
+                    measure('Cruise descent', 'descentRate', 'climb'), number('Glide ratio, 1 to', 'glideRatio', ''), measure('Best glide speed', 'glideSpeed', 'speed'))),
             h('section', { class: 'card', 'data-more': '' }, h('h2', {}, 'Mass and balance'),
                 h('p', { class: 'secondary-text' }, 'From the current weighing report. All arms from the same reference point.'),
                 !isShort && createScanner((key, value) => { a[key] = value; redraw(); }),
