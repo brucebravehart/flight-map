@@ -7,9 +7,12 @@ import { button, confirmDialog, downloadFile, h, selectField, toast } from './..
 import { getUnits, setUnits } from './../../units.js';
 
 const $ = (id) => document.getElementById(id);
-const BACKUP_STORES = ['aircraft', 'flights', 'tracks', 'logbook', 'chart_configs', 'ink', 'routes', 'passengers', 'field_notes', 'own_points'];
+const BACKUP_STORES = ['aircraft', 'flights', 'tracks', 'logbook', 'chart_configs', 'ink', 'routes', 'passengers', 'field_notes', 'own_points', 'chart_marks', 'endorsements'];
+const RESTORED_KEY = 'flighttrack_restored'; // What to say after the page was loaded again
 const storage = new StorageManager();
 
+const restored = sessionStorage.getItem(RESTORED_KEY) || '';
+sessionStorage.removeItem(RESTORED_KEY);
 $('reset-btn').addEventListener('click', reset);
 try {
     await storage.init();
@@ -22,8 +25,9 @@ try {
 function renderBackup() {
     const input = h('input', { type: 'file', accept: '.json,.txt,application/json,text/plain', hidden: true, onchange: () => { restore(input.files[0]); input.value = ''; } });
     $('backup').replaceChildren(
+        restored && h('p', { class: 'ok-text', role: 'status' }, restored),
         h('p', {}, options.lastBackup ? `Last backup ${options.lastBackup.slice(0, 10)}` : 'No backup saved yet'),
-        h('p', { class: 'secondary-text' }, 'Aircraft, flights, tracks, logbook, routes, people, your notes, your places and pilot data in one file. PDF charts, documents and photos are not included. Keep a copy outside this device.'),
+        h('p', { class: 'secondary-text' }, 'Aircraft, flights, tracks, logbook, endorsements, routes, people, your notes, your drawings on charts, your places and pilot data in one file. PDF charts, documents and photos are not included. Keep a copy outside this device.'),
         h('div', { class: 'button-row' },
             button('Save backup', {
                 iconName: 'download', onClick: async () => {
@@ -103,6 +107,10 @@ async function restore(file) {
         savePilot({ ...getPilot(), ...backup.pilot });
         if (backup.units) setUnits(backup.units);
         if (backup.options) setOptions(backup.options);
+        setOptions({ lastBackup: backup.saved }); // This file is the backup
+        localStorage.setItem('flighttrack_welcomed', 'true');
+        const count = (store, one, many) => { const n = backup.data[store]?.length || 0; return `${n} ${n === 1 ? one : many}`; };
+        sessionStorage.setItem(RESTORED_KEY, `Restored: ${[count('aircraft', 'aircraft', 'aircraft'), count('flights', 'flight', 'flights'), count('logbook', 'logbook entry', 'logbook entries')].join(', ')}.`);
         location.reload();
     } catch (err) {
         console.error(err);

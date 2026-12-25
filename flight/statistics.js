@@ -1,10 +1,14 @@
 // What the logbook says: statistics, revalidation of the class rating, import from other logbooks, print, cost
 
-import { button, downloadFile, field, h, toast } from './../ui.js';
+import { button, downloadFile, failField, field, h, selectField, toast } from './../ui.js';
 import { options, setOptions } from './../options.js';
 import { parseCsv } from './airfields.js';
 import { app, getAircraft, getFlights, getPilot } from './context.js';
+import { checkRule, describeRule, RULE_KINDS } from './currency.js';
+import { createEndorsementsTable, getEndorsements, isSignatureValid } from './endorsements.js';
+import { createInkImage } from './ink.js';
 import { formatDuration } from './nav.js';
+import { offerUndo } from './undo.js';
 
 const DAY = 86400000;
 const sum = (list, get) => list.reduce((total, item) => total + (get(item) || 0), 0);
@@ -44,6 +48,63 @@ export function createRevalidationCard() {
     card.append(h('p', { class: 'secondary-text' }, result.hasStarted ? `Counts since ${result.from}, the rating is valid until ${ratingValid}.` : `Flights count from ${result.from} on, the last 12 months of the rating.`),
         ...result.rows.map(r => h('div', { class: 'value-row' }, h('span', {}, r.name), h('b', { class: r.isDone ? 'ok-text' : '' }, `${r.value} of ${r.needed}`))),
         h('p', { class: 'small secondary-text' }, 'Revalidation by experience, FCL.740.A. Training counts as one flight with the function Dual. Ask your instructor or the authority if in doubt.'));
+    return card;
+}
+
+// --- Own rules ---
+
+function openRule(rule, onSave) {
+    const copy = { id: String(Date.now()), name: '', what: 'landings', count: 3, days: 90, type: '', ...rule };
+    const number = h('div');
+    const renderNumber = () => {
+        const isTime = copy.what === 'minutes';
+        number.replaceChildren(field('At least', isTime ? copy.count / 60 : copy.count, (v) => { copy.count = v === null ? null : isTime ? Math.round(v * 60) : v; }, { type: 'number', min: isTime ? 0.1 : 1, ...(isTime ? { unit: 'h' } : { step: 1 }) }));
+    };
+    renderNumber();
+    const name = field('Name', copy.name, (v) => { copy.name = v.trim(); }, { maxLength: 60, placeholder: 'For example: Rule of the club' });
+    const days = field('In the last', copy.days, (v) => { copy.days = v; }, { type: 'number', unit: 'days', step: 1, min: 1, max: 3650 });
+    const save = () => {
+        if (!copy.name) return failField(name, 'Enter a name.');
+        if (dialog.querySelector('.field-error')) return dialog.querySelector('[aria-invalid]').focus();
+        if (!copy.count) return failField(number.firstChild, 'Enter a number.');
+        if (!copy.days) return failField(days, 'Enter the days.');
+        dialog.close();
+        onSave(copy);
+    };
+    const dialog = h('dialog', { class: 'confirm' }, h('h2', {}, rule ? 'Change rule' : 'New rule'), h('div', { class: 'stack' },
+        name,
+        h('div', { class: 'fields' },
+            selectField('What counts', copy.what, RULE_KINDS, (v) => {
+                if ((v === 'minutes') !== (copy.what === 'minutes')) copy.count = v === 'minutes' ? 60 : 3;
+                copy.what = v;
+                renderNumber();
+            }), number, days),
+        field('Only on', copy.type, (v) => { copy.type = v; }, { isCode: true, placeholder: 'All aircraft' }),
+        h('small', { class: 'secondary-text' }, 'Type or registration, several with a comma. Leave it empty for all aircraft.')),
+    h('div', { class: 'button-row' }, button('Cancel', { onClick: () => dialog.close() }), button('Save', { className: 'primary', onClick: save })));
+    dialog.addEventListener('close', () => dialog.remove());
+    document.body.append(dialog);
+    dialog.showModal();
+}
+
+// Rules of the club or for a type. Before a flight they appear as open points.
+export function createRulesCard() {
+    const card = h('div', { class: 'card' });
+    const render = () => {
+        const { rules } = options;
+        const change = (list) => { setOptions({ rules: list }); render(); };
+        card.replaceChildren(h('h3', {}, 'Staying current, your own rules'),
+            rules.length ? h('ul', { class: 'leg-list' }, rules.map((rule) => {
+                const result = checkRule(rule, app.logbook);
+                return h('li', {},
+                    h('span', { class: 'grow' }, h('b', {}, rule.name), h('small', { class: result.isOk ? 'ok-text' : 'error-text' }, describeRule(rule, result)),
+                        h('small', { class: 'secondary-text' }, [rule.type || 'All aircraft', result.lastDay && `current until ${result.lastDay}`].filter(Boolean).join(', '))),
+                    button('Change', { className: 'quiet', onClick: () => openRule(rule, changed => change(options.rules.map(r => (r.id === rule.id ? changed : r)))) }),
+                    button(`Delete ${rule.name}`, { className: 'quiet', iconName: 'trash', iconOnly: true, onClick: () => { change(options.rules.filter(r => r.id !== rule.id)); offerUndo(`${rule.name} deleted`, () => change([...options.rules, rule])); } }));
+            })) : h('p', { class: 'secondary-text' }, 'For example of your club: 3 landings in 60 days on the type. You are reminded before the flight.'),
+            button('Add rule', { iconName: 'plus', onClick: () => openRule(null, rule => change([...options.rules, rule])) }));
+    };
+    render();
     return card;
 }
 
@@ -100,7 +161,7 @@ const COLUMNS = {
     departure: /^(departure|from|dep|route_?from|abflug(ort)?|von|départ|depart|departure place)$/i,
     departureTime: /^(off.?block( utc)?|departure time|dep.?time|time.?out|timeoff|off|blockzeit ab|abflugzeit|heure départ)$/i,
     arrival: /^(arrival|to|arr|destination|route_?to|ankunft(sort)?|nach|arrivée|arrivee|arrival place)$/i,
-    arrivalTime: /^(on.?block( utc)?|arrival time|arr.?time|time.?in|timeon|on|ankunftszeit|heure arrivée)$/i,
+    arrivalTime: /^(on.?block( utc)?|arrival time|arr.?time|time.?in|timeon|on|blockzeit an|ankunftszeit|heure arrivée)$/i,
     minutes: /^(total( time)?|totaltime|total time of flight|flight time|block( time)?|duration|flugzeit|gesamtzeit|dauer|temps total)$/i,
     type: /^(type|aircraft type|typecode|model|make and model|typ|muster)$/i,
     registration: /^(registration|aircraft( ?id)?|aircraftid|reg|tail|tail number|ident|kennzeichen|immatriculation)$/i,
@@ -121,10 +182,13 @@ export function parseMinutes(text) {
 }
 
 // "2026-12-18", "18.12.2026" or "18/12/2026", with the day first as usual in Europe
-export function parseDate(text) {
+/**
+ * @param {boolean} isMonthFirst - 12/18/2026 as in the USA
+ */
+export function parseDate(text, isMonthFirst = false) {
     const iso = text?.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
     const european = text?.match(/^(\d{1,2})[./](\d{1,2})[./](\d{2,4})/);
-    const [y, m, d] = iso ? iso.slice(1) : european ? [european[3].padStart(4, '20'), european[2], european[1]] : [];
+    const [y, m, d] = iso ? iso.slice(1) : european ? [european[3].padStart(4, '20'), european[isMonthFirst ? 1 : 2], european[isMonthFirst ? 2 : 1]] : [];
     if (!y || m > 12 || d > 31) return null;
     return `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
 }
@@ -149,11 +213,14 @@ export function parseLogbook(text) {
     if (!rows.length) return { entries: [], skipped: 0 };
     const names = Object.keys(rows[0]);
     const column = Object.fromEntries(Object.entries(COLUMNS).map(([key, pattern]) => [key, names.find(n => pattern.test(n.trim()))]));
+    // The whole file has one order. Only a day above 12 tells which one.
+    const isMonthFirst = rows.some(row => Number((row[column.date] || '').trim().match(/^\d{1,2}\/(\d{1,2})\//)?.[1]) > 12);
+    const unknown = names.filter(n => n.trim() && n !== 'Engines' && !Object.values(column).includes(n) && rows.some(row => row[n]?.trim()));
     let skipped = 0;
     const entries = rows.flatMap((row) => {
         const get = (key) => (column[key] ? row[column[key]]?.trim() : '') || '';
         const time = (key) => get(key).match(/(\d{1,2}):?(\d{2})/)?.slice(1).map(v => v.padStart(2, '0')).join(':') || '';
-        const date = parseDate(get('date'));
+        const date = parseDate(get('date'), isMonthFirst);
         const minutes = parseMinutes(get('minutes'));
         if (!date || !minutes) {
             if (Object.values(row).some(Boolean)) skipped++;
@@ -170,7 +237,7 @@ export function parseLogbook(text) {
         entry.id = `import-${[date, entry.departureTime, entry.departure, entry.arrival, entry.registration, minutes].join('-')}`;
         return [entry];
     });
-    return { entries, skipped };
+    return { entries, skipped, unknown };
 }
 
 const isSameFlight = (a, b) => a.id === b.id || (a.date === b.date && a.departure === b.departure && a.arrival === b.arrival && a.minutes === b.minutes && (a.departureTime || '') === (b.departureTime || ''));
@@ -181,12 +248,12 @@ export function createImportButton(onDone) {
             const [file] = input.files;
             input.value = '';
             if (!file) return;
-            const { entries, skipped } = parseLogbook(await file.text());
+            const { entries, skipped, unknown } = parseLogbook(await file.text());
             if (!entries.length) return toast('No flights found. The first row needs the names of the columns, at least date, arrival and total time.', { type: 'error' });
             const added = entries.filter(e => !app.logbook.some(known => isSameFlight(known, e)));
             for (const entry of added) await app.storage.put('logbook', entry);
             app.logbook = [...app.logbook, ...added];
-            toast(`${added.length} flights added${entries.length > added.length ? `, ${entries.length - added.length} were already there` : ''}${skipped ? `, ${skipped} rows without date or time left out` : ''}. Check them.`, { duration: 10000 });
+            toast(`${added.length} flights added${entries.length > added.length ? `, ${entries.length - added.length} were already there` : ''}${skipped ? `, ${skipped} rows without date or time left out` : ''}${unknown.length ? `. Not used: ${unknown.slice(0, 5).join(', ')}${unknown.length > 5 ? '…' : ''}` : ''}. Check them.`, { duration: 10000 });
             onDone();
         }
     });
@@ -196,19 +263,21 @@ export function createImportButton(onDone) {
 // --- Print ---
 
 // A page for the print dialog, which can also save a PDF
-export function printLogbook() {
+export async function printLogbook() {
+    const endorsements = await getEndorsements();
     const entries = app.logbook.toSorted((a, b) => `${a.date}${a.departureTime}`.localeCompare(`${b.date}${b.departureTime}`));
     const columns = [['Date', e => e.date], ['From', e => e.departure], ['Off', e => e.departureTime], ['To', e => e.arrival], ['On', e => e.arrivalTime], ['Type', e => e.type], ['Registration', e => e.registration],
         ['SE', e => (e.engine === 'ME' ? '' : '✓')], ['ME', e => (e.engine === 'ME' ? '✓' : '')], ['Total', e => formatDuration(e.minutes || 0)], ['PIC name', e => e.pic], ['Day', e => e.landingsDay || ''], ['Night', e => e.landingsNight || ''],
         ['Night time', e => (e.nightMinutes ? formatDuration(e.nightMinutes) : '')], ['PIC', e => (e.role === 'PIC' ? formatDuration(e.minutes || 0) : '')], ['Dual', e => (e.role === 'Dual' ? formatDuration(e.minutes || 0) : '')],
-        ['Instructor', e => (e.role === 'Instructor' ? formatDuration(e.minutes || 0) : '')], ['Remarks', e => e.remarks]];
+        ['Instructor', e => (e.role === 'Instructor' ? formatDuration(e.minutes || 0) : '')], ['Remarks', e => e.remarks],
+        ...(entries.some(isSignatureValid) ? [['Instructor\'s signature', e => (isSignatureValid(e) ? [createInkImage(e.signature.strokes, 90, '#000'), [e.signature.instructor, e.signature.licence].filter(Boolean).join(', ')] : '')]] : [])];
     const time = (list) => formatDuration(sum(list, e => e.minutes));
     const page = h('div', { class: 'print-page' }, h('h1', {}, `Pilot logbook${getPilot().name ? `, ${getPilot().name}` : ''}`),
         h('table', {}, h('thead', {}, h('tr', {}, columns.map(([name]) => h('th', {}, name)))),
-            h('tbody', {}, entries.map(e => h('tr', {}, columns.map(([, get]) => h('td', {}, String(get(e) ?? '')))))),
+            h('tbody', {}, entries.map(e => h('tr', {}, columns.map(([, get]) => { const value = get(e) ?? ''; return h('td', {}, Array.isArray(value) ? value : String(value)); })))),
             h('tfoot', {}, h('tr', {}, h('td', { colSpan: 9 }, `${entries.length} flights`), h('td', {}, time(entries)), h('td'), h('td', {}, String(sum(entries, e => e.landingsDay))), h('td', {}, String(sum(entries, e => e.landingsNight))),
-                h('td', {}, formatDuration(sum(entries, e => e.nightMinutes))), ...['PIC', 'Dual', 'Instructor'].map(role => h('td', {}, time(entries.filter(e => e.role === role)))), h('td')))),
-        h('p', {}, 'Times in UTC. I certify that the entries are true. Signature: ______________________'));
+                h('td', {}, formatDuration(sum(entries, e => e.nightMinutes))), ...['PIC', 'Dual', 'Instructor'].map(role => h('td', {}, time(entries.filter(e => e.role === role)))), h('td', { colSpan: columns.length - 17 })))),
+        h('p', {}, 'Times in UTC. I certify that the entries are true. Signature: ______________________'), createEndorsementsTable(endorsements));
     document.body.append(page);
     document.body.classList.add('printing');
     window.addEventListener('afterprint', () => { page.remove(); document.body.classList.remove('printing'); }, { once: true });

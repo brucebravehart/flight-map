@@ -4,7 +4,7 @@
 
 import { getRunwayKey } from './airfields.js';
 import { parseOpenAir } from './airspaces.js';
-import { downloadFlightData, isDownloading } from './flightData.js';
+import { downloadFlightData, isDownloading, setPending } from './flightData.js';
 import { FEET, isInside, samplePath } from './nav.js';
 import { formatPointLimits } from './../units.js';
 
@@ -17,11 +17,15 @@ const SIZES = { openair: 1, ofmx: 5 }; // About how much longer the second kind 
 const MAX_LOWER = 10000; // ft, higher airspaces don't matter for light aircraft
 const TYPES = { R: 'R', D: 'D', P: 'P', Q: 'Q', C: 'TMA', A: 'TMA', CTR: 'CTR' }; // D is class D in this format, Q a danger area
 
+const FIRST_CYCLE = Date.UTC(2026, 0, 22); // 2601
+const CYCLE_LENGTH = 28 * 86400000;
+const getCycleStart = (date) => FIRST_CYCLE + Math.floor((date - FIRST_CYCLE) / CYCLE_LENGTH) * CYCLE_LENGTH;
+export const getCycleEnd = (date = new Date()) => new Date(getCycleStart(date) + CYCLE_LENGTH);
+
 // Number of the AIRAC cycle, for example 2612. A new one begins every 28 days.
 export function getCycle(date = new Date()) {
-    const first = Date.UTC(2026, 0, 22); // 2601
-    const length = 28 * 86400000;
-    const start = first + Math.floor((date - first) / length) * length;
+    const length = CYCLE_LENGTH;
+    const start = getCycleStart(date);
     const year = new Date(start).getUTCFullYear();
     const number = Math.floor((start - Date.UTC(year, 0, 1)) / length) + 1;
     return `${String(year).slice(2)}${String(number).padStart(2, '0')}`;
@@ -178,6 +182,7 @@ export function mergeSpaces(lists) {
  * @returns {Promise<{ spaces: number, points: number }>}
  */
 export async function downloadNeighbours(storage, onProgress = () => { }) {
+    setPending('neighbours', true);
     const total = FILES.length * (SIZES.openair + SIZES.ofmx);
     let done = 0;
     const load = async (kind, file, isWanted) => {
@@ -214,6 +219,7 @@ export async function downloadNeighbours(storage, onProgress = () => { }) {
     await storage.replaceAll('variations', [...variations.values()]);
     localStorage.setItem('flighttrack_neighbours_date', new Date().toISOString());
     localStorage.setItem(FILES_KEY, FILES.join());
+    setPending('neighbours', false);
     onProgress(100);
     return { spaces: count, points: points.size };
 }

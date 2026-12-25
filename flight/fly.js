@@ -8,7 +8,9 @@ import { createInactiveTest, getActiveSpaces } from './activity.js';
 import { findAirspacesAt, findCrossings, formatLimits, isInAirspace, samplesAhead } from './airspaces.js';
 import { createEmergencyView, createRadioCard, checkRunway } from './assist.js';
 import { computePlan } from './calculations.js';
-import { app, events, getAircraft, getField, getLabel, updateFlight } from './context.js';
+import { app, emit, events, getAircraft, getField, getLabel, updateFlight } from './context.js';
+import { openFolder } from './folder.js';
+import { addHeight, clearHeights, renderInstruments } from './instruments.js';
 import { bearing, distance, FEET, formatClock, formatDirection, formatDuration, turn } from './nav.js';
 import { finishNotes } from './notes.js';
 import { findObstacle, loadObstacles, OBSTACLE_NAMES } from './obstacles.js';
@@ -19,6 +21,7 @@ import { getInformationAt } from './official.js';
 import { describeDetails, describeInformation } from './plan.js';
 import { createChecklists } from './preflight.js';
 import { FlightRecorder } from './recorder.js';
+import { createReminderCard, findDueReminders } from './reminders.js';
 import { loadTerrain } from './prepare.js';
 import { speak, stopSpeaking, unlockSound } from './speech.js';
 import { getElevation } from './terrain.js';
@@ -32,6 +35,9 @@ const AIRSPACE_PAUSE = 120000; // An airspace that was out of the way for longer
 const TERRAIN_MINUTES = 1.5;
 const TERRAIN_MARGIN = 500; // ft
 const SNOOZE = 600000;
+const HAZARD_SNOOZE = 45000; // Terrain and obstacles, they come back unless the way is free
+const HAZARD_CLOSE = 30; // s, closer than this it comes back at once
+const HAZARD_WORSE = 300; // ft
 const MIN_SPEED = 35; // kt, slower is no flight
 const OBSTACLE_MINUTES = 1;
 const RUNWAY_MESSAGE = 8000; // ms
@@ -50,18 +56,20 @@ let lastGlide = 0;
 let lastTrack = 0;
 const announced = new Map(); // Airspace -> last time it was in the way
 let station = null; // Who gives flight information here
-const snoozed = new Map(); // Alert key -> time until it stays quiet
+const snoozed = new Map(); // Alert key -> { until, hazard: { top, seconds } of the moment when it was confirmed }
 let tab = 'now';
 let setup = { key: null }; // What belongs to the current phase
 
 export async function setupFly() {
+    watchCovers.observe(document.body, { childList: true });
+    document.querySelectorAll('.sheet').forEach(sheet => watchCovers.observe(sheet, { attributes: true, attributeFilter: ['class'] }));
     if (isFlying()) {
         recorder = await FlightRecorder.resume();
         loadTerrain();
         loadObstacles().catch(err => console.warn(err));
     }
     $('alert-ok').addEventListener('click', () => {
-        if (currentAlert) snoozed.set(currentAlert.key, Date.now() + SNOOZE);
+        if (currentAlert) snoozed.set(currentAlert.key, { until: getNow() + (currentAlert.hazard ? HAZARD_SNOOZE : SNOOZE), hazard: currentAlert.hazard });
         currentAlert?.onConfirm?.();
         showAlert(null);
     });
@@ -81,7 +89,12 @@ const isCurrent = () => app.gps && ['live', 'inaccurate'].includes(app.gps.statu
 // --- Navigation ---
 
 // The departure doesn't count, nothing of the route is left to fly from there. -1 if not found.
-const findOnRoute = ({ lng, lat }) => app.active.route.findIndex((w, i) => i > 0 && w.lng === lng && w.lat === lat);
+// The next time the route comes to this place. The position of an airfield can be a little different after an update.
+export function findOnRoute(place, { route, activeLeg } = app.active) {
+    const isHere = (w) => distance(w, place) < 0.05;
+    const next = route.findIndex((w, i) => i > 0 && i >= activeLeg && isHere(w));
+    return next > 0 ? next : route.findIndex((w, i) => i > 0 && isHere(w));
+}
 
 // The waypoint ahead and the direction from which it is approached
 function getTarget() {
@@ -90,7 +103,9 @@ function getTarget() {
     return route.length > 1 ? { from: route[activeLeg - 1], to: route[activeLeg], index: activeLeg } : null;
 }
 
-function getGuidance() {
+export const getShownPhase = () => setup.id;
+
+export function getGuidance() {
     const target = getTarget();
     if (!target || !isCurrent()) return target && { target };
     const { fix } = app.gps;
@@ -173,6 +188,7 @@ export async function onGps(state) {
     app.gps = state;
     if (isFlying() && recorder && isCurrent()) {
         advance();
+        addHeight(state.fix.time, state.fix.altitude === null ? null : state.fix.altitude * FEET);
         await recorder.add(state.fix, state.track);
         updatePhase(state.fix);
         if (app.active) followInformation(state.fix);
@@ -201,7 +217,7 @@ export async function onGps(state) {
 export function renderStrip() {
     update($('nav-strip'), { hidden: !isFlying() });
     update($('phase-strip'), { hidden: !isFlying() });
-    if (!isFlying()) return;
+    if (!isFlying()) return renderInstruments(null);
     const set = (id, text) => update($(id), { textContent: String(text ?? '--') });
     const { name, end } = getPhase(setup.id);
     set('phase-name', end && setup.waypoint ? `${name} ${setup.waypoint.name}` : name);
@@ -214,6 +230,7 @@ export function renderStrip() {
     set('nav-bearing', guidance?.left !== undefined ? `${formatDirection(guidance.bearing)}°` : null);
     set('nav-distance', guidance?.left !== undefined ? formatNumber('distance', guidance.left) : null);
     set('nav-time', guidance?.minutes != null ? formatDuration(guidance.minutes) : null);
+    renderInstruments({ guidance, position: isCurrent() ? app.gps.fix : null, now: isCurrent() ? app.gps.fix.time : Date.now() });
     const height = isCurrent() ? recorder?.height : null;
     set('nav-height', height != null ? formatNumber('altitude', Math.max(0, height), { step: 50 }) : null);
 }
@@ -264,15 +281,26 @@ async function updateGlide() {
 
 // --- Warnings ---
 
+// Also on the ground and without a height, unlike the warnings
+function findReminders(flight) {
+    if (!flight?.reminders?.length) return [];
+    const guidance = isCurrent() ? getGuidance() : null;
+    const way = guidance?.left === undefined ? null : { position: app.gps.fix, left: guidance.left, index: guidance.target.index, to: guidance.target.to };
+    return findDueReminders(flight, isCurrent() ? app.gps.fix.time : Date.now(), way).map(({ id, text }) => ({
+        key: `reminder-${id}`, isReminder: true, text, onConfirm: () => updateFlight({ reminders: flight.reminders.map(r => (r.id === id ? { ...r, done: true } : r)) }, flight)
+    }));
+}
+
 async function checkAlerts() {
     const flight = app.active;
+    const reminders = findReminders(flight);
     const shownRunway = runwayAlert?.until > Date.now() ? runwayAlert : null;
-    if (!isCurrent() || app.gps.fix.altitude === null) return showAlert(null);
+    if (!isCurrent() || app.gps.fix.altitude === null) return showAlert(reminders[0] || null);
     const { fix, track } = app.gps;
     const speed = (fix.speed || 0) * KNOTS;
-    if (!isFlying() || speed < MIN_SPEED || !recorder?.isAirborne) return showAlert(shownRunway);
+    if (!isFlying() || speed < MIN_SPEED || !recorder?.isAirborne) return showAlert(shownRunway || reminders[0] || null);
     const altitude = fix.altitude * FEET;
-    const alerts = shownRunway ? [shownRunway] : [];
+    const alerts = [shownRunway, ...reminders].filter(Boolean);
     const qnh = app.active.briefing?.qnh ?? undefined;
 
     if (track !== null) {
@@ -284,12 +312,12 @@ async function checkAlerts() {
         const peak = samples.filter(s => s.ground !== null && minutes(s) <= TERRAIN_MINUTES).find(s => s.ground + TERRAIN_MARGIN > altitude);
         const isNearAirfield = () => app.fields.nearest(fix, 1)[0]?.distance < 3;
         if (peak && !isNearAirfield()) {
-            alerts.push({ key: 'terrain', isSerious: true, text: describeTerrain(peak.ground, minutes(peak) * 60) });
+            alerts.push({ key: 'terrain', isSerious: true, text: describeTerrain(peak.ground, minutes(peak) * 60), hazard: { top: Math.max(...samples.filter(s => s.ground !== null && minutes(s) <= TERRAIN_MINUTES).map(s => s.ground)), seconds: minutes(peak) * 60 } });
         }
         const obstacle = findObstacle(samples.filter(s => minutes(s) <= OBSTACLE_MINUTES));
         // Near the ground it has to warn earlier than the terrain does, but not in the circuit
         if (obstacle && !isNearAirfield()) {
-            alerts.push({ key: `obstacle-${obstacle.kind}-${obstacle.top}`, isSerious: true, text: `${OBSTACLE_NAMES[obstacle.kind]} ahead, top ${format('altitude', obstacle.top, { step: 10 })}` });
+            alerts.push({ key: `obstacle-${obstacle.kind}-${obstacle.top}`, isSerious: true, text: `${OBSTACLE_NAMES[obstacle.kind]} ahead, top ${format('altitude', obstacle.top, { step: 10 })}`, hazard: { top: obstacle.top, seconds: Infinity } });
         }
         for (const { space, sample } of findCrossings(getActiveSpaces(flight), samples, qnh, app.gps.fix.time)) {
             const isInside = isInAirspace(space, fix, altitude, { ground: samples[0].ground, qnh });
@@ -311,11 +339,13 @@ async function checkAlerts() {
             alerts.push({ key: `fuel-${due}`, text: 'Check fuel and tank selector', onConfirm: () => updateFlight({ fuelChecks: due }, app.active) });
         }
     }
-    const open = alerts.filter(a => !(snoozed.get(a.key) > Date.now()));
+    // Once the way is free, the next mountain is a new warning
+    for (const [key, { hazard }] of snoozed) if (hazard && !alerts.some(a => a.key === key)) snoozed.delete(key);
+    const open = alerts.filter(a => !isSnoozed(a));
     const spaces = open.filter(a => a.isAirspace);
     const alert = open.find(a => a.isSerious) || open[0] || null;
     // Only one fits in the message, but the next airspace must not come as a surprise
-    const next = alert?.isAirspace && spaces.find(a => a !== alert && !a.text.startsWith('Inside'));
+    const next = (alert?.isAirspace || alert?.isReminder) && spaces.find(a => a !== alert && !a.text.startsWith('Inside'));
     showAlert(alert && next ? { ...alert, next: next.text } : alert);
     for (const { key, text } of spaces) {
         const isNew = !(Date.now() - announced.get(key) < AIRSPACE_PAUSE);
@@ -324,13 +354,53 @@ async function checkAlerts() {
     }
 }
 
+// A simulation has its own, faster clock
+const getNow = () => app.gps?.fix?.time ?? Date.now();
+
+export function isQuiet(state, hazard, now = getNow()) {
+    if (!state || state.until <= now) return false;
+    if (!state.hazard || !hazard) return true;
+    const isWorse = hazard.top > state.hazard.top + HAZARD_WORSE || (hazard.seconds <= HAZARD_CLOSE && state.hazard.seconds > HAZARD_CLOSE);
+    return !isWorse;
+}
+const isSnoozed = ({ key, hazard }) => isQuiet(snoozed.get(key), hazard);
+
 function describeTerrain(ground, seconds) {
     const height = format('altitude', ground, { step: 100 });
     return seconds < 10 ? `Terrain close: ${height}` : `Terrain ahead: ${height} in ${Math.round(seconds / 10) * 10} s`;
 }
 
+// Dialogs and the menu cover the map, but never a warning
+let cover = null;
+function showOnTop() {
+    const dialog = [...document.querySelectorAll('dialog[open]')].at(-1);
+    const host = dialog?.querySelector('.reader') ? null : dialog || (document.querySelector('.sheet.open') && document.body); // The reader has its own
+    if (!host || $('flight-alert').hidden) {
+        cover?.remove();
+        cover = null;
+        document.querySelectorAll('.under-warning').forEach(d => d.classList.remove('under-warning'));
+        return;
+    }
+    cover ||= h('div', { class: 'gps-banner cover-alert', role: 'alert' }, h('span', { class: 'grow' }), button('OK', { onClick: () => $('alert-ok').click() }));
+    if (cover.parentElement !== host) host.append(cover);
+    dialog?.classList.add('under-warning');
+    cover.classList.toggle('failure', $('flight-alert').classList.contains('failure'));
+    update(cover.firstChild, { textContent: $('alert-text').textContent });
+}
+const watchCovers = new MutationObserver(showOnTop);
+
 function showAlert(alert) {
+    showMessage(alert);
+    showOnTop();
+}
+
+function showMessage(alert) {
     currentAlert = alert;
+    // For documents that cover the map
+    if (app.alert?.text !== alert?.text || Boolean(app.alert?.isSerious) !== Boolean(alert?.isSerious)) {
+        app.alert = alert && { text: alert.text, isSerious: Boolean(alert.isSerious) };
+        emit('alert');
+    }
     update($('flight-alert'), { hidden: !alert });
     if (!alert) {
         spokenKey = null;
@@ -357,8 +427,10 @@ export function renderFly(root, signal) {
         if (id === 'emergency') element.className = 'emergency-tab';
         return element;
     }));
+    const reminders = createReminderCard(() => app.active, signal);
     let shownPhase = null;
     const select = () => {
+        reminders.hidden = tab !== 'now';
         tabs.childNodes.forEach(b => b.setAttribute('aria-pressed', b.dataset.tab === tab));
         shownPhase = null;
         now.replaceChildren();
@@ -392,7 +464,7 @@ export function renderFly(root, signal) {
         shownState = state;
         refresh();
     };
-    root.append(tabs, now, content);
+    root.append(tabs, now, reminders, content);
     select();
     events.addEventListener('flight', refresh, { signal });
     const timer = setInterval(refreshIfNeeded, 5000);
@@ -427,7 +499,10 @@ function createPhaseView() {
                 field.runways.length && `Runway ${field.runways.map(r => r.ends.map(e => e.ident).join('/')).join(', ')}`
             ].filter(Boolean).join(', ')),
             notes && h('p', { class: 'phase-notes' }, notes),
-            charts.length > 0 && h('div', { class: 'button-row' }, charts.map(c => button(c.title, { iconName: 'chart', onClick: () => app.map.showChart(c.id) })))),
+            charts.length > 0 && h('div', { class: 'button-row' }, charts.map(c => button(c.title, { iconName: 'chart', onClick: () => app.map.showChart(c.id) }))),
+            button('Read the charts of this flight', {
+                onClick: async () => { if (!await openFolder(app.active, id)) toast('No chart of these airfields is on this device.', { type: 'error' }); }
+            })),
         checklist >= 0 && getAircraft(app.active)?.checklists[checklist] && createChecklists([checklist], true)
     ].filter(Boolean);
 }
@@ -438,13 +513,15 @@ export async function startFlight() {
     station = null;
     snoozed.clear();
     announced.clear();
+    clearHeights();
     tab = 'now';
     runwayAlert = null;
     unlockSound();
     loadObstacles().catch(err => console.warn(err));
     app.active = flight;
     await updateFlight({
-        status: 'flying', times: {}, landings: 0, activeLeg: 1, direct: null, fuelChecks: 0, phase: 'taxi', chosenPhase: null
+        status: 'flying', times: {}, landings: 0, activeLeg: 1, direct: null, fuelChecks: 0, phase: 'taxi', chosenPhase: null,
+        reminders: (flight.reminders || []).map(r => ({ ...r, done: false }))
     }, flight);
     app.map.centerOnAircraft();
     if (!flight.isSimulation) toast('Recording. Off-block time is taken when you start to move.');
@@ -496,7 +573,7 @@ function createProgress() {
         flight.direct && button('Back to the route', { onClick: () => updateFlight({ direct: null }, flight) }));
 }
 
-function createRouteView() {
+export function createRouteView() {
     const flight = app.active;
     const guidance = getGuidance();
     const plan = computePlan(flight);

@@ -1,6 +1,8 @@
 // What has to be done before the next stage. A flight only moves on when nothing is open.
 // Tasks have to be done. Everything else has to be accepted by the pilot, so it can't be overlooked.
 
+import { getBriefing } from './weather.js';
+import { isReachable } from './reminders.js';
 import { t } from './../translate.js';
 import { button, h } from './../ui.js';
 import { describeFoehn, findMinimumIssues } from './advice.js';
@@ -18,16 +20,19 @@ const NAMES = Object.fromEntries(STAGES.map(s => [s.id, s.name]));
 export function getPoints(stage, flight = app.flight) {
     const last = STAGES.findIndex(s => s.id === stage);
     const points = findOpenPoints(flight);
-    const add = (text, place = null) => points.push({ key: text, phase: 'preflight', text, place, isSerious: false, isTask: false });
+    const add = (text, place = null, action) => points.push({ key: text, phase: 'preflight', text, place, action, isSerious: false, isTask: false });
     for (const list of getGroundChecklists(flight)) {
         if (/passenger/i.test(list.name) && flight.persons < 2) continue;
         if ((flight.checklists[list.index] || []).length < list.items.length) add(`Checklist "${list.name}" is not complete`, `checklist-${list.index}`);
     }
     for (const text of findMinimumIssues(flight)) points.push({ key: text, phase: 'brief', text, isSerious: true, isTask: false });
-    const foehn = describeFoehn(flight.briefing?.foehn);
+    const foehn = describeFoehn(getBriefing(flight)?.foehn);
     if (foehn) points.push({ key: foehn, phase: 'brief', text: foehn, isSerious: Math.abs(flight.briefing.foehn) >= 8, isTask: false });
-    if (['denied', 'unsupported'].includes(app.gps?.status)) add('Location is off, the flight can\'t be recorded');
+    if (['denied', 'unsupported'].includes(app.gps?.status)) add('Location is off, the flight can\'t be recorded', app.gps.status === 'denied' ? 'location' : null, 'How to fix');
     if (flight === app.flight && areMapsMissing()) add('Maps and terrain are not stored yet', 'ready');
+    for (const r of flight.reminders || []) {
+        if (!r.done && !isReachable(r, flight.route)) points.push({ key: `reminder-${r.id}`, phase: 'plan', text: `The place of the reminder "${r.text}" is not on the route`, place: 'reminders', isSerious: false, isTask: false });
+    }
     const relevant = points.filter(p => STAGES.findIndex(s => s.id === p.phase) <= last);
     const isAccepted = (p) => !p.isTask && Boolean(flight.accepted?.[p.key]);
     return { open: relevant.filter(p => !isAccepted(p)), accepted: relevant.filter(isAccepted) };
@@ -45,6 +50,7 @@ const LINKS = {
  */
 export function showPlace(place) {
     if (LINKS[place]) {
+        sessionStorage.setItem('flighttrack_return', 'true'); // Shows the way back there, see ui.js
         window.location.href = LINKS[place]();
         return;
     }
@@ -60,6 +66,7 @@ export function showPlace(place) {
 }
 
 function solve({ phase, place }) {
+    if (place === 'location') return app.explainLocation();
     if (place === 'route') return app.showStage('plan', true);
     if (phase !== app.stage) app.showStage(phase, false);
     showPlace(place);
@@ -105,7 +112,7 @@ export function createTasksCard(stage, signal) {
                     button('Go there', { onClick: () => app.showStage(s.id, false) }))),
                 here.map(p => h('li', { class: p.isSerious ? 'serious' : p.isTask ? 'task' : 'caution' },
                     h('span', { class: 'grow' }, p.text),
-                    h('span', { class: 'actions' }, p.place && button('Show me', { onClick: () => solve(p) }),
+                    h('span', { class: 'actions' }, p.place && button(p.action || 'Show me', { onClick: () => solve(p) }),
                         !p.isTask && button('Accept', { onClick: () => setAccepted(p.key, true) }))))),
             accepted.length > 0 && h('details', { open: wasOpen }, h('summary', {}, `${accepted.length} accepted by you`),
                 h('ul', { class: 'issue-list' }, accepted.map(p => h('li', { class: 'done' },

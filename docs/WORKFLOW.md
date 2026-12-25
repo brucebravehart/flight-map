@@ -42,6 +42,7 @@ The installed app starts with a guided setup through these steps. Each one can b
 | Choose the home airfield and store the maps around it | App |
 | Add approach charts, several at once. The app aligns them, the pilot checks the result | App |
 | Back up and restore everything | App |
+| Update everything that is old, with a reminder before | App |
 
 ## 1. Plan
 
@@ -52,6 +53,8 @@ The installed app starts with a guided setup through these steps. Each one can b
 | Draw the route on the chart (official Swiss ICAO chart, glider chart or base map) | App |
 | Choose the cruising altitude, compared by wind, time and fuel | App |
 | Reuse, reverse, import or share a route | App |
+| Compare several routes by distance, time, fuel, wind and ground | App |
+| Set own reminders, for example to change the frequency before a waypoint | App |
 | Give waypoints an own name, remark, frequency and altitude limits | App |
 | Save own places, search for towns and mountains | App, towns and mountains only in Switzerland and with a connection |
 | Check terrain clearance along the route, in a side view with the airspaces | App |
@@ -85,7 +88,7 @@ The installed app starts with a guided setup through these steps. Each one can b
 
 | Step | Support |
 | --- | --- |
-| Am I fit and current? (IMSAFE, rating, medical, 3 landings in 90 days) | App |
+| Am I fit and current? (IMSAFE, rating, medical, 3 landings in 90 days, own rules) | App |
 | Documents on board, aircraft airworthy, maintenance due, open defects | App |
 | Dip the tanks and compare with the fuel plan | App |
 | Mass and balance for take-off and landing | App |
@@ -94,6 +97,7 @@ The installed app starts with a guided setup through these steps. Each one can b
 | Passenger briefing, with a card to show | App |
 | Go or no-go summary | App |
 | Load maps, terrain, charts and weather for the flight | App, by itself |
+| Read all charts of the flight in order, and draw on them | App |
 
 ## 4. Fly
 
@@ -110,7 +114,9 @@ The installed app starts with a guided setup through these steps. Each one can b
 | Radio calls, circuit of the approach chart, glide range, turn-back reminder | App |
 | Remind to check fuel and switch tanks | App |
 | Write down clearances, typed or by hand with a pen or finger | App |
-| Approach chart on the map | App |
+| Approach chart on the map, or beside it in the split view | App |
+| See the own height above the ground ahead, in the side view | App |
+| Own reminders at a time or a place | App |
 | Clock and stopwatch | App |
 | Divert: nearest airfields and direct-to | App |
 | See other traffic | App, only gliders and light aircraft, and only with internet |
@@ -129,6 +135,7 @@ The installed app starts with a guided setup through these steps. Each one can b
 | Totals, recency, revalidation and statistics | App |
 | Rate the approach, add photos, split the cost | App |
 | Import an older logbook, print it | App |
+| Signature of the instructor, endorsements | App, ask the authority whether it counts |
 | Export the track (GPX) and the logbook (CSV) | App |
 
 ## How the app follows this workflow
@@ -193,6 +200,11 @@ off. The ICAO chart is only shown in the phases where the pilot has chosen it, o
 7. **Works without a connection.** Only new weather and new data need one.
 8. **Made for a battery, a finger and a pen.** Nothing runs without a reason, targets are large, and a pen can write,
    erase and read charts.
+9. **Every tap shows an answer at once,** the work comes after it. A tap counts for what the finger touched, also if the
+   page moves in that moment.
+10. **Nothing gets lost.** Changes can be taken back, unsaved entries stay, interrupted downloads continue, and the back
+    gesture never leaves the map in flight.
+11. **A warning about terrain is never silent for long.** After OK it comes back after 45 seconds, or at once if it gets worse.
 
 ### What a typical flight looks like
 

@@ -11,9 +11,9 @@
 //   loads: { station index: kg }, persons, surface and runwayEnds: { departure, destination }, briefing, checks: { name: ISO time }, accepted: { point: ISO time },
 //   checklists: { list index: [item index] }, activeLeg, direct: { from, to }|null,
 //   inactive: { day, keys }|null, areas that the pilot has marked as not active, see flight/activity.js,
-//   leastClearance: { key, value (ft) } above the ground,
+//   leastClearance: { key, value (ft), d (NM from the start) } above the ground,
 //   phases: see flight/phases.js, radii: { departure, arrival, approach } (NM), phase: detected in flight, chosenPhase: { id, during },
-//   turnBack: ISO time|null, cost: { fees, other, sharing }, previous: id of the flight before, expectedFuel (l), isSimulation,
+//   reminders: see flight/reminders.js, turnBack: ISO time|null, cost: { fees, other, sharing }, previous: id of the flight before, expectedFuel (l), isSimulation,
 //   times: { offBlock, takeoff, landing, onBlock }, landings, fuelUsed, notes, lessons }
 
 import { AirfieldDirectory } from './airfields.js';
@@ -37,6 +37,7 @@ export const app = {
     active: null, // The one being flown
     stage: null, // The stage shown in the panel, kept while it is closed
     isRouting: false, // Plan shows the route and the map
+    alert: null, // The warning that is shown in flight: { text, isSerious }, with the event 'alert'
     gps: null, // Latest state of the GpsTracker
     // Set by app.js
     showList: () => {},
@@ -113,6 +114,7 @@ export function createFlight() {
         checklists: {},
         phases: {},
         radii: {},
+        reminders: [],
         activeLeg: 1,
         direct: null,
         times: {},
@@ -124,8 +126,8 @@ export function createFlight() {
 }
 
 // The same flight once more. What has to be fresh every time is left out: weather, checks, fuel, times and notes.
-export function copyAsNew({ route, aircraftId, altitude, variation, alternate, loads, persons, phases }) {
-    return { ...createFlight(), ...structuredClone({ route, aircraftId, altitude, variation: variation ?? null, alternate: alternate ?? null, loads: loads || {}, persons: persons || 1, phases: phases || {} }) };
+export function copyAsNew({ route, aircraftId, altitude, variation, alternate, loads, persons, phases, reminders }) {
+    return { ...createFlight(), ...structuredClone({ route, aircraftId, altitude, variation: variation ?? null, alternate: alternate ?? null, loads: loads || {}, persons: persons || 1, phases: phases || {}, reminders: (reminders || []).map(r => ({ ...r, done: false })) }) };
 }
 
 /**

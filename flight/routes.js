@@ -2,7 +2,9 @@
 
 import { button, confirmDialog, downloadFile, field, h, toast } from './../ui.js';
 import { app, getField, getRouteName, setRoute, toWaypoint } from './context.js';
+import { openComparison } from './compare.js';
 import { distance, FEET } from './nav.js';
+import { changeRoute } from './undo.js';
 
 const QR_JS = 'https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js';
 const MAX_POINTS = 60;
@@ -229,7 +231,7 @@ export function createRoutesCard() {
         }
     });
     const use = async (route) => {
-        await setRoute(structuredClone(route));
+        await changeRoute(() => setRoute(structuredClone(route)));
         app.map.showPoints(route);
     };
     const render = async () => {
@@ -249,11 +251,14 @@ export function createRoutesCard() {
                     }
                 })))),
             !saved.length && h('p', { class: 'secondary-text' }, 'No saved routes yet.'),
+            (hasRoute ? saved.length > 0 : saved.length > 1) && button('Compare routes', { onClick: () => openComparison(saved) }),
             hasRoute && h('div', { class: 'row' }, field('Save this route as', newName ?? getRouteName(app.flight), (v) => { newName = v; }),
                 button('Save', {
                     onClick: async () => {
                         const name = (newName ?? getRouteName(app.flight)).trim() || getRouteName(app.flight);
-                        await app.storage.put('routes', { id: `route-${Date.now()}`, name, route: structuredClone(app.flight.route) });
+                        const same = saved.find(r => r.name === name);
+                        if (same && !await confirmDialog({ title: 'Replace the saved route?', text: `There is already a route with the name "${name}". To keep both, enter another name.`, confirm: 'Replace' })) return;
+                        await app.storage.put('routes', { id: same?.id ?? `route-${Date.now()}`, name, route: structuredClone(app.flight.route) });
                         newName = null;
                         toast('Route saved');
                         render();

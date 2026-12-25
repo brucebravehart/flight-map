@@ -1,51 +1,14 @@
 // Documents of pilot and aircraft, saved passengers and their briefing, photos of a flight
 
 import { button, confirmDialog, field, h, selectField, toast } from './../ui.js';
-import { loadPdfJs, shrinkImage } from './../pdf.js';
+import { shrinkImage } from './../pdf.js';
 import { app, emit, getAircraft, updateFlight } from './context.js';
 import { formatClock } from './nav.js';
+import { offerUndo } from './undo.js';
+import { openDocument } from './reader.js';
 import { format, unitField } from './../units.js';
 
 const showError = (err) => { console.error(err); toast('This file could not be stored. Check the free storage and try again.', { type: 'error' }); };
-
-// --- Viewer ---
-
-export async function openDocument({ name, blob }) {
-    const pages = h('div', { class: 'document-pages' }, h('p', { class: 'secondary-text' }, 'Loading…'));
-    const dialog = h('dialog', { class: 'document-viewer' }, h('div', { class: 'row' }, h('h2', { class: 'grow' }, name), button('Close', { className: 'quiet', iconName: 'close', iconOnly: true, onClick: () => dialog.close() })), pages);
-    const urls = [];
-    dialog.addEventListener('close', () => { dialog.remove(); urls.forEach(u => URL.revokeObjectURL(u)); });
-    document.body.append(dialog);
-    dialog.showModal();
-    try {
-        if (blob.type !== 'application/pdf') {
-            urls.push(URL.createObjectURL(blob));
-            pages.replaceChildren(h('img', { src: urls[0], alt: name }));
-            return;
-        }
-        const pdf = await (await loadPdfJs()).getDocument({ data: await blob.arrayBuffer() }).promise;
-        pages.replaceChildren();
-        for (let n = 1; n <= Math.min(pdf.numPages, 20) && dialog.open; n++) {
-            const page = await pdf.getPage(n);
-            const viewport = page.getViewport({ scale: 1.6 });
-            const canvas = h('canvas', { width: viewport.width, height: viewport.height });
-            pages.append(canvas);
-            await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
-        }
-        if (pdf.numPages > 20) pages.append(h('p', { class: 'secondary-text' }, 'Only the first 20 pages are shown.'));
-        pdf.destroy();
-    } catch (err) {
-        console.error(err);
-        pages.replaceChildren(h('p', { class: 'error-text' }, 'The document could not be opened.'));
-    }
-}
-
-// All pages of a chart, on the whole screen without the map
-export async function openChartPages(chart) {
-    const blob = await app.storage.getPDF(chart.config.pdf_name).catch(() => null);
-    if (!blob) return toast('The PDF is not stored on this device', { type: 'error' });
-    return openDocument({ name: chart.title, blob: blob.type === 'application/pdf' ? blob : new Blob([blob], { type: 'application/pdf' }) });
-}
 
 // --- Documents: { id, owner: 'pilot'|aircraft id, name, blob, added } ---
 
@@ -109,7 +72,7 @@ export function createPassengersCard(signal) {
         card.replaceChildren(h('h3', {}, 'People'), h('ul', { class: 'leg-list' }, passengers.map(p => h('li', {},
             h('span', { class: 'grow' }, h('b', {}, p.name), h('small', { class: 'secondary-text' }, format('mass', p.mass))),
             stations.length > 0 && selectField('Put on', '', [['', 'Seat…'], ...stations.map((s, i) => [String(i), s.name])], seat(p)),
-            button(`Delete ${p.name}`, { className: 'quiet', iconName: 'trash', iconOnly: true, onClick: async () => { await app.storage.remove('passengers', p.id); render(); } })))),
+            button(`Delete ${p.name}`, { className: 'quiet', iconName: 'trash', iconOnly: true, onClick: async () => { await app.storage.remove('passengers', p.id); render(); offerUndo(`${p.name} deleted`, async () => { await app.storage.put('passengers', p); render(); }); } })))),
         h('details', {}, h('summary', {}, 'Save a person'), h('div', { class: 'fields' },
             field('Name', person.name, (v) => { person.name = v.trim(); }, { autocapitalize: 'words' }), unitField('Mass with clothes', 'mass', person.mass, (v) => { person.mass = v; })),
         button('Save', {
@@ -234,7 +197,7 @@ export function createPhotosCard(flight, points, select, signal) {
         card.replaceChildren(h('h3', {}, 'Photos'), h('div', { class: 'photo-grid' }, items.map(i => h('figure', {},
             h('button', { type: 'button', 'aria-label': `Photo of ${formatClock(i.time)} UTC`, onclick: () => { if (i.position) select(i.time); openDocument({ name: `${formatClock(i.time)} UTC`, blob: i.blob }); } }, h('img', { src: i.url, alt: '' })),
             h('figcaption', {}, i.position ? `${formatClock(i.time)} UTC` : 'Not during the flight'),
-            button('Delete photo', { className: 'quiet', iconName: 'trash', iconOnly: true, onClick: async () => { await app.storage.remove('photos', i.id); render(); } })))),
+            button('Delete photo', { className: 'quiet', iconName: 'trash', iconOnly: true, onClick: async () => { const { url, position, ...photo } = i; await app.storage.remove('photos', i.id); render(); offerUndo('Photo deleted', async () => { await app.storage.put('photos', photo); render(); }); } })))),
         h('div', { class: 'button-row' }, button('Add photos', { iconName: 'plus', onClick: () => input.click() })), input,
         h('p', { class: 'small secondary-text' }, 'Placed on the track by the time they were taken. Smaller copies are stored, not part of the backup.'));
     };

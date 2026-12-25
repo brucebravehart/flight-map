@@ -1,6 +1,6 @@
 // Stage 5: debriefing with replay, and the logbook
 
-import { button, confirmDialog, downloadFile, field, h, perFrame, selectField, toast } from './../ui.js';
+import { button, confirmDialog, downloadFile, failField, field, h, perFrame, selectField, setFieldError, toast } from './../ui.js';
 import { computePlan, countRecentLandings } from './calculations.js';
 import { createChart } from './charts.js';
 import { copyAsNew, app, deleteFlight, getAircraft, getField, getFlights, getPilot, getRouteName, getStage, updateFlight } from './context.js';
@@ -8,7 +8,8 @@ import { createInkImage } from './ink.js';
 import { formatClock, formatDuration, isNight } from './nav.js';
 import { createPhotosCard } from './papers.js';
 import { rateApproach } from './performance.js';
-import { createCostCard, createImportButton, createRevalidationCard, createStatisticsCard, printLogbook } from './statistics.js';
+import { createEndorsementsCard, createSignatureCard, isSignatureValid } from './endorsements.js';
+import { createCostCard, createImportButton, createRevalidationCard, createRulesCard, createStatisticsCard, printLogbook } from './statistics.js';
 import { toKml } from './routes.js';
 import { getDebriefTasks, showPlace } from './tasks.js';
 import { format, toUnit, unitField, unitOf } from './../units.js';
@@ -18,8 +19,14 @@ const DAY = 86400000;
 // Totals, flown flights and the entries of the logbook
 export async function renderLogbook(root, signal) {
     const edit = (entry) => root.replaceChildren(...createEntryForm(entry, () => renderLogbook(root, signal)));
+    // Closed by accident in the middle of an entry
+    const draft = readDraft();
+    if (draft && !draft.isDebrief) {
+        edit(draft.entry);
+        return toast('Your entry was not saved yet. Go on here.');
+    }
     const flights = (await getFlights()).filter(f => getStage(f) === 'closed').sort((a, b) => b.created.localeCompare(a.created));
-    if (!signal.aborted) root.replaceChildren(createTotals(), createRevalidationCard(), createStatisticsCard(), createLogbook(edit, () => renderLogbook(root, signal)), createFlightList(flights));
+    if (!signal.aborted) root.replaceChildren(createTotals(), createRulesCard(), createRevalidationCard(), createEndorsementsCard(), createStatisticsCard(), createLogbook(edit, () => renderLogbook(root, signal)), createFlightList(flights));
 }
 
 const countLandings = (entry) => (entry.landingsDay || 0) + (entry.landingsNight || 0);
@@ -63,7 +70,8 @@ function createLogbook(edit, reload) {
         h('ul', { class: 'leg-list' }, entries.map(e => h('li', {},
             h('span', { class: 'grow' },
                 h('b', {}, `${e.date}  ${e.departure || '?'} – ${e.arrival || '?'}`),
-                h('small', { class: 'secondary-text' }, `${formatDuration(entryMinutes(e))}, ${e.registration || 'no aircraft'}, ${e.role}, ${countLandings(e)} landing${countLandings(e) === 1 ? '' : 's'}`)),
+                h('small', { class: 'secondary-text' }, `${formatDuration(entryMinutes(e))}, ${e.registration || 'no aircraft'}, ${e.role}, ${countLandings(e)} landing${countLandings(e) === 1 ? '' : 's'}`,
+                    e.signature && h('span', { class: isSignatureValid(e) ? 'ok-text' : 'error-text' }, isSignatureValid(e) ? ', signed' : ', changed after the signature'))),
             button('Edit', { onClick: () => edit({ ...e }) })))));
 }
 
@@ -97,13 +105,14 @@ export async function renderDebrief(root, signal) {
             return;
         }
         const existing = app.logbook.find(e => e.id === flight.id);
-        const entry = { ...existing, ...createEntry(flight, points), ...(existing && { role: existing.role, pic: existing.pic, remarks: existing.remarks }) };
+        const draft = readDraft();
+        const entry = draft?.entry.id === flight.id ? draft.entry : { ...existing, ...createEntry(flight, points), ...(existing && { role: existing.role, pic: existing.pic, remarks: existing.remarks }) };
         root.replaceChildren(...createEntryForm(entry, async (isSaved) => {
             if (!isSaved) return app.showFlight(flight);
             if (!existing) await addHours(flight);
             await updateFlight({ closed: true }, flight);
             app.showList();
-        }));
+        }, true));
         root.scrollTop = 0;
     };
     const comparison = h('div', { class: 'card' });
@@ -347,8 +356,17 @@ function createEntry(flight, points = []) {
     };
 }
 
+// What was entered so far, kept until it is saved or thrown away on purpose
+const DRAFT_KEY = 'flighttrack_entry_draft';
+const LONGEST = 720; // Minutes. Longer means that the times are swapped.
+const readDraft = () => JSON.parse(sessionStorage.getItem(DRAFT_KEY) || 'null');
+
 // onClose gets true if the entry was saved
-function createEntryForm(entry, onClose) {
+function createEntryForm(entry, onClose, isDebrief = false) {
+    // A draft is not saved either
+    const original = readDraft()?.entry.id === entry.id ? null : JSON.stringify(entry);
+    const keepDraft = () => sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ entry, isDebrief }));
+    const close = (isSaved) => { sessionStorage.removeItem(DRAFT_KEY); onClose(isSaved); };
     const isNew = !app.logbook.some(e => e.id === entry.id);
     const text = (label, key, options) => field(label, entry[key], (v) => { entry[key] = v; }, options);
     const minutes = field('Total time (h:mm)', entry.minutes ? formatDuration(entry.minutes) : '', (value) => {
@@ -358,16 +376,25 @@ function createEntryForm(entry, onClose) {
     const updateTotal = () => {
         const [from, to] = [entry.departureTime, entry.arrivalTime].map(t => (t ? Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5)) : null));
         if (from === null || to === null) return;
-        entry.minutes = (to - from + 1440) % 1440;
-        minutes.querySelector('input').value = formatDuration(entry.minutes);
+        const total = (to - from + 1440) % 1440;
+        const isSwapped = total > LONGEST;
+        entry.minutes = isSwapped ? null : total;
+        minutes.querySelector('input').value = isSwapped ? '' : formatDuration(total);
+        setFieldError(minutes, '');
+        setFieldError(onBlock, isSwapped ? 'This is before off-block. Correct it, or enter the total time yourself.' : '');
     };
     const time = (label, key) => field(label, entry[key], (v) => { entry[key] = v; updateTotal(); }, { type: 'time' });
+    const date = text('Date', 'date', { type: 'date' });
+    const departure = text('Departure', 'departure', { isCode: true });
+    const arrival = text('Arrival', 'arrival', { isCode: true });
+    const onBlock = time('On-block (UTC)', 'arrivalTime');
+    const signature = createSignatureCard(entry, keepDraft);
     return [
         h('h3', {}, isNew ? 'New logbook entry' : 'Logbook entry'),
-        h('div', { class: 'card fields' },
-            h('div', { class: 'wide' }, text('Date', 'date', { type: 'date' })),
-            text('Departure', 'departure', { isCode: true }), time('Off-block (UTC)', 'departureTime'),
-            text('Arrival', 'arrival', { isCode: true }), time('On-block (UTC)', 'arrivalTime'),
+        h('div', { class: 'card fields', onchange: () => { signature.refresh(); keepDraft(); } },
+            h('div', { class: 'wide' }, date),
+            departure, time('Off-block (UTC)', 'departureTime'),
+            arrival, onBlock,
             text('Registration', 'registration', { isCode: true }), text('Type', 'type', { isCode: true }),
             selectField('Engines', entry.engine, [['SE', 'Single engine'], ['ME', 'Multi engine']], (v) => { entry.engine = v; }),
             minutes,
@@ -376,26 +403,32 @@ function createEntryForm(entry, onClose) {
             selectField('Function', entry.role, [['PIC', 'PIC'], ['Dual', 'Dual'], ['Instructor', 'Instructor']], (v) => { entry.role = v; }),
             h('div', { class: 'wide' }, text('Name of the PIC', 'pic', { autocapitalize: 'words' })),
             h('label', { class: 'field wide' }, h('span', {}, 'Remarks'), h('textarea', { rows: 2, value: entry.remarks, onchange: (e) => { entry.remarks = e.target.value; } }))),
+        signature,
         h('div', { class: 'button-row' },
             button('Save', {
                 className: 'primary', onClick: async () => {
-                    if (!entry.date || !entry.minutes) {
-                        toast('Enter the date and the times.', { type: 'error' });
-                        return;
-                    }
+                    if (!entry.date) return failField(date, 'Enter the date.');
+                    if (!entry.departure) return failField(departure, 'Enter the airfield.');
+                    if (!entry.arrival) return failField(arrival, 'Enter the airfield.');
+                    if (!entry.minutes) return failField(minutes, 'Enter the times, or the total time like 1:20.');
                     await app.storage.put('logbook', entry);
                     app.logbook = [...app.logbook.filter(e => e.id !== entry.id), entry];
                     toast('Saved to the logbook');
-                    onClose(true);
+                    close(true);
                 }
             }),
-            button('Cancel', { onClick: () => onClose(false) }),
+            button('Cancel', {
+                onClick: async () => {
+                    if (JSON.stringify(entry) !== original && !await confirmDialog({ title: 'Discard your changes?', text: 'This entry is not saved yet.', confirm: 'Discard', cancel: 'Keep editing', danger: true })) return;
+                    close(false);
+                }
+            }),
             !isNew && button('Delete', {
                 className: 'danger', onClick: async () => {
                     if (!await confirmDialog({ title: 'Delete this entry?', text: `${entry.date} ${entry.departure} – ${entry.arrival}`, confirm: 'Delete', danger: true })) return;
                     await app.storage.remove('logbook', entry.id);
                     app.logbook = app.logbook.filter(e => e.id !== entry.id);
-                    onClose(false);
+                    close(false);
                 }
             }))
     ];
@@ -405,7 +438,7 @@ const CSV_COLUMNS = [
     ['Date', 'date'], ['Departure', 'departure'], ['Off-block UTC', 'departureTime'], ['Arrival', 'arrival'], ['On-block UTC', 'arrivalTime'],
     ['Type', 'type'], ['Registration', 'registration'], ['Engines', 'engine'], ['Total time', e => formatDuration(entryMinutes(e))], ['PIC name', 'pic'],
     ['Landings day', 'landingsDay'], ['Landings night', 'landingsNight'], ['Night time', e => formatDuration(e.nightMinutes || 0)],
-    ['Function', 'role'], ['Remarks', 'remarks']
+    ['Function', 'role'], ['Remarks', 'remarks'], ['Signed by', e => (isSignatureValid(e) ? [e.signature.instructor, e.signature.licence].filter(Boolean).join(' ') : '')]
 ];
 
 function exportCsv() {

@@ -21,11 +21,16 @@ import { getInformationAlong } from './official.js';
 import { createPhaseEditor } from './phaseEditor.js';
 import { createSideViewCard, findLeastClearance } from './sideView.js';
 import { createReadyCard } from './prepare.js';
+import { createReminderCard } from './reminders.js';
 import { createTasksCard } from './tasks.js';
+import { changeRoute, offerUndo } from './undo.js';
 import { getProfile } from './terrain.js';
 import { t } from './../translate.js';
 import { format, formatNumber, toUnit, unitField, unitOf } from './../units.js';
 import { fetchForecast, formatWind } from './weather.js';
+
+const DOUBLE_TAP = 600; // ms
+let lastRemoved = 0;
 
 const AIRSPACE_MARGIN = 300; // ft
 let profile = { key: null, samples: null }; // Also "loading", the promise of the samples
@@ -72,6 +77,12 @@ export function renderPlan(root, signal) {
         const isSet = wind.dir != null && wind.speed != null;
         if (isSet || flight.manualWind) updateFlight({ manualWind: isSet ? { ...wind } : null });
     };
+    const altitude = unitField('Altitude', 'altitude', flight.altitude, (v) => {
+        if (v) return updateFlight({ altitude: v });
+        // Without a new one the old one stays, also on the screen
+        const input = altitude.querySelector('input');
+        if (!input.value) input.value = Number(formatNumber('altitude', flight.altitude));
+    }, { step: unitOf('altitude') === 'm' ? 50 : 100, min: 100, max: unitOf('altitude') === 'm' ? 6000 : 20000, 'data-place': 'altitude' });
     const start = h('p', { class: 'secondary-text small wide' });
     const offBlock = field('Departure, off-block (UTC)', flight.offBlock.slice(0, 16), (value) => {
         if (value) updateFlight({ offBlock: new Date(`${value}Z`).toISOString() });
@@ -84,10 +95,19 @@ export function renderPlan(root, signal) {
             app.aircraft.length
                 ? h('div', { class: 'wide row aircraft-choice', 'data-place': 'aircraft' }, picture, selectField('Aircraft', flight.aircraftId, app.aircraft.map(a => [a.id, a.registration]), (id) => {
                     localStorage.setItem('flighttrack_last_aircraft', id);
-                    updateFlight({ aircraftId: id, loads: {} });
+                    // Fuel and load belong to the aircraft
+                    const { aircraftId, loads, fuelOnBoard } = app.flight;
+                    updateFlight({ aircraftId: id, loads: {}, fuelOnBoard: null });
+                    if (fuelOnBoard !== null || Object.keys(loads).length) offerUndo('Another aircraft: enter fuel and load again.', () => {
+                        if (app.flight !== flight) return;
+                        localStorage.setItem('flighttrack_last_aircraft', aircraftId);
+                        const select = root.querySelector('.aircraft-choice select');
+                        if (select) select.value = aircraftId;
+                        updateFlight({ aircraftId, loads, fuelOnBoard });
+                    });
                 }))
-                : h('a', { class: 'btn primary', href: './settings/aircraft/', 'data-place': 'aircraft' }, 'Add your aircraft'),
-            unitField('Altitude', 'altitude', flight.altitude, v => updateFlight({ altitude: v || 0 }), { step: unitOf('altitude') === 'm' ? 50 : 100, 'data-place': 'altitude' }),
+                : h('a', { class: 'btn primary', href: './settings/aircraft/?new', 'data-place': 'aircraft' }, 'Add your aircraft'),
+            altitude,
             alternate,
             h('details', { class: 'wide' },
                 h('summary', {}, 'Wind and variation'),
@@ -101,7 +121,7 @@ export function renderPlan(root, signal) {
                         updateFlight({ variation: v });
                     }, { type: 'number', unit: '°', min: -180, max: 180, placeholder: 'Automatic' })
                 ), variation)),
-        createPhaseEditor(signal), createAltitudeCard(), results, createReadyCard(signal, false),
+        createPhaseEditor(signal), createReminderCard(() => flight, signal), createAltitudeCard(), results, createReadyCard(signal, false),
         h('div', { class: 'button-row' }, button('Plan the next leg', { iconName: 'plus', onClick: planNextLeg }), button('Try in the simulator', { iconName: 'plane', onClick: () => app.simulate() })),
         button('Delete this flight', {
             className: 'danger', iconName: 'trash', onClick: async () => {
@@ -194,7 +214,7 @@ function renderRoute(root) {
     const { route } = app.flight;
     const move = (from, to) => {
         const changed = route.toSpliced(from, 1);
-        setRoute(changed.toSpliced(to, 0, route[from]));
+        changeRoute(() => setRoute(changed.toSpliced(to, 0, route[from])));
     };
     const search = root.querySelector('.search') || createSearch();
     const rows = route.map((waypoint, i) => h('li', {},
@@ -202,15 +222,21 @@ function renderRoute(root) {
             i > 0 && createInformationLines(route[i - 1], waypoint)),
         button(`Details of ${getLabel(waypoint)}`, { className: 'quiet', iconName: 'notes', iconOnly: true, onClick: () => openWaypoint(i) }),
         i > 0 && button(`Move ${waypoint.name} up`, { className: 'quiet', iconName: 'up', iconOnly: true, onClick: () => move(i, i - 1) }),
-        button(`Remove ${waypoint.name}`, { className: 'quiet', iconName: 'close', iconOnly: true, onClick: () => setRoute(route.toSpliced(i, 1)) })
+        button(`Remove ${waypoint.name}`, { className: 'quiet', iconName: 'close', iconOnly: true, onClick: () => {
+                // After the first tap the next point is under the finger
+                if (Date.now() - lastRemoved < DOUBLE_TAP) return;
+                lastRemoved = Date.now();
+                changeRoute(() => setRoute(route.toSpliced(i, 1)), `${getLabel(waypoint)} removed`);
+            } })
     ));
     const list = h('ol', { class: 'route-list' }, rows);
     const isLocal = route.length === 2 && distance(route[0], route[1]) < 0.1;
     const local = route.length === 1 ? h('div', { class: 'button-row local' }, button('Only around this airfield', { onClick: () => setRoute([route[0], route[0]]) }))
         : isLocal && h('div', { class: 'local' }, field('Time in the air', app.flight.localMinutes, v => updateFlight({ localMinutes: v || null }), { type: 'number', unit: 'min', step: 1, max: 600 }));
     const tools = route.length > 1 && h('div', { class: 'button-row' },
-        button('Reverse', { onClick: () => setRoute(route.toReversed()) }),
-        button('Show on map', { onClick: () => app.map.showPoints(route) }));
+        button('Reverse', { onClick: () => changeRoute(() => setRoute(route.toReversed())) }),
+        button('Show on map', { onClick: () => app.map.showPoints(route) }),
+        h('p', { class: 'small secondary-text' }, 'On the map, hold a point or the line for a moment, then move it.'));
     const lead = root.querySelector('.route-lead') || h('p', { class: 'route-lead', role: 'status' });
     if (!search.isConnected) root.append(h('h3', {}, 'Route'), lead, search);
     // One question after the other
@@ -279,7 +305,10 @@ function createSearch() {
         input.value = '';
         results.replaceChildren();
         stopSearch();
-        addToRoute(waypoint, distance);
+        // Departure and destination are easy to see, a place on the way can end up anywhere
+        const add = () => addToRoute(waypoint, distance);
+        if (app.flight.route.length > 1) changeRoute(add, `${getLabel(waypoint)} added`);
+        else add();
         app.map.showPoints(app.flight.route);
     };
     // Towns and mountains come from the internet, so only after a pause in typing
@@ -293,25 +322,32 @@ function createSearch() {
         timer = setTimeout(async () => {
             search = new AbortController();
             const { signal } = search;
-            const places = await searchPlaces(text, signal).catch(() => []);
-            if (signal.aborted || !places.length) return;
+            let hasFailed = false;
+            const places = await searchPlaces(text, signal).catch(() => { hasFailed = true; return []; });
+            if (signal.aborted) return;
             results.querySelector('.nothing')?.remove();
-            results.append(...places.map(toRow));
+            results.append(...places.map(match => toRow(match)));
+            if (hasFailed) say('Towns and mountains could not be searched.');
+            else if (!results.children.length) say('Nothing found');
         }, 400);
     };
     const toRow = (match, isPosition) => h('li', {}, h('button', {
         type: 'button', class: match.place ? 'place' : '', onclick: () => choose(isPosition === true ? { name: 'WPT', lng: match.lng, lat: match.lat } : match.place ? match.place : match.point ? { name: match.point.label, lng: match.lng, lat: match.lat } : toWaypoint(match))
     }, h('b', {}, match.ident), h('span', {}, match.kind === 'navaid' ? describeNavaid(match) : match.name)));
+    const say = (text) => results.append(h('li', { class: 'secondary-text nothing', role: 'status' }, text));
     const update = () => {
         stopSearch();
         const text = input.value.trim();
         const position = parsePosition(input.value);
         const matches = position
             ? [{ ident: 'Position', name: input.value.trim(), ...position }]
-            : [...app.fields.search(input.value), ...searchPoints(input.value)];
+            : [...app.fields.search(input.value, 6, app.flight?.route.at(-1) ?? app.map?.aircraft ?? null), ...searchPoints(input.value)];
         results.replaceChildren(...matches.map(match => toRow(match, Boolean(position))));
-        if (!matches.length && text.length > 1) results.replaceChildren(h('li', { class: 'secondary-text nothing' }, 'Nothing found'));
-        if (!position && text.length > 2 && navigator.onLine) findPlaces(text);
+        if (position || text.length < 2) return;
+        if (text.length > 2 && navigator.onLine) {
+            if (!matches.length) say('Searching places…');
+            findPlaces(text);
+        } else if (!matches.length) say(navigator.onLine ? 'Nothing found' : 'Nothing found. Towns and mountains need a connection.');
     };
     const input = h('input', {
         type: 'search', placeholder: 'Airfield, place or coordinates', autocomplete: 'off', oninput: update,
@@ -381,8 +417,9 @@ async function loadProfile(onReady) {
 // For the open points, which don't know the terrain
 function storeClearance(flight) {
     const key = getProfileKey(flight);
-    if (flight.leastClearance?.key === key || !profile.samples?.some(s => s.ground !== null)) return;
-    updateFlight({ leastClearance: { key, value: findLeastClearance(flight, profile.samples)?.value ?? null } }, flight);
+    if ((flight.leastClearance?.key === key && flight.leastClearance.d !== undefined) || !profile.samples?.some(s => s.ground !== null)) return;
+    const least = findLeastClearance(flight, profile.samples);
+    updateFlight({ leastClearance: { key, value: least?.value ?? null, d: least?.d ?? null } }, flight);
 }
 
 function renderResults(root) {

@@ -16,7 +16,7 @@ This is both a website and Progressive Web-App (PWA) to plan and execute flights
 - METAR, TAF, forecast, foehn, personal minimums, daylight, runway wind and ICAO flight plan text
 - NOTAM (pasted) and DABS (as PDF) on the map, in the list along the route and in the warnings
 - Rain radar, satellite picture, webcams, measured wind of the Swiss weather stations, gliders and light aircraft, each with its age
-- Forecast map of clouds, rain, thunderstorm energy and wind (near the ground, at about 5000 and 10000 ft) with a time slider, and the next six days as charts for any airfield or place
+- Forecast map of clouds, rain, thunderstorm energy, height of 0 °C and wind (near the ground, at about 5000 and 10000 ft) with a time slider, and the next six days as charts for any airfield or place
 - Restricted areas, airspaces of the neighbouring countries and reporting points
 - Restricted areas, danger areas and TMA can be marked as not active in the briefing. They turn gray and give no warnings on that flight. The app compares them with the DABS, and what is listed there always stays active
 - Mass and balance, take-off and landing distances with wind, usable runway length (TORA, LDA) and the factors of the flight manual, checklists, list of open points
@@ -33,17 +33,28 @@ This is both a website and Progressive Web-App (PWA) to plan and execute flights
 - Typed and handwritten notes, with finger, Apple Pencil or any other pen
 - Flown track on the map during the flight, and airspaces drawn weaker if they begin far above the planned altitude
 - METAR of the airfields as colored dots on the map, with visibility, ceiling and wind
-- Changing the planned route on the map: hold its line or a waypoint for a moment, then drag, with undo
-- Reading a chart on the full screen without the map, with all pages of the PDF
+- Changing the planned route on the map: hold its line or a waypoint for a moment, then drag
+- Undo for every change of the route, and for deleted people, photos, reminders and rules
+- Downloads that were interrupted continue on the map, and entries that were not saved yet are kept
+- Reading a chart on the full screen without the map, with all pages of the PDF, zoom with two fingers or buttons, and drawing on it with a pen, a highlighter and an eraser
+- All charts of a flight in one folder, in the order they are needed. In flight it opens at the current phase
+- Own reminders at a time, after take-off, or before and after a place, for example "change frequency 5 NM before W"
+- More instruments in flight, chosen under Layers: vertical speed, distance off the route, distance, time and arrival at the destination
+- Map with the direction of flight at the top. It turns in steps, to save battery
+- Split view on tablets: the map next to the side view with the own position, the waypoints or a chart
+- Several routes side by side: distance, time, fuel, wind, highest ground and least clearance
 - Altimeter error in cold air at the planned altitude, in the briefing
 - Measuring distance, direction and time between two points, and planning an earlier flight again
 - Flight recording with replay, photos, rating of the approach, cost
 - Logbook with statistics, revalidation, print, CSV import and export, GPX export
+- Signature of the instructor in the logbook, which shows when an entry was changed afterwards, and endorsements. Whether a signature on a screen counts depends on the authority and the school
+- Own rules for staying current, for example of the club or for an aircraft type. A rule that is not met is an open point before the flight
 - Backup of all data except PDF charts, documents and photos, with a reminder
 - Buttons, titles and warnings in English, German, French and Italian. Longer explanations are in English.
 - Guided setup: location, flight data, neighbouring countries, pilot, aircraft, home airfield with maps, charts
 - Aviation, metric or imperial units, also different for each aircraft
 - Storage page: what is stored and how much space it takes, updates, maps around any airfield or of all Switzerland for use without a connection, cleaning up
+- A reminder before the stored data gets old, and one button that updates everything, also the stored maps
 - Reset that deletes all data on the device
 - Open Source Vector Map
 - GPS Tracking
@@ -109,35 +120,9 @@ nothing is published if a test fails.
 ## Planned features
 
 The functions of [navplan.ch](https://www.navplan.ch/) and its successor [navplan.ch/v2](https://www.navplan.ch/v2/) are
-built, except those in the table below. These ideas come from a comparison with
-[Garmin Pilot](https://apps.apple.com/us/app/garmin-pilot/id340917615) in December 2026. All of them are possible in a
-web app, and those marked "First" are the most useful in flight or save the most work.
-
-**In flight**
-
-- [ ] Instrument panel with fields to choose: vertical speed, distance off the route, time and distance to the destination
-- [ ] Map with the direction of flight at the top. It has to turn in steps, to save battery
-- [ ] Split view: the map next to the side view, the list of waypoints or a chart
-- [ ] Own reminders at a time or at a place, for example "change frequency 5 NM before W"
-
-**Planning**
-
-- [ ] Compare several routes side by side: distance, time, fuel, wind and highest ground
-
-**Weather**
-
-- [ ] Height of 0 °C on the forecast map
-
-**Charts and data**
-
-- [ ] **First:** Draw and highlight on a chart that is read on the full screen
-- [ ] All charts of a flight in one folder, in the order they are needed
-- [ ] Update everything that is old with one tap, also the stored maps, and a reminder before the data gets old
-
-**Logbook**
-
-- [ ] Signature of the instructor with the pencil, and endorsements
-- [ ] Own rules for staying current, for example of the club or for an aircraft type. The 90 days and the revalidation are there
+built, except those in the table below. So are all ideas from a comparison with
+[Garmin Pilot](https://apps.apple.com/us/app/garmin-pilot/id340917615) in December 2026 that are possible in a web app.
+Nothing is open at the moment.
 
 ### Built only partly, or not possible
 

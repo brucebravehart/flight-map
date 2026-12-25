@@ -5,6 +5,9 @@ import { button, h, icon } from './../ui.js';
 import { format } from './../units.js';
 import { computePlan } from './calculations.js';
 import { app, events, getAircraft, getFlights, getRouteName, getStage, STAGES } from './context.js';
+import { isDownloading } from './flightData.js';
+import { createUpdateReminder } from './freshness.js';
+import { createDownloadBar } from './pending.js';
 import { getCurrentPhase, getPhase } from './phases.js';
 import { options } from './../options.js';
 import { renderLogbook } from './log.js';
@@ -40,6 +43,7 @@ export async function renderFlights(root, signal) {
     create.hidden = isNew && !flights.length; // The first steps have this button too
     content.append(...[
         isNew && createStartCard(flights),
+        !isNew && createUpdateReminder(),
         createBackupReminder(flights),
         group('Flying now', at(['fly'])),
         group('To debrief', at(['log']).sort((a, b) => b.created.localeCompare(a.created))),
@@ -54,7 +58,7 @@ function createStartCard(flights) {
         window.location.href = './setup/';
     };
     const steps = [
-        ['Airfields and airspaces', 'Download them once, about 35 MB', !app.fields.isEmpty, 'Download', goToSetup(1)],
+        ['Airfields and airspaces', isDownloading() ? 'Downloading. You can already go on.' : 'Download them once, about 20 MB', !app.fields.isEmpty, !isDownloading() && 'Download', goToSetup(1)],
         ['Your aircraft', 'Registration, speed and fuel are enough to begin', app.aircraft.length > 0, 'Add', goToSetup(4)],
         ['Your first flight', 'Plan any route. You can fly it in the simulator before a real one', flights.length > 0, 'New flight', () => app.newFlight()]
     ];
@@ -62,8 +66,8 @@ function createStartCard(flights) {
     return h('div', { class: 'card start-card' }, h('h3', {}, 'First steps'),
         h('ol', {}, steps.map(([name, text, isDone, label, onClick], i) => h('li', { class: isDone ? 'done' : '' },
             h('i', { 'aria-hidden': 'true' }, isDone ? '✓' : String(i + 1)),
-            h('span', { class: 'grow' }, h('b', {}, name), h('small', { class: 'secondary-text' }, isDone ? 'Done' : text)),
-            !isDone && button(label, { className: i === next ? 'primary' : '', onClick })))),
+            h('span', { class: 'grow' }, h('b', {}, name), h('small', { class: 'secondary-text' }, isDone ? 'Done' : text), !isDone && i === 0 && isDownloading() && createDownloadBar()),
+            !isDone && label && button(label, { className: i === next ? 'primary' : '', onClick })))),
         h('a', { class: 'btn quiet', href: './tutorial/' }, 'How the app works'));
 }
 

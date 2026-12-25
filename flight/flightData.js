@@ -7,6 +7,11 @@ let running = null; // { promise, progress, listeners }, shared by everyone who 
 
 export const isDownloading = () => Boolean(running);
 
+// 'data', 'neighbours' and 'maps' that were begun and not finished, see pending.js
+const PENDING_KEY = 'flighttrack_pending';
+export const getPending = () => JSON.parse(localStorage.getItem(PENDING_KEY) || '[]');
+export const setPending = (name, isPending) => localStorage.setItem(PENDING_KEY, JSON.stringify([...getPending().filter(n => n !== name), ...(isPending ? [name] : [])]));
+
 /**
  * @param {Function} onProgress - Gets the percentage, also for a download that is already running
  * @returns {Promise<object[]>} all airspaces, including the imported ones
@@ -19,6 +24,7 @@ export function downloadFlightData(storage, fields = new AirfieldDirectory(), on
             task.progress = progress;
             task.listeners.forEach(listener => listener(progress));
         };
+        setPending('data', true);
         task.promise = download(storage, fields, report).finally(() => { running = null; });
     }
     running.listeners.add(onProgress);
@@ -35,5 +41,6 @@ async function download(storage, fields, report) {
     let airspaces;
     await storage.update('airspaces', stored => (airspaces = [...stored.filter(s => s.source !== 'swiss'), ...swiss]));
     localStorage.setItem('flighttrack_airspaces_date', new Date().toISOString());
+    setPending('data', false);
     return airspaces;
 }

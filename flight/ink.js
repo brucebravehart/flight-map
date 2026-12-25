@@ -52,7 +52,7 @@ function prepare(canvas, width, height, scale) {
 }
 
 // Finished notes as a picture, for the debriefing
-export function createInkImage(strokes, width = 320) {
+export function createInkImage(strokes, width = 320, color = COLOR) {
     const canvas = document.createElement('canvas');
     canvas.className = 'ink-image';
     canvas.setAttribute('role', 'img');
@@ -61,8 +61,23 @@ export function createInkImage(strokes, width = 320) {
     let bottom = 0;
     for (const s of strokes) for (let i = 1; i < s.length; i += 3) bottom = Math.max(bottom, s[i]);
     const ctx = prepare(canvas, width, (bottom + 8) * scale, scale);
+    ctx.strokeStyle = ctx.fillStyle = color;
+    canvas.style.width = `${width}px`;
     strokes.forEach(s => drawStroke(ctx, s));
     return canvas;
+}
+
+/**
+ * @param {number[]} s - Positions with pressure: [x, y, pressure, ...]
+ */
+export function isNearStroke(s, x, y, radius) {
+    for (let i = 0; i < s.length; i += 3) {
+        const [ax, ay] = [s[Math.max(0, i - 3)], s[Math.max(0, i - 3) + 1]];
+        const [dx, dy] = [s[i] - ax, s[i + 1] - ay];
+        const t = Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+        if (Math.hypot(x - ax - t * dx, y - ay - t * dy) < radius) return true;
+    }
+    return false;
 }
 
 export class InkPad {
@@ -174,16 +189,7 @@ export class InkPad {
 
     _erase(x, y) {
         const radius = ERASE_RADIUS / this.scale;
-        const isHit = (s) => {
-            for (let i = 0; i < s.length; i += 3) {
-                const [ax, ay] = [s[Math.max(0, i - 3)], s[Math.max(0, i - 3) + 1]];
-                const [dx, dy] = [s[i] - ax, s[i + 1] - ay];
-                const t = Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
-                if (Math.hypot(x - ax - t * dx, y - ay - t * dy) < radius) return true;
-            }
-            return false;
-        };
-        const left = this.strokes.filter(s => !isHit(s));
+        const left = this.strokes.filter(s => !isNearStroke(s, x, y, radius));
         if (left.length === this.strokes.length) return;
         this.strokes = left;
         this.active.needsRedraw = true;

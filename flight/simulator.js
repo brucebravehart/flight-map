@@ -81,6 +81,7 @@ function followRoute(flight, from, to) {
     const points = [];
     const add = (list, planned) => list.forEach((p) => {
         if (!points.length || distance(points.at(-1), p) > 0.0005) points.push({ lng: p.lng, lat: p.lat, d: planned ? p.d : null });
+        else if (planned) points.at(-1).d = p.d; // The take-off ends where the plan begins
     });
     const [start, joined, left] = [route[0], place(join), place(leave)];
     if (departure) {

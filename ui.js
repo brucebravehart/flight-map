@@ -26,6 +26,8 @@ const ICONS = {
     down: '<path d="m6 9 6 6 6-6"/>',
     download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
     units: '<path d="M3 8h18v8H3zM7 8v3M11 8v4M15 8v3M19 8v4"/>',
+    split: '<path d="M3 5h18v14H3zM12 5v14M15 9h3M15 13h3"/>',
+    north: '<path d="m12 3 5 17-5-3.500L7 20z"/>',
     sos: '<circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.500v.1"/>',
     help: '<circle cx="12" cy="12" r="9"/><path d="M9.500 9.500a2.500 2.500 0 1 1 3.500 2.300c-.7.4-1 .9-1 1.700M12 16.500v.1"/>',
     warning: '<path d="M12 4 2.500 20h19zM12 10v5M12 17.500v.1"/>'
@@ -63,7 +65,16 @@ export function button(label, { className = '', iconName, iconOnly = false, onCl
     if (iconName) element.append(icon(iconName));
     if (iconOnly) element.setAttribute('aria-label', t(label));
     else element.append(t(label));
-    if (onClick) element.addEventListener('click', onClick);
+    if (onClick) {
+        element.addEventListener('click', (e) => {
+            const result = onClick(e);
+            if (typeof result?.finally !== 'function') return;
+            // Looks different while it works, but only if that takes long enough to be noticed
+            const timer = setTimeout(() => element.classList.add('busy'), 80);
+            const finish = () => { clearTimeout(timer); element.classList.remove('busy'); };
+            result.then(finish, finish);
+        });
+    }
     return element;
 }
 
@@ -111,6 +122,16 @@ export function setFieldError(label, message) {
 }
 
 /**
+ * Marks what is missing and goes there
+ */
+export function failField(label, message) {
+    for (let e = label.closest('details'); e; e = e.parentElement.closest('details')) e.open = true;
+    setFieldError(label, message);
+    label.scrollIntoView({ block: 'center' });
+    label.querySelector('input, select, textarea').focus({ preventScroll: true });
+}
+
+/**
  * Labeled input. onChange gets the value: a number or null for type "number", otherwise the text.
  * Numbers use a text input, because number inputs give no value at all for a comma in the wrong language.
  * isCode is for registrations and the like: capital letters without the shift key, no corrections.
@@ -135,6 +156,7 @@ export function field(label, value, onChange, { type = 'text', unit, isCode = fa
         // The number pad of phones has no minus
         ...(isNumber ? { inputMode: min >= 0 ? 'decimal' : 'text', autocomplete: 'off', ...others } : props),
         onkeydown: (e) => { if (e.key === 'Enter') input.blur(); }, // Closes the keyboard on the screen
+        oninput: () => { if (root.querySelector('.field-error')) setFieldError(root, ''); }, // Being corrected
         onchange: () => {
             if (isCode) input.value = input.value.trim().toUpperCase();
             if (isNumber) readNumber();
@@ -193,14 +215,18 @@ export function toast(message, { type = 'info', action, duration = type === 'err
         container = document.createElement('div');
         container.className = 'toasts';
         container.setAttribute('aria-live', 'polite');
-        document.body.append(container);
     }
+    // An open dialog covers everything else
+    const dialog = [...document.querySelectorAll('dialog[open]')].at(-1);
+    if (container.parentElement !== (dialog || document.body)) (dialog || document.body).append(container);
+    dialog?.addEventListener('close', () => { if (container.parentElement === dialog) document.body.append(container); }, { once: true });
     const element = document.createElement('div');
-    element.className = `toast ${type}`;
+    element.className = `toast ${type} ${action ? 'with-action' : ''}`;
     const text = document.createElement('span');
     text.textContent = t(message);
     element.append(text);
     const close = () => element.remove();
+    element.addEventListener('click', close);
     if (action) {
         element.append(button(action.label, { className: 'quiet', onClick: () => { close(); action.onClick(); } }));
     }
@@ -274,3 +300,31 @@ document.addEventListener('touchstart', () => { }, { passive: true });
 export const chartTitle = (pdfName) => pdfName.replace(/\.pdf$/i, '');
 // One PDF can have several charts: further pages, or several plans on one page
 export const placementTitle = ({ pdf_name: name, page = 1, part, clip }) => [chartTitle(name), page > 1 && `– ${page}`, (page > 1 || clip) && part].filter(Boolean).join(' ');
+
+// A card that finishes loading moves everything below it, sometimes while a finger is on the screen. The tap belongs to
+// what was touched, not to what has moved there since.
+const CONTROLS = 'button, a, summary, label, input, select, textarea';
+let touched = null; // { control, text, x, y }
+const getControl = (target) => target.closest?.('label') || target.closest?.(CONTROLS) || null;
+window.addEventListener('pointerdown', (e) => {
+    const control = e.pointerType === 'mouse' ? null : getControl(e.target);
+    touched = e.pointerType === 'mouse' ? null : { control, text: control?.textContent, x: e.clientX, y: e.clientY };
+}, { capture: true, passive: true });
+window.addEventListener('click', (e) => {
+    const start = touched;
+    touched = null;
+    const hit = getControl(e.target);
+    if (!start || !e.isTrusted || hit === start.control || Math.hypot(e.clientX - start.x, e.clientY - start.y) > 15) return;
+    const { control, text } = start;
+    if (control && !control.isConnected && hit?.textContent === text) return; // The same button, drawn again
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (control?.isConnected) control.click();
+}, true);
+
+// The way back for somebody who came here in the middle of something
+const header = document.querySelector('.page-header');
+const isFlying = localStorage.getItem('flighttrack_flying') === 'true';
+if (header && (isFlying || sessionStorage.getItem('flighttrack_return'))) {
+    header.after(h('a', { class: `btn return-bar ${isFlying ? 'danger-fill' : 'primary'}`, href: new URL('./', import.meta.url).href }, isFlying ? 'A flight is running. Back to the map' : 'Back to the flight'));
+}

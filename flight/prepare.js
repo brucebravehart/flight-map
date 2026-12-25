@@ -4,6 +4,7 @@
 // - PDF charts, converted to images
 // - the weather
 
+import { getBriefing } from './weather.js';
 import { button, createProgressBar, h } from './../ui.js';
 import { loadBriefing } from './brief.js';
 import { app, emit, events, updateFlight } from './context.js';
@@ -65,7 +66,7 @@ export async function prepareFlight({ retry = false } = {}) {
     setState({});
     navigator.storage?.persist?.(); // Asks the browser not to clear the stored maps
 
-    const { briefing } = flight;
+    const briefing = getBriefing(flight);
     if (flight.route.length > 1 && navigator.onLine && !(briefing && Date.now() - Date.parse(briefing.loaded) < WEATHER_AGE)) loadBriefing();
     await Promise.all([loadTerrain(), app.map.prepareCharts()]);
 
@@ -88,7 +89,8 @@ export function createReadyCard(signal, starts) {
     const card = h('div', { class: 'card ready-card', role: 'status', 'data-place': 'ready' });
     const render = () => {
         const area = getArea();
-        const { briefing, stored } = app.flight;
+        const { stored } = app.flight;
+        const briefing = getBriefing(app.flight);
         const isCurrent = state.key === area?.key;
         const maps = isCurrent && state.maps !== 'none' ? state.maps : stored && stored.key === area?.key ? 'stored' : 'none';
         const row = (name, value, isOpen) => h('div', { class: 'value-row' }, h('span', {}, name), h('b', { class: isOpen ? '' : 'ok-text' }, value));

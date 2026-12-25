@@ -64,6 +64,7 @@
                         <span><small>TIME</small><b id="nav-time">--</b></span>
                         <span><small><span data-unit="altitude">ft</span> AGL</small><b id="nav-height">--</b></span>
                     </button>
+                    <button id="instrument-strip" class="data-strip nav-strip" type="button" hidden></button>
                     <button id="phase-strip" class="data-strip phase-strip" type="button" hidden>
                         <span class="row"><b id="phase-name"></b><b id="phase-frequencies" class="frequency"></b></span>
                         <small id="phase-notes"></small>
@@ -79,8 +80,11 @@
                     </div>
                     <div id="clock" class="data-strip clock" hidden></div>
                     <div id="live-chips" class="live-chips" hidden></div>
+                    <div id="downloads" class="map-note" hidden></div>
+                    <div id="map-note" class="map-note" role="status" hidden></div>
                 </div>
                 <div class="map-buttons">
+                    <button id="btn-north" class="btn map-btn icon-only" type="button" data-icon="north" aria-label="Direction of flight at the top" aria-pressed="false"></button>
                     <button id="btn-3d" class="btn map-btn" type="button" aria-label="3D view" aria-pressed="false" disabled>3D</button>
                     <button id="btn-layers" class="btn map-btn" type="button" data-icon="layers"><span>Layers</span></button>
                     <button id="btn-menu" class="btn map-btn" type="button" data-icon="menu"><span>Menu</span><i
@@ -92,6 +96,7 @@
                 <button id="btn-plan" class="btn map-btn primary" type="button" data-icon="plan" aria-controls="phase-panel"><span>Plan</span></button>
                 <button id="btn-notes" class="btn map-btn" type="button" data-icon="notes" aria-expanded="false"
                     aria-controls="notes-panel"><span>Notes</span></button>
+                <button id="btn-split" class="btn map-btn icon-only" type="button" data-icon="split" aria-label="Split view" aria-expanded="false" aria-controls="split-panel"></button>
                 <button id="btn-emergency" class="btn map-btn" type="button" data-icon="sos"><span>Emergency</span></button>
             </div>
             <div id="zoom-buttons" class="zoom-buttons" hidden>
@@ -119,6 +124,14 @@
             <ol id="phase-steps" class="phase-steps" aria-label="Stages of the flight" hidden></ol>
             <div id="phase-content" class="stack phase-content"></div>
             <div id="phase-footer" class="phase-footer" hidden></div>
+        </section>
+
+        <section id="split-panel" class="side-panel split-panel" aria-label="Split view" hidden>
+            <div class="row">
+                <div id="split-tabs" class="segmented grow" role="group" aria-label="Beside the map"></div>
+                <button id="btn-split-close" class="btn quiet icon-only" type="button" data-icon="close" aria-label="Close split view"></button>
+            </div>
+            <div id="split-content" class="stack phase-content"></div>
         </section>
 
         <section id="notes-panel" class="side-panel notes-panel" aria-label="Notes" hidden>

@@ -7,7 +7,7 @@ import { app, getAircraft, getField, updateFlight } from './context.js';
 import { formatClock, formatDuration, isNight, normalize, sunTimes, windComponents } from './nav.js';
 import { getCruise, getPointOfReturn } from './performance.js';
 import { format } from './../units.js';
-import { fetchForecast, findWeatherIssues, loadForecast } from './weather.js';
+import { fetchForecast, findWeatherIssues, loadForecast, getBriefing, getReports } from './weather.js';
 
 const HOUR = 3600000;
 const PERIOD = 12; // Hours that are compared
@@ -204,7 +204,7 @@ export function describeFoehn(difference) {
 
 export function findMinimumIssues(flight) {
     const { minimums } = options;
-    const { briefing } = flight;
+    const briefing = getBriefing(flight);
     if (!briefing) return [];
     const check = (name, { wind, gust, ceiling, visibility }) => [
         minimums.wind !== null && wind > minimums.wind && `${name}: wind ${format('speed', wind)}`,
@@ -214,11 +214,11 @@ export function findMinimumIssues(flight) {
     ];
     const ends = [['departure', flight.route[0]], ['destination', flight.route.at(-1)]].filter(([, w]) => w);
     return [
-        ...briefing.metars.filter(m => ends.some(([, w]) => w.name === m.ident)).flatMap(m => check(m.ident, { ...m, wind: m.wind?.speed, gust: m.wind?.gust })),
+        ...getReports(briefing).filter(m => ends.some(([, w]) => w.name === m.ident)).flatMap(m => check(m.ident, { ...m, wind: m.wind?.speed, gust: m.wind?.gust })),
         ...briefing.forecasts.flatMap(f => check(`Forecast ${f.name}`, { ...f, wind: f.surfaceWind.speed, gust: f.surfaceWind.gust })),
         ...ends.map(([which, waypoint]) => {
             const airfield = getField(waypoint);
-            const report = briefing.metars.find(m => m.ident === airfield?.ident);
+            const report = getReports(briefing).find(m => m.ident === airfield?.ident);
             const wind = report?.wind?.dir != null ? report.wind : briefing.places?.[which]?.surfaceWind;
             const headings = airfield?.runways.flatMap(r => r.ends).filter(e => e.heading !== null) || [];
             if (minimums.crosswind === null || wind?.dir == null || !headings.length) return null;

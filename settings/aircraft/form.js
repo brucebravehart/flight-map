@@ -37,6 +37,10 @@ const isEmptyStation = (station) => !station.name && station.arm === null && sta
  * @returns {{ root, aircraft, check, close }} aircraft is what has been entered so far. check() returns { record } to
  *   store, or { message } and marks what is wrong. Call close() at the end.
  */
+const DRAFT_KEY = 'flighttrack_aircraft_draft'; // What was entered but not saved, also after a reload
+export const readAircraftDraft = () => JSON.parse(sessionStorage.getItem(DRAFT_KEY) || 'null');
+export const clearAircraftDraft = () => sessionStorage.removeItem(DRAFT_KEY);
+
 export function createAircraftForm(original, { isShort = false } = {}) {
     const a = structuredClone(original);
     a.look ||= {};
@@ -166,10 +170,15 @@ export function createAircraftForm(original, { isShort = false } = {}) {
     };
     render();
     onUnitsChange(redraw, { signal: listener.signal });
+    const unchanged = JSON.stringify(a);
+    // After the fields have changed the record
+    const keep = () => setTimeout(() => { if (!listener.signal.aborted && JSON.stringify(a) !== unchanged) sessionStorage.setItem(DRAFT_KEY, JSON.stringify(a)); });
+    for (const name of ['change', 'click']) root.addEventListener(name, keep, { signal: listener.signal });
 
     return {
         root,
         aircraft: a,
+        isChanged: () => JSON.stringify(a) !== unchanged,
         check() {
             for (const [element, getMessage] of checks) {
                 // Rows that were removed meanwhile don't count, and unreadable numbers keep their message

@@ -8,6 +8,9 @@ const DEFAULTS = {
     night: false, // Red colors for flights in the dark
     simple: false, // Fewer and larger buttons
     clock: false, // UTC clock with a stopwatch on the map
+    trackUp: false, // The map turns in flight, with the direction of flight at the top
+    instruments: [], // Additional values in flight, see flight/instruments.js
+    rules: [], // Own rules for staying current, see flight/currency.js
     currency: 'CHF',
     backupDays: 30, // Reminder to save a backup, 0 for never
     lastBackup: null,

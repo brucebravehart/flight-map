@@ -1,6 +1,6 @@
 // METARs (VATSIM's mirror of the real reports) and the forecast of Open-Meteo. Both may be read by web apps.
 
-import { FEET, normalize } from './nav.js';
+import { distance, FEET, normalize } from './nav.js';
 import { format, formatNumber, unitOf } from './../units.js';
 
 // Pressure levels and their height in the standard atmosphere, in feet
@@ -159,10 +159,46 @@ export function findWeatherIssues({ visibility, ceiling, lowCloud, precipitation
     ].filter(Boolean);
 }
 
+const MAX_REPORT_AGE = 5400000; // ms. Airfields report every 30 or 60 minutes, at night some stop.
+
+// Already old when it was loaded. That the whole briefing gets old is an open point of its own.
+export const isOldReport = (metar, briefing) => Date.parse(briefing?.loaded) - Date.parse(metar.time) > MAX_REPORT_AGE;
+// A report describes the weather of now. For a flight later the forecast says more.
+export const isReportForLater = (metar, briefing) => Date.parse(briefing?.offBlock) - Date.parse(metar.time) > 2 * MAX_REPORT_AGE;
+export const getReports = (briefing) => (briefing?.metars || []).filter(m => !isOldReport(m, briefing) && !isReportForLater(m, briefing));
+
+const MAX_SHIFT = 3600000; // ms, the forecast has a value for each hour
+
+// Where the weather of the flight is needed: both ends, on the way and at the alternate
+export function getWeatherPlaces({ route, alternate }) {
+    const [start, end] = [route[0], route.at(-1)];
+    const middle = route.length > 2 ? route[Math.floor((route.length - 1) / 2)] : { lng: (start.lng + end.lng) / 2, lat: (start.lat + end.lat) / 2 };
+    return [start, middle, end, ...(alternate ? [alternate] : [])].map(({ lng, lat }) => ({ lng, lat }));
+}
+
+/**
+ * The weather that was loaded, but only if it is for this departure and this route
+ * @returns {object|null} flight.briefing
+ */
+export function getBriefing(flight) {
+    const briefing = flight?.briefing;
+    if (!briefing) return null;
+    if (!briefing.offBlock) return briefing;
+    if (flight.status !== 'planned') { // Once started, it is what the pilot has. But not for a new destination.
+        const isSame = distance(flight.route.at(-1), briefing.points[2]) < 2;
+        return isSame ? briefing : { ...briefing, places: { ...briefing.places, destination: null } };
+    }
+    if (!flight.route.length || Math.abs(Date.parse(flight.offBlock) - Date.parse(briefing.offBlock)) > MAX_SHIFT) return null;
+    const places = getWeatherPlaces(flight);
+    // The place on the way may move a little
+    return places.every((p, i) => briefing.points[i] && distance(p, briefing.points[i]) < (i === 1 ? 20 : 2)) ? briefing : null;
+}
+
 // Texts are made when they are shown, because the units can change
-export function describeWeatherIssues({ metars = [], forecasts = [] }) {
+export function describeWeatherIssues(briefing) {
+    const { forecasts = [] } = briefing;
     return [
-        ...metars.map(m => [m.ident, findWeatherIssues({ ...m, gust: m.wind?.gust })]),
+        ...getReports(briefing).map(m => [m.ident, findWeatherIssues({ ...m, gust: m.wind?.gust })]),
         ...forecasts.map(f => [`Forecast ${f.name}`, findWeatherIssues({ ...f, gust: f.surfaceWind.gust })])
     ].filter(([, list]) => list.length).map(([name, list]) => `${name}: ${list.join(', ')}`);
 }

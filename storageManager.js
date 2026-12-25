@@ -18,13 +18,15 @@ const RECORD_STORES = {
     field_notes: 'id', // Own notes about airfields, see flight/places.js
     papers: 'id', // Documents of pilot and aircraft, see flight/papers.js
     passengers: 'id',
+    chart_marks: 'id', // Drawings of the pilot on the PDFs, see flight/marks.js, the id is the name of the PDF
+    endorsements: 'id', // Of instructors, see flight/endorsements.js
     photos: 'id' // The id begins with the one of the flight
 };
 
 export class StorageManager {
     constructor() {
         this.dbName = 'AviationPWA_Storage';
-        this.dbVersion = 8;
+        this.dbVersion = 9;
         this.db = null;
     }
 
@@ -315,8 +317,8 @@ export class StorageManager {
      */
     async deletePDF(name) {
         return new Promise((resolve, reject) => {
-            const transaction = this.db.transaction(['pdf_charts', 'chart_configs', 'chart_images', 'chart_facts'], 'readwrite');
-            for (const store of ['pdf_charts', 'chart_images', 'chart_facts']) transaction.objectStore(store).delete(name);
+            const transaction = this.db.transaction(['pdf_charts', 'chart_configs', 'chart_images', 'chart_facts', 'chart_marks'], 'readwrite');
+            for (const store of ['pdf_charts', 'chart_images', 'chart_facts', 'chart_marks']) transaction.objectStore(store).delete(name);
             transaction.objectStore('chart_images').delete(this._getFurtherPages(name));
 
             const configStore = transaction.objectStore('chart_configs');

@@ -106,6 +106,21 @@ export function createChart({ title, series, markers = [], bands = [], lines = [
     caption.textContent = hint;
     figure.append(root, caption);
 
+    // The aircraft, moved without drawing the chart again. Hidden while it is unknown.
+    let aircraft = null;
+    figure.setPosition = (x, y) => {
+        if (!aircraft) {
+            if (x === null) return;
+            aircraft = svg('g', { class: 'aircraft' });
+            aircraft.append(svg('line', { y1: MARGIN.top, y2: height - MARGIN.bottom }), svg('circle', { r: 7 }));
+            root.append(aircraft);
+        }
+        aircraft.setAttribute('visibility', x === null ? 'hidden' : 'visible');
+        if (x === null) return;
+        aircraft.setAttribute('transform', `translate(${px(x).toFixed(1)} 0)`);
+        aircraft.lastChild.setAttribute('cy', clamp(y).toFixed(1));
+    };
+
     if (describe) {
         const cursor = svg('line', { class: 'cursor', y1: MARGIN.top, y2: height - MARGIN.bottom, visibility: 'hidden' });
         root.append(cursor);

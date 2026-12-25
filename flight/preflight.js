@@ -6,6 +6,7 @@ import { createChart } from './charts.js';
 import { app, events, getAircraft, updateFlight } from './context.js';
 import { formatDuration } from './nav.js';
 import { getGroundChecklists } from './phases.js';
+import { createFolderCard } from './folder.js';
 import { createPapersCard, createPassengersCard } from './papers.js';
 import { createReadyCard } from './prepare.js';
 import { createTasksCard } from './tasks.js';
@@ -30,7 +31,7 @@ export function renderPreflight(root, signal) {
     events.addEventListener('loads', renderLoading, { signal });
 
     root.append(
-        createTasksCard('preflight', signal), createReadyCard(signal, true), loading, createPassengersCard(signal), balance, runways, createPapersCard(),
+        createTasksCard('preflight', signal), createReadyCard(signal, true), createFolderCard(signal), loading, createPassengersCard(signal), balance, runways, createPapersCard(),
         h('div', { class: 'card' },
             h('h3', {}, 'Pilot'),
             h('p', { class: 'secondary-text' }, 'Illness, medication, stress, alcohol, fatigue, eating: is everything fine?'),
@@ -98,7 +99,7 @@ function createRunwayCard() {
             return `${r.headwind < -0.5 ? 'Tailwind' : 'Headwind'} ${speed(r.headwind)}, crosswind ${speed(r.crosswind)}`;
         };
         const choose = (changes) => updateFlight({
-            runwayEnds: { ...app.flight.runwayEnds, [which]: changes.id ?? r.id }, surface: { ...app.flight.surface, [which]: changes.surface }
+            runwayEnds: { ...app.flight.runwayEnds, [which]: changes.id ?? r.id }, surface: { ...app.flight.surface, [which]: changes.surface, [`${which}Field`]: r.field.ident }
         });
         card.append(h('div', { class: 'runway' },
             h('b', {}, `${which === 'departure' ? 'Take-off' : 'Landing'} ${r.field.ident}`),

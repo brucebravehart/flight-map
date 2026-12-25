@@ -295,12 +295,16 @@ input[type="checkbox"].switch:checked::after { transform: translateX(24px); back
   border-radius: var(--r-control);
   background: var(--raised);
   box-shadow: var(--shadow);
-  pointer-events: auto;
 }
+/* Only one with a button takes taps, the others must not cover what is below */
+.toast.with-action { pointer-events: auto; }
 
 .toast.error { border-color: var(--danger); }
 .toast > span { flex: 1; padding: 4px 8px 4px 0; }
 .toast .btn { color: var(--accent); }
+
+.btn.busy { opacity: 0.55; }
+.return-bar { width: 100%; margin-bottom: 16px; }
 
 dialog.confirm {
   width: calc(100% - 32px);

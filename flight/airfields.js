@@ -12,6 +12,55 @@ const TOTAL_SIZE = Object.values(SIZES).reduce((a, b) => a + b);
 const MAX_VARIATION_AGE = 7; // Years
 const TYPES = { large_airport: 3, medium_airport: 2, small_airport: 1, heliport: 0, seaplane_base: 0 };
 
+// Cities whose name in the airfield data is different from the one people use
+const OTHER_NAMES = {
+    'sitten': 'sion',
+    'lüttich': 'liège', 'liegi': 'liège', 'luik': 'liège',
+    'laibach': 'ljubljana', 'lubiana': 'ljubljana',
+    'münchen': 'munich', 'monaco di baviera': 'munich',
+    'wien': 'vienna',
+    'venedig': 'venice', 'venise': 'venice',
+    'mailand': 'milan', 'milano': 'milan',
+    'nizza': 'nice',
+    'strassburg': 'strasbourg', 'straßburg': 'strasbourg', 'strasburgo': 'strasbourg',
+    'genf': 'genève', 'geneva': 'genève', 'ginevra': 'genève',
+    'zurich': 'zürich', 'zurigo': 'zürich', 'zuerich': 'zürich',
+    'berne': 'bern', 'berna': 'bern',
+    'basle': 'basel', 'bâle': 'basel', 'basilea': 'basel',
+    'losanna': 'lausanne',
+    'neuenburg': 'neuchâtel',
+    'florenz': 'florence',
+    'rom': 'rome', 'roma': 'rome',
+    'prag': 'prague', 'praga': 'prague',
+    'lione': 'lyon',
+    'köln': 'cologne', 'colonia': 'cologne',
+    'nürnberg': 'nuremberg', 'norimberga': 'nuremberg',
+    'hanover': 'hannover', 'hanovre': 'hannover',
+    'kopenhagen': 'copenhagen', 'copenhague': 'copenhagen',
+    'gothenburg': 'göteborg',
+    'warschau': 'warsaw', 'varsovie': 'warsaw', 'varsavia': 'warsaw',
+    'brüssel': 'brussels', 'bruxelles': 'brussels', 'brussel': 'brussels',
+    'antwerpen': 'antwerp', 'anvers': 'antwerp',
+    'den haag': 'the hague', 'la haye': 'the hague',
+    'torino': 'turin',
+    'genua': 'genoa', 'genova': 'genoa', 'gênes': 'genoa',
+    'neapel': 'naples', 'napoli': 'naples',
+    'lissabon': 'lisbon', 'lisbonne': 'lisbon', 'lisbona': 'lisbon', 'lisboa': 'lisbon',
+    'athen': 'athens', 'athènes': 'athens', 'atene': 'athens',
+    'bozen': 'bolzano',
+    'trient': 'trento',
+    'padua': 'padova',
+    'marsiglia': 'marseille',
+    'parigi': 'paris',
+    'londres': 'london', 'londra': 'london',
+    'berlino': 'berlin',
+    'moskau': 'moscow', 'moscou': 'moscow', 'mosca': 'moscow',
+    'bukarest': 'bucharest', 'bucarest': 'bucharest',
+    'belgrad': 'belgrade', 'belgrado': 'belgrade',
+    'krakau': 'kraków', 'krakow': 'kraków', 'cracovie': 'kraków',
+    'mailand-malpensa': 'malpensa'
+};
+
 export class AirfieldDirectory {
     constructor() {
         this.all = [];
@@ -45,6 +94,9 @@ export class AirfieldDirectory {
         this.records = downloaded;
         const records = downloaded.length ? applyOfficial(downloaded, this.facts) : [];
         this.all = records;
+        // Some names in the community data are notes or parts of numbers. The kind of the frequency says more.
+        for (const { frequencies = [] } of records) for (const f of frequencies) if (/[\d()[\]]/.test(f.name || '')) f.name = '';
+        for (const { frequencies = [] } of records) for (const f of frequencies) if (/[()[\]]|new freq/i.test(f.type || '')) f.type = '';
         this.landable = records.filter(r => r.kind === 'airfield' && !r.isHeliport && !/mountain landing/i.test(r.name));
         this.byIdent = new Map(records.filter(r => r.kind === 'airfield').map(r => [r.ident, r]));
         // { tora, lda } in m. 0 means that a runway can't be used in this direction.
@@ -147,19 +199,31 @@ export class AirfieldDirectory {
         this._use(list);
     }
 
-    search(text, limit = 6) {
+    /**
+     * Complete names first, then airfields for aeroplanes, big and close ones
+     * @param {object} near - { lng, lat }, optional
+     */
+    search(text, limit = 6, near = null) {
         const query = text.trim().toLowerCase();
         if (query.length < 2) return [];
-        const rank = (r) => {
+        const ranks = [this._createRank(query, near), Object.hasOwn(OTHER_NAMES, query) && this._createRank(OTHER_NAMES[query], near)].filter(Boolean);
+        return this.all.map(r => [Math.min(...ranks.map(rank => rank(r))), r]).filter(([score]) => score < Infinity)
+            .sort((a, b) => a[0] - b[0] || a[1].ident.localeCompare(b[1].ident)).slice(0, limit).map(([, r]) => r);
+    }
+
+    _createRank(query, near) {
+        const [firstWord] = query.split(/[^\p{L}\d]+/u);
+        const hasWord = (name) => Boolean(name?.toLowerCase().includes(firstWord)) && ` ${name.toLowerCase().replace(/[^\p{L}\d]+/gu, ' ')} `.includes(` ${query.replace(/[^\p{L}\d]+/gu, ' ')} `);
+        const order = (r) => (r.isHeliport ? 10 : 0) - (r.size ?? 0) / 10 + (near ? Math.min(distance(near, r), 1000) / 2500 : 0);
+        return (r) => {
             const ident = r.ident.toLowerCase();
             if (ident === query) return 0;
-            if (r.name.toLowerCase().startsWith(query) || r.city?.toLowerCase().startsWith(query)) return 2 - (r.size ?? 0) / 10;
-            if (ident.startsWith(query)) return 3 - (r.size ?? 0) / 10;
-            if (r.name.toLowerCase().includes(query)) return 4 - (r.size ?? 0) / 10;
-            return null;
+            if (hasWord(r.name) || hasWord(r.city)) return 2 + order(r);
+            if (r.name.toLowerCase().startsWith(query) || r.city?.toLowerCase().startsWith(query)) return 4 + order(r);
+            if (ident.startsWith(query)) return 6 + order(r);
+            if (r.name.toLowerCase().includes(query)) return 8 + order(r);
+            return Infinity;
         };
-        return this.all.map(r => [rank(r), r]).filter(([score]) => score !== null)
-            .sort((a, b) => a[0] - b[0] || a[1].ident.localeCompare(b[1].ident)).slice(0, limit).map(([, r]) => r);
     }
 
     // Airfields for aeroplanes, closest first

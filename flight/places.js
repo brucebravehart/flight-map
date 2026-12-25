@@ -1,9 +1,10 @@
 // What belongs to a place: own notes about airfields, own points, the circuit, webcams, reporting points, search for towns
 
+import { getBriefing, getReports } from './weather.js';
 import { button, confirmDialog, field, h, selectField, toast } from './../ui.js';
 import { options } from './../options.js';
 import { liftCircuit, selectCircuit } from './circuits.js';
-import { app, emit, events, getAircraft, getField } from './context.js';
+import { app, emit, events, getAircraft, getField, updateFlight } from './context.js';
 import { loadPointNames } from './neighbours.js';
 import { distance, formatDirection, samplePath } from './nav.js';
 import { chooseRunway } from './performance.js';
@@ -55,6 +56,15 @@ export async function loadOwnPoints() {
 
 export const ownToWaypoint = ({ name, remark, lng, lat }) => ({ name, lng, lat, ...(remark && { remark }) });
 
+// A changed place has its new name in the open flight too
+async function renameInRoute(before, { name, remark }) {
+    const { flight } = app;
+    const isSame = (w) => w && !w.fieldId && w.name === before.name && distance(w, before) < 0.01;
+    if (!before.id || flight?.status === 'done' || !flight?.route.some(isSame)) return;
+    const change = (w) => (isSame(w) ? { ...w, name, remark } : w);
+    await updateFlight({ route: flight.route.map(change), reminders: (flight.reminders || []).map(r => ({ ...r, place: change(r.place) })) }, flight);
+}
+
 /**
  * Saves a place, or changes a saved one
  * @param {object} place - { lng, lat } and what is already known
@@ -75,7 +85,10 @@ export function openOwnPoint(place) {
     };
     const save = () => {
         if (!point.name) error.textContent = 'Enter a name.';
-        else run(() => app.storage.put('own_points', { id: point.id, name: point.name, remark: point.remark, lng: point.lng, lat: point.lat }), 'Place saved');
+        else run(() => app.storage.put('own_points', { id: point.id, name: point.name, remark: point.remark, lng: point.lng, lat: point.lat }).then(() => {
+            if (!app.map.extras.own) app.map.setExtra('own', true); // Otherwise it seems to be lost
+            return renameInRoute(place, point);
+        }), 'Place saved');
     };
     const remove = async () => {
         if (await confirmDialog({ title: 'Delete this place?', text: point.name, confirm: 'Delete', danger: true })) run(() => app.storage.remove('own_points', point.id), 'Place deleted');
@@ -160,10 +173,11 @@ export function getLiftedCircuit({ airfield, circuit }) {
 }
 
 export function findWind(flight, airfield) {
-    const report = flight?.briefing?.metars?.find(m => m.ident === airfield.ident);
+    const briefing = getBriefing(flight);
+    const report = getReports(briefing).find(m => m.ident === airfield.ident);
     if (report?.wind?.dir != null) return report.wind;
     const which = flight?.route.at(-1)?.name === airfield.ident ? 'destination' : flight?.route[0]?.name === airfield.ident ? 'departure' : null;
-    return flight?.briefing?.places?.[which]?.surfaceWind || null;
+    return briefing?.places?.[which]?.surfaceWind || null;
 }
 
 export function describeCircuit({ chart, lines, altitude }) {

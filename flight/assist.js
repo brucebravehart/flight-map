@@ -1,5 +1,6 @@
 // Help in flight: the emergency page, prepared radio calls, warnings on the runway
 
+import { getClimbRate } from './instruments.js';
 import { button, h } from './../ui.js';
 import { describeSurface, getAvailable, longestRunway } from './airfields.js';
 import { computeRunway } from './calculations.js';
@@ -136,11 +137,14 @@ export function checkRunway({ fix, track }, { isAirborne, height }, flight = app
         if (parallel.length > 1 && final.along < -600) return null;
         const end = getField(getEnd(flight));
         const isOther = end && end.ident !== airfield.ident;
+        // After take-off the runways behind and beside also look like a landing. Only a descent makes it one.
+        const start = getField(flight.route[0]);
+        if (['taxi', 'departure'].includes(flight.phase) && start?.ident === airfield.ident && !(getClimbRate() < -200)) return null;
         const isTooShort = (o) => { const r = computeRunway('destination', flight, o); return Boolean(r?.needed) && r.needed > r.available.length; };
         const isShort = !isOther && parallel.every(isTooShort);
         const landable = getAvailable(final.end, final.runway, false).length;
         return once(`final-${airfield.ident}-${final.end.ident}`, {
-            text: `${isOther ? `${airfield.city || airfield.name}, not your destination. ` : ''}${parallel.length > 1 ? `Runway ${parallel.map(o => o.end.ident).join(' or ')}` : `Runway ${final.end.ident}, ${format('length', landable)}`}${isShort ? '. Shorter than needed' : ''}`,
+            text: `${isOther ? `${airfield.city || airfield.name}, not your destination. ` : ''}${parallel.length > 1 ? `Runway ${[...new Set(parallel.map(o => o.end.ident))].join(' or ')}` : `Runway ${final.end.ident}, ${format('length', landable)}`}${isShort ? '. Shorter than needed' : ''}`,
             isSerious: isOther || isShort
         });
     }

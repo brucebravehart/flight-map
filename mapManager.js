@@ -1,15 +1,16 @@
 import { CIRCUIT_VERSION, placeCircuits, readCircuits } from './chartCircuits.js';
 import { getChartCorners } from './chartGeometry.js';
-import { samplePath } from './flight/nav.js';
+import { samplePath, turn } from './flight/nav.js';
 import { fillTemplate, getOfficialUrl, getSwissMapUrl, OFFICIAL_CHARTS, SWISS_MAPS } from './flight/tiles.js';
 import { addShade } from './flight/shade.js';
 import { drawPage, loadPdfJs } from './pdf.js';
-import { placementTitle } from './ui.js';
+import { nextPaint, placementTitle } from './ui.js';
 
 const CAMERA_KEY = 'flighttrack_camera';
 const LAYERS_KEY = 'flighttrack_layers';
 const FOLLOW_ZOOM = { usual: 11, min: 6, max: 17, step: 0.5 };
 const FOLLOW_DRIFT = 30; // px the aircraft may be away from the center before the map moves along
+const TRACK_STEP = 12; // Degrees the direction may change before the map turns
 const CHART_AREA = { west: 6.55, south: 45.7, east: 10.55, north: 47.85 }; // Here the ICAO chart has no gaps
 const ICON_SIZE = 48;
 const ACCURACY_ID = 'aircraft-accuracy';
@@ -47,7 +48,7 @@ function save(key, value) {
 
 export class MapManager {
     /**
-     * @param {object} events - onFollowChange(following), onChartsChange(), onChartError(title), onMapStatus('ready'|'failed'),
+     * @param {object} events - onFollowChange(following), onChartsChange(), onChartError(title), onMapStatus('ready'|'failed'), onTurn(bearing), onBaseMissing(isMissing),
      *   onMapClick(position, airfieldId|null, { pointId, webcamId, ownId })
      */
     constructor(containerId, storage, events) {
@@ -77,11 +78,14 @@ export class MapManager {
             fadeDuration: 0,
             pixelRatio: Math.min(window.devicePixelRatio, 2),
             clickTolerance: 10, // A finger in turbulence moves a little while it taps
+            trackResize: false, // See resize()
             attributionControl: false, // The credits are in the settings
-            // Always north up. There is no compass to notice or undo an accidental turn. Only the 3D view turns.
+            // Fingers don't turn it. Only the 3D view turns, and the flat map in flight if the pilot has chosen that.
             dragRotate: false,
             touchPitch: false
         });
+        // A panel shows first and the map follows. Its new size needs so long that the tap would seem to be lost.
+        new ResizeObserver(() => nextPaint().then(() => this.resize())).observe(this.map.getContainer());
         this.map.touchZoomRotate.disableRotation();
         this.map.keyboard.disableRotation();
         this._zoomAroundAircraft();
@@ -91,6 +95,7 @@ export class MapManager {
             events.onMapStatus('ready');
             this.isReady = true;
             addShade(this.map); // Belongs to the base map, so it disappears with it
+            this.baseSources = Object.entries(this.map.getStyle().sources).filter(([, s]) => s.type === 'vector').map(([name]) => name);
             this.baseLayers = this.map.getStyle().layers.filter(l => l.layout?.visibility !== 'none').map(l => l.id);
             this._addFlightLayers();
             this._addAccuracyLayer();
@@ -106,7 +111,7 @@ export class MapManager {
             this._updateBase();
         });
         // The base map may only disappear once the chart is complete, and has to be back before a gap shows
-        this.map.on('idle', () => this._updateBase());
+        this.map.on('idle', () => { this._updateBase(); this._checkBase(); });
         this.map.on('move', () => { if (this.isBaseHidden && !this._isBaseCovered()) this._updateBase(); });
         this.map.on('click', ({ point: { x, y }, lngLat, originalEvent }) => {
             const r = originalEvent.pointerType === 'pen' ? 12 : 22; // A pen is more precise than a finger
@@ -117,11 +122,15 @@ export class MapManager {
                 return Math.hypot(p.x - x, p.y - y);
             };
             const field = found.sort((a, b) => offset(a) - offset(b))[0];
+            // The points of the flight are drawn above everything else
+            const waypoint = this.map.getLayer('waypoints') && this.map.queryRenderedFeatures([[x - r, y - r], [x + r, y + r]], { layers: ['waypoints'] })
+                .filter(f => f.properties.index !== undefined).sort((a, b) => offset(a) - offset(b))[0];
             const find = (name) => (this.extras[name] && this.map.getLayer(name)
                 ? this.map.queryRenderedFeatures([[x - r, y - r], [x + r, y + r]], { layers: [name] }).sort((a, b) => offset(a) - offset(b))[0]?.properties.id : undefined);
-            events.onMapClick({ lng: lngLat.lng, lat: lngLat.lat }, field?.properties.id ?? null, field ? {} : { pointId: find('points'), webcamId: find('webcams'), ownId: find('own') });
+            events.onMapClick({ lng: lngLat.lng, lat: lngLat.lat }, field?.properties.id ?? null, field ? {} : { routeIndex: waypoint?.properties.index, pointId: find('points'), webcamId: find('webcams'), ownId: find('own') });
         });
         this._setupRouteDrag(events);
+        this.map.on('rotate', () => events.onTurn?.(this.map.getBearing()));
         this.map.on('dragstart', ({ originalEvent }) => {
             // Zooming with two fingers keeps following
             if (originalEvent && !(originalEvent.touches?.length > 1)) this._setFollowing(false);
@@ -162,6 +171,26 @@ export class MapManager {
         if (isHidden === Boolean(this.isBaseHidden)) return;
         this.isBaseHidden = isHidden;
         this.baseLayers.forEach(id => this.map.setLayoutProperty(id, 'visibility', isHidden ? 'none' : 'visible'));
+    }
+
+    // Without a connection and without a stored map, only the relief is there. That must not look like a map without towns.
+    _checkBase() {
+        const tiles = (this.baseSources || []).flatMap(name => Object.values(this.map.style.sourceCaches[name]?._tiles || {}));
+        const isMissing = !this.isBaseHidden && tiles.length > 0 && tiles.filter(t => t.state === 'errored').length >= tiles.length / 2;
+        if (isMissing === Boolean(this.isBaseMissing)) return;
+        this.isBaseMissing = isMissing;
+        this.events.onBaseMissing?.(isMissing);
+    }
+
+    // Nothing to do if the size is still the same
+    resize() {
+        const { clientWidth, clientHeight } = this.map.getContainer();
+        const size = `${clientWidth}/${clientHeight}`;
+        if (!clientWidth || size === this.size) return;
+        this.size = size;
+        this.map.resize();
+        if (this.following && !this.is3d) this.hasCentered = false;
+        this._follow();
     }
 
     // --- Own position ---
@@ -233,20 +262,65 @@ export class MapManager {
         this._follow();
     }
 
+    /**
+     * The direction of flight at the top. The map turns in steps and not with every position, that would need too much power.
+     */
+    setTrackUp(isOn) {
+        if (this.trackUp === isOn) return;
+        this.trackUp = isOn;
+        if (this.is3d) return;
+        if (!isOn) this.map.jumpTo({ bearing: 0 });
+        if (!this.following || !this.aircraft) return;
+        this.hasCentered = false;
+        this._follow();
+    }
+
+    // Where the aircraft belongs on the screen, from the center. With the direction of flight at the top it sees further ahead.
+    // On a small screen it goes below the messages, and stays there while they come and go.
+    _getPlace() {
+        const wanted = this.trackUp ? this.map.getContainer().clientHeight * 0.18 : 0;
+        if (!this.hasDisplays) return [0, wanted];
+        const { clientWidth, clientHeight } = this.map.getContainer();
+        if (!this.hasCentered) this.freePlace = 0;
+        const info = document.querySelector('.flight-info').getBoundingClientRect();
+        const buttons = document.querySelector('.map-buttons').getBoundingClientRect();
+        const isInWay = info.right > clientWidth / 2 - 40;
+        // A phone held sideways has its free space beside the messages
+        if (clientHeight < 500 && clientWidth - info.right > 70) return [(info.right - Math.max(0, info.left)) / 2, 0];
+        const top = Math.max(isInWay ? info.bottom : 0, buttons.left < clientWidth / 2 + 40 ? buttons.bottom : 0) + 40;
+        const bottom = document.querySelector('.map-actions').getBoundingClientRect().top - 40;
+        this.freePlace = Math.max(this.freePlace || 0, Math.min(top, bottom) - clientHeight / 2);
+        return [0, Math.max(wanted, this.freePlace)];
+    }
+
+    _getBearing() {
+        const { track, speed } = this.aircraft;
+        const bearing = this.map.getBearing();
+        if (!this.trackUp) return 0;
+        if (track === null || !(speed > 5)) return bearing; // Slower, the track is only noise
+        return Math.abs(turn(bearing, track)) < TRACK_STEP ? bearing : track;
+    }
+
     _follow() {
         if (!this.following || !this.aircraft || this.is3d) return;
         const center = [this.aircraft.lng, this.aircraft.lat];
+        const bearing = this._getBearing();
+        const [placeX, placeY] = this._getPlace();
         if (!this.hasCentered) {
-            this.map.jumpTo({ center, zoom: this.followZoom });
+            this.map.jumpTo({ center, bearing, zoom: this.followZoom });
+            if (placeX || placeY) this.map.jumpTo({ center: this.map.unproject([this.map.getContainer().clientWidth / 2 - placeX, this.map.getContainer().clientHeight / 2 - placeY]) });
             this.hasCentered = true;
         } else if (!this.map.isZooming()) {
             // The aircraft moves on a resting map, which only has to be drawn again when the aircraft gets away
             // from the center. It then starts behind the center, so the next step is as far away as possible.
-            const { x, y } = this.map.project(center);
+            const isTurned = Math.abs(turn(this.map.getBearing(), bearing)) > 0.01;
+            if (isTurned) this.map.jumpTo({ bearing });
+            const point = this.map.project(center);
+            const [x, y] = [point.x - placeX, point.y - placeY];
             const { clientWidth, clientHeight } = this.map.getContainer();
-            if (Math.hypot(x - clientWidth / 2, y - clientHeight / 2) < FOLLOW_DRIFT * 1.2) return;
+            if (!isTurned && Math.hypot(x - clientWidth / 2, y - clientHeight / 2) < FOLLOW_DRIFT * 1.2) return;
             const { track, speed } = this.aircraft;
-            const angle = ((track ?? 0) * Math.PI) / 180;
+            const angle = (((track ?? 0) - bearing) * Math.PI) / 180;
             const ahead = track !== null && speed > 10 ? FOLLOW_DRIFT : 0;
             this.map.jumpTo({ center: this.map.unproject([x + Math.sin(angle) * ahead, y - Math.cos(angle) * ahead]) });
         }
@@ -403,7 +477,7 @@ export class MapManager {
             map.addLayer({
                 id: name, type: 'symbol', source: name, paint: { ...halo, 'text-color': name === 'stations' ? '#5a2a8c' : '#0b1015' },
                 layout: {
-                    ...label, 'icon-image': 'wind-arrow', 'icon-rotate': ['get', 'to'], 'icon-rotation-alignment': 'map', 'icon-allow-overlap': name !== 'stations', 'text-optional': name !== 'stations',
+                    ...label, 'icon-image': ['case', ['==', ['get', 'isNumber'], true], '', 'wind-arrow'], 'icon-rotate': ['coalesce', ['get', 'to'], 0], 'icon-rotation-alignment': 'map', 'icon-allow-overlap': name !== 'stations', 'text-optional': name !== 'stations',
                     'text-field': ['step', ['zoom'], ['get', 'label'], 10, ['concat', ['get', 'label'], ['get', 'details']]], 'text-anchor': 'top', 'text-offset': [0, 1.2]
                 }
             });
@@ -485,6 +559,12 @@ export class MapManager {
     setForecastWind(list) {
         if (!list.length && !this.data['forecast-wind']?.features.length) return;
         this._setData('forecast-wind', list.map(p => toPoint(p, { to: p.to, label: p.label, details: '' })));
+    }
+
+    // [{ lng, lat, label }]
+    setForecastNumbers(list) {
+        if (!list.length && !this.data['forecast-wind']?.features.length) return;
+        this._setData('forecast-wind', list.map(p => toPoint(p, { label: p.label, details: '', isNumber: true })));
     }
 
     // The same with "details" for a closer look

@@ -12,7 +12,7 @@ const MIN_SIZE = [3, 2]; // Degrees of longitude and latitude, a finer grid than
 const PICTURE = [108, 84]; // Pixels, the map makes it smooth
 const HOURS = 48;
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-const KINDS = [['cloud', 'Clouds'], ['rain', 'Rain'], ['wind', 'Wind'], ['storm', 'Thunderstorms']];
+const KINDS = [['cloud', 'Clouds'], ['rain', 'Rain'], ['wind', 'Wind'], ['storm', 'Storms'], ['zero', '0 °C']];
 // Height of the wind, with the pressure level of the model and its height in ft. Null: 10 m above ground
 const WIND_HEIGHTS = [['10m', null], ['850hPa', 4781], ['700hPa', 9882]];
 // Energy for thunderstorms, CAPE in J/kg
@@ -20,6 +20,8 @@ const STORM = [[200, [250, 214, 140]], [500, [240, 160, 60]], [1000, [214, 90, 3
 // One hue from light to dark, [mm/h, color]
 const RAIN = [[0.1, [158, 197, 244]], [1, [85, 152, 231]], [3, [37, 103, 190]], [8, [13, 54, 107]]];
 const CLOUD = [70, 82, 94];
+// Height of 0 °C in ft. Dark is low: there the icing begins early.
+const ZERO = [[0, [20, 52, 110]], [3000, [37, 103, 190]], [6000, [85, 152, 231]], [9000, [158, 197, 244]], [12000, [214, 230, 250]]];
 
 let box = null;
 let data = null; // { grid, times, cloud, rain, speed, direction, gust } with values[point][hour]
@@ -66,8 +68,8 @@ export function interpolate(values, { columns, rows }, x, y) {
 function getColor(value) {
     if (value === null) return [0, 0, 0, 0];
     if (kind === 'cloud') return [...CLOUD, Math.min(1, value / 100) * 190];
-    const steps = kind === 'storm' ? STORM : RAIN;
-    if (value < steps[0][0]) return [0, 0, 0, 0];
+    const steps = { storm: STORM, zero: ZERO }[kind] || RAIN;
+    if (value < steps[0][0]) return kind === 'zero' ? [...ZERO[0][1], 190] : [0, 0, 0, 0];
     const upper = steps.findIndex(([limit]) => limit > value);
     if (upper === -1) return [...steps.at(-1)[1], 220];
     const [[low, a], [high, b]] = [steps[upper - 1], steps[upper]];
@@ -85,7 +87,7 @@ async function load() {
     try {
         const params = new URLSearchParams({
             latitude: grid.points.map(p => p.lat.toFixed(2)).join(), longitude: grid.points.map(p => p.lng.toFixed(2)).join(),
-            hourly: 'cloud_cover,precipitation,wind_speed_10m,wind_direction_10m,wind_gusts_10m,cape,wind_speed_850hPa,wind_direction_850hPa,wind_speed_700hPa,wind_direction_700hPa', forecast_hours: HOURS, wind_speed_unit: 'kn', timezone: 'UTC'
+            hourly: 'cloud_cover,precipitation,wind_speed_10m,wind_direction_10m,wind_gusts_10m,cape,freezing_level_height,wind_speed_850hPa,wind_direction_850hPa,wind_speed_700hPa,wind_direction_700hPa', forecast_hours: HOURS, wind_speed_unit: 'kn', timezone: 'UTC'
         });
         const response = await fetch(`https://api.open-meteo.com/v1/forecast?${params}`, { signal: AbortSignal.timeout?.(20000) });
         if (!response.ok) throw new Error(`Open-Meteo: ${response.status}`);
@@ -94,7 +96,7 @@ async function load() {
         const read = (name) => places.map(p => p.hourly[name]);
         data = {
             grid, times: places[0].hourly.time.map(t => Date.parse(`${t}Z`)), cloud: read('cloud_cover'), rain: read('precipitation'),
-            storm: read('cape'), gust: read('wind_gusts_10m'), ground: places.map(p => p.elevation / 0.3048),
+            storm: read('cape'), zero: read('freezing_level_height').map(values => values.map(v => (v === null ? null : v / 0.3048))), gust: read('wind_gusts_10m'), ground: places.map(p => p.elevation / 0.3048),
             ...Object.fromEntries(WIND_HEIGHTS.flatMap(([id]) => [[`speed-${id}`, read(`wind_speed_${id}`)], [`direction-${id}`, read(`wind_direction_${id}`)]]))
         };
         hour = Math.min(hour, data.times.length - 1);
@@ -120,7 +122,9 @@ const draw = perFrame(() => {
         }])));
         return;
     }
-    app.map.setForecastWind([]);
+    // The numbers count here, the colors only show where it changes. Every second point is enough on a small screen.
+    const zero = kind === 'zero' ? at('zero') : [];
+    app.map.setForecastNumbers(grid.points.flatMap((p, i) => (zero[i] == null || (Math.floor(i / grid.columns) + i % grid.columns) % 2 ? [] : [{ ...p, label: formatNumber('altitude', zero[i], { step: 100 }) }])));
     const [width, height] = PICTURE;
     const canvas = h('canvas', { width, height });
     const context = canvas.getContext('2d');
@@ -144,6 +148,7 @@ function createLegend() {
     if (kind === 'wind' && windHeight !== '10m') return [h('span', {}, `In ${unitOf('speed')}, no gusts. The arrow points where it blows to. Empty where the ground is higher.`)];
     if (kind === 'storm') return STORM.map(([limit, color], i) => swatch(color, i ? `${limit}` : `from ${limit}`)).concat(h('span', {}, 'J/kg (CAPE): energy for thunderstorms. They also need something to set them off.'));
     if (kind === 'wind') return [h('span', {}, `10 m above ground in ${unitOf('speed')}, with gusts. The arrow points where it blows to.`)];
+    if (kind === 'zero') return ZERO.map(([limit, color], i) => swatch(color, i ? formatNumber('altitude', limit) : `${unitOf('altitude')} 0`)).concat(h('span', {}, 'Height of 0 °C above sea level. In clouds above it, ice can form on the aircraft.'));
     if (kind === 'cloud') return [h('span', {}, h('i', { class: 'cloud-scale' }), 'Cloud cover 0 to 100%, all heights')];
     return RAIN.map(([limit, color], i) => swatch(color, i ? `${limit}` : `from ${limit}`)).concat(h('span', {}, 'mm per hour'));
 }

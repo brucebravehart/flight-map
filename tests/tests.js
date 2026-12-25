@@ -16,7 +16,7 @@ import { placementTitle } from './../ui.js';
 import { applyOfficial, describeSources, getInformationAlong, getInformationAt, informationToGeoJson, loadOfficial } from './../flight/official.js';
 import { checkRunway } from './../flight/assist.js';
 import { findCrossings, findSections, parseLimit, parseOpenAir } from './../flight/airspaces.js';
-import { computeBalance, computePlan, computeRunway, findMaintenance, findOpenPoints } from './../flight/calculations.js';
+import { computeBalance, computePlan, computeRunway, findMaintenance, findOpenPoints, getAltitudeProfile, getProfileKey, setCheck } from './../flight/calculations.js';
 import { app, copyAsNew, createFlight } from './../flight/context.js';
 import { getPace } from './../flight/view3d.js';
 import { fitScaledChart, toSwissGrid } from './../chartGeometry.js';
@@ -37,9 +37,19 @@ import { chooseRunway, getClimb, getCruise, getGlideRing, getLimits, getPlannedA
 import { detectPhase } from './../flight/phases.js';
 import { toForeFlight, toKml, parseRouteFile, parseRouteLink, simplify, toFpl, toGpx, toRouteLink } from './../flight/routes.js';
 import { checkRevalidation, computeCost, parseDate, parseLogbook, parseMinutes } from './../flight/statistics.js';
-import { parseMetar, parseTafs, splitTaf } from './../flight/weather.js';
+import { describeWeatherIssues, getBriefing, getReports, getWeatherPlaces, parseMetar, parseTafs, splitTaf } from './../flight/weather.js';
 import { options } from './../options.js';
 import { imageToPdf } from './../pdf.js';
+import { rateRoute } from './../flight/compare.js';
+import { appliesTo, checkRule, describeRule, findBrokenRules } from './../flight/currency.js';
+import { isSignatureValid, signEntry } from './../flight/endorsements.js';
+import { findChart, getFolder } from './../flight/folder.js';
+import { getFreshness } from './../flight/freshness.js';
+import { isNearStroke } from './../flight/ink.js';
+import { findOnRoute, isQuiet } from './../flight/fly.js';
+import { clearHeights, getClimbRate, getOffRoute } from './../flight/instruments.js';
+import { getCycleEnd } from './../flight/neighbours.js';
+import { findDueReminders, isReachable, moveReminders } from './../flight/reminders.js';
 import { findValues } from './../settings/aircraft/scan.js';
 import { AREA_CHARTS, estimateArea, SWITZERLAND } from './../flight/areas.js';
 import { getTileKey } from './../flight/tiles.js';
@@ -59,6 +69,112 @@ const ok = (value, what) => { if (!value) throw new Error(what); };
 
 const ZURICH = { name: 'LSZH', lng: 8.548, lat: 47.458 };
 const BERN = { name: 'LSZB', lng: 7.499, lat: 46.912 };
+
+// --- Reminders, instruments, rules ---
+
+test('reminders at a time and at a place', () => {
+    const route = [{ name: 'A', lng: 8, lat: 47 }, { name: 'W', lng: 8, lat: 47.25 }, { name: 'X', lng: 8, lat: 47.5 }, { name: 'A', lng: 8, lat: 47 }];
+    const flight = { route, offBlock: '2026-06-01T23:30:00.000Z', times: { takeoff: '2026-06-01T23:40:00.000Z' } };
+    const due = (reminder, now, way) => findDueReminders({ ...flight, reminders: [reminder] }, Date.parse(now), way).length;
+    const time = { kind: 'time', time: '00:10' };
+    equal([due(time, '2026-06-01T23:50:00Z'), due(time, '2026-06-02T00:10:00Z'), due(time, '2026-06-02T01:20:00Z')], [0, 1, 0], 'after midnight, and too late');
+    const takeoff = { kind: 'takeoff', minutes: 20 };
+    equal([due(takeoff, '2026-06-01T23:59:00Z'), due(takeoff, '2026-06-02T00:00:00Z')], [0, 1], 'after take-off');
+    equal(findDueReminders({ ...flight, times: {}, reminders: [takeoff] }, Date.parse('2026-06-02T05:00:00Z')).length, 0, 'on the ground');
+    const at = (lat, index) => ({ position: { lng: 8, lat }, left: distance({ lng: 8, lat }, route[index]), index, to: route[index] });
+    const now = '2026-06-02T00:00:00Z';
+    const before = { kind: 'before', nm: 5, place: route[1] };
+    equal([due(before, now, at(47.1, 1)), due(before, now, at(47.17, 1)), due(before, now, null)], [0, 1, 0], '5 NM before W');
+    // 20 NM before X begins before W
+    const far = { kind: 'before', nm: 20, place: route[2] };
+    equal([due(far, now, at(47.1, 1)), due(far, now, at(47.2, 1))], [0, 1], 'behind the next waypoint');
+    const home = { kind: 'before', nm: 5, place: route[3] };
+    equal([due(home, now, at(47.01, 1)), due(home, now, at(47.05, 3))], [0, 1], 'a round trip only at its end');
+    const after = { kind: 'after', nm: 3, place: route[1] };
+    equal([due(after, now, at(47.2, 1)), due(after, now, at(47.26, 2)), due(after, now, at(47.31, 2))], [0, 0, 1], '3 NM after W');
+    equal(due({ ...before, done: true }, now, at(47.2, 1)), 0, 'done');
+});
+
+test('vertical speed and distance off the route', () => {
+    near(getClimbRate([0, 3, 6, 9, 12].map(s => [s * 1000, 3000 + s * 10])), 600, 0.1, '10 ft per second');
+    equal(getClimbRate([[0, 3000], [2000, 3020], [4000, 3040]]), null, 'too short');
+    const [from, to] = [{ lng: 8, lat: 47 }, { lng: 8, lat: 48 }];
+    near(getOffRoute({ lng: 8.0244, lat: 47.5 }, from, to), 1, 0.02, 'to the right');
+    near(getOffRoute({ lng: 7.9756, lat: 47.5 }, from, to), -1, 0.02, 'to the left');
+    equal(getOffRoute(from, from, from), null, 'around one place');
+});
+
+test('own rules for staying current', () => {
+    const entry = (date, change) => ({ date, minutes: 60, landingsDay: 1, landingsNight: 0, type: 'PA28', registration: 'HB-PAB', ...change });
+    const entries = [entry('2026-05-01'), entry('2026-05-20'), entry('2026-06-01', { landingsDay: 2 }), entry('2026-06-02', { type: 'C172', registration: 'HB-CAA', landingsDay: 9 }), entry('2027-01-01')];
+    const rule = { name: 'Club', what: 'landings', count: 3, days: 60, type: 'pa-28' };
+    const now = Date.parse('2026-06-10');
+    // The third landing backwards is the one of 20 May
+    equal(checkRule(rule, entries, now), { value: 4, isOk: true, lastDay: '2026-07-18' }, 'landings');
+    equal(checkRule(rule, entries, Date.parse('2026-07-18')).isOk, true, 'on the last day');
+    equal(checkRule(rule, entries, Date.parse('2026-07-19')).isOk, false, 'a day later');
+    equal(checkRule({ ...rule, what: 'minutes', count: 600 }, entries, now), { value: 180, isOk: false, lastDay: null }, 'flight time');
+    equal(describeRule({ ...rule, what: 'minutes', count: 600 }, { value: 180 }), '3 of 10 hours in 60 days', 'text');
+    ok(appliesTo({ type: 'C152, HB-CAA' }, { type: 'C172', registration: 'HBCAA' }), 'by registration');
+    equal(findBrokenRules([rule], { type: 'C172' }, [], now), [], 'another type');
+    equal(findBrokenRules([rule], { type: 'PA28' }, [], now), ['Club: only 0 of 3 landings in 60 days'], 'broken');
+});
+
+test('a signature only counts for what was signed', () => {
+    const entry = { date: '2026-06-01', departure: 'LSZB', arrival: 'LSZB', minutes: 50, remarks: '' };
+    ok(!isSignatureValid(entry), 'none');
+    signEntry(entry, { instructor: 'A', licence: '1', strokes: [[1, 1, 50]] }, '2026-06-01');
+    ok(isSignatureValid(JSON.parse(JSON.stringify(entry))), 'after storing it');
+    entry.minutes = 90;
+    ok(!isSignatureValid(entry), 'changed');
+});
+
+test('eraser on a stroke', () => {
+    const stroke = [0, 0, 50, 100, 0, 50];
+    ok(isNearStroke(stroke, 50, 5, 10), 'between two positions');
+    ok(!isNearStroke(stroke, 50, 15, 10), 'beside it');
+});
+
+test('comparing routes', () => {
+    app.aircraft = [{ id: 'cmp', tas: 100, fuelFlow: 30 }];
+    const flight = { ...createFlight(), aircraftId: 'cmp', altitude: 5500 };
+    const route = [{ name: 'A', lng: 8, lat: 47 }, { name: 'B', lng: 8, lat: 48 }];
+    const samples = [0, 10, 30, 50, 60].map((d, i) => ({ d, ground: [1500, 2000, 4000, 2000, 1500][i] }));
+    const rated = rateRoute(flight, route, [{ dir: 180, speed: 20 }], samples);
+    near(rated.minutes, 30, 0.2, 'with 20 kt from behind');
+    near(rated.tailwind, 20, 0.01, 'tailwind');
+    equal([rated.highest, rated.clearance], [4000, 1500], 'ground');
+    const unknown = rateRoute(flight, route, null, [{ d: 0, ground: null }]);
+    equal([unknown.tailwind, unknown.highest, unknown.clearance], [null, null, null], 'nothing is guessed');
+    app.aircraft = [];
+});
+
+test('charts in the order of the flight', () => {
+    const chart = (name, ident, scale) => ({ id: name, title: name, config: { configId: name, pdf_name: `${name}.pdf`, airport: ident, aspect: 0.7, geo: null, scale } });
+    const charts = [chart('LSAA_AREA', 'LSAA'), chart('LSBB_VAC', 'LSBB'), chart('LSCC_VAC', 'LSCC')];
+    const flight = { ...createFlight(), route: [{ name: 'LSAA', lng: 8, lat: 47 }, { name: 'LSBB', lng: 9, lat: 47 }], alternate: { name: 'LSCC', lng: 9.2, lat: 47 } };
+    // The charts of a phase come from the map, here the pilot has chosen them
+    const pick = (ids) => Object.fromEntries(ids.map(([phase, id]) => [phase, { charts: id ? [id] : [] }]));
+    flight.phases = pick([['taxi'], ['departure', 'LSAA_AREA'], ['cruise', 'LSCC_VAC'], ['arrival', 'LSBB_VAC'], ['approach'], ['parking']]);
+    const folder = getFolder(flight, charts, [{ name: 'LSAA_INFO.pdf', ident: null }, { name: 'old.pdf', ident: 'LSBB' }, { name: 'LSZZ.pdf', ident: null }]);
+    equal(folder.map(f => f.pdf), ['LSAA_AREA.pdf', 'LSAA_INFO.pdf', 'LSCC_VAC.pdf', 'LSBB_VAC.pdf', 'old.pdf'], 'order, each one once');
+    equal(['taxi', 'cruise', 'approach'].map(phase => folder[findChart(folder, phase)].pdf), ['LSAA_AREA.pdf', 'LSCC_VAC.pdf', 'LSBB_VAC.pdf'], 'by phase');
+    equal(findChart([{ phases: ['taxi'] }, { phases: ['arrival'] }], 'cruise'), 1, 'the next one');
+    ok(folder[0].phases.includes('departure') && folder[3].phases.includes('arrival'), 'phases');
+});
+
+test('age of the stored data', () => {
+    const day = 86400000;
+    const now = Date.parse('2026-06-15');
+    const dates = (change) => ({ getItem: key => ({ flighttrack_airfields_date: '2026-06-10', flighttrack_neighbours_date: '2026-06-12', ...change })[key] });
+    const area = { id: 'LSZB', name: 'Bern', isComplete: true, stored: '2026-01-01' };
+    const state = (change, areas = []) => getFreshness({ hasAirfields: true, airspaces: [], areas, dates: dates(change) }, now).map(s => [s.id, s.isOld, s.isSoon]);
+    equal(state({})[0], ['data', false, false], 'fresh');
+    equal(state({ flighttrack_airfields_date: '2026-05-20' })[0], ['data', false, true], 'soon');
+    equal(state({ flighttrack_airfields_date: '2026-05-10' })[0], ['data', true, false], 'old');
+    equal(state({}, [area, { ...area, id: 'x', isComplete: false }]).slice(2), [['LSZB', true, false]], 'maps');
+    ok(getCycle(getCycleEnd(new Date(now))) !== getCycle(new Date(now)) && getCycle(new Date(getCycleEnd(new Date(now)) - day)) === getCycle(new Date(now)), 'end of the cycle');
+});
 
 // --- Navigation ---
 
@@ -303,6 +419,64 @@ test('every task leads to the place where it is done', () => {
     equal(tasks.filter(p => !p.place).map(p => p.text), [], 'tasks without a place');
 });
 
+test('confirmed warnings', () => {
+    const now = 1e6;
+    const state = { until: now + 45000, hazard: { top: 6000, seconds: 120 } };
+    ok(isQuiet(state, { top: 6100, seconds: 90 }, now), 'the same mountain');
+    ok(!isQuiet(state, { top: 6000, seconds: 90 }, now + 45000), 'comes back');
+    ok(!isQuiet(state, { top: 6500, seconds: 90 }, now), 'higher');
+    ok(!isQuiet(state, { top: 6000, seconds: 20 }, now), 'close');
+    ok(isQuiet({ until: now + 1 }, undefined, now) && !isQuiet(undefined, undefined, now), 'airspaces');
+});
+
+test('a planned line through the ground', () => {
+    const flight = createTestFlight();
+    const find = (value, d = 34) => findOpenPoints({ ...flight, leastClearance: { key: getProfileKey(flight), value, d } }).filter(p => p.place === 'side-view');
+    ok(find(-300)[0].isSerious && /below the ground after 34/.test(find(-300)[0].text), 'below');
+    ok(/is only 300 ft above the ground/.test(find(320)[0].text), 'very low');
+    equal(find(1500), [], 'high enough');
+    equal(findOpenPoints({ ...flight, leastClearance: { key: 'old', value: -300, d: 34 } }).filter(p => p.place === 'side-view'), [], 'of another route');
+});
+
+test('old METAR', () => {
+    const briefing = { loaded: '2026-06-21T10:00:00Z', forecasts: [], metars: [{ ident: 'LSZB', time: '2026-06-21T09:20:00Z', wind: null }, { ident: 'LSGS', time: '2026-06-21T02:20:00Z', wind: { dir: 10, speed: 30, gust: 45 } }] };
+    equal(getReports(briefing).map(m => m.ident), ['LSZB'], 'used');
+    equal(describeWeatherIssues(briefing), [], 'no warning from it');
+    equal(getReports(null), [], 'no briefing');
+    equal(getReports({ ...briefing, offBlock: '2026-06-23T10:00:00Z' }), [], 'a flight in two days');
+});
+
+test('weather of another flight', () => {
+    const [bern, thun, sion] = [{ name: 'LSZB', lng: 7.5, lat: 46.91 }, { name: 'THUN', lng: 7.63, lat: 46.75 }, { name: 'LSGS', lng: 7.33, lat: 46.22 }];
+    const flight = { ...createFlight(), offBlock: '2026-06-21T10:00:00Z', route: [bern, thun, sion], alternate: null };
+    flight.briefing = { loaded: '2026-06-21T09:00:00Z', offBlock: flight.offBlock, points: getWeatherPlaces(flight), metars: [], forecasts: [], places: {} };
+    ok(getBriefing(flight), 'the same');
+    ok(getBriefing({ ...flight, offBlock: '2026-06-21T10:40:00Z' }), 'a little later');
+    ok(getBriefing({ ...flight, route: [bern, { ...thun, lng: 7.7 }, sion] }), 'point on the way moved a little');
+    equal(getBriefing({ ...flight, offBlock: '2026-06-23T10:00:00Z' }), null, 'another day');
+    equal(getBriefing({ ...flight, route: [bern, thun] }), null, 'another destination');
+    equal(getBriefing({ ...flight, route: [] }), null, 'no route');
+    equal(getBriefing({ ...flight, alternate: { lng: 7.1, lat: 46.2 } }), null, 'an alternate without weather');
+    ok(getBriefing({ ...flight, status: 'flying', offBlock: '2026-06-21T14:00:00Z' }), 'kept in flight');
+    const find = (changes, text) => findOpenPoints({ ...flight, ...changes }).find(p => text.test(p.text));
+    equal(find({ route: [bern, thun] }, /Load the weather again/)?.isTask, false, 'can be accepted without a connection');
+    equal(getBriefing({ ...flight, status: 'flying', route: [bern, thun], briefing: { ...flight.briefing, places: { destination: {} } } }).places.destination, null, 'new destination in flight');
+    // Ticks belong to the airfields
+    flight.checks = setCheck(flight, 'notam', true);
+    equal([find({}, /^Check NOTAM/), Boolean(find({ route: [bern, thun] }, /^Check NOTAM/))], [undefined, true], 'NOTAM');
+    flight.checks = setCheck(flight, 'filed', true);
+    equal([find({}, /was filed/), Boolean(find({ offBlock: '2026-06-21T12:00:00Z' }, /was filed/)), Boolean(find({ route: [bern, thun] }, /was filed/))], [undefined, true, true], 'filed');
+});
+
+test('reminders follow the route', () => {
+    const [a, b, c] = [ZURICH, { name: 'X', lng: 8, lat: 47.2 }, BERN];
+    const r = { kind: 'before', place: { name: 'X', lng: 8, lat: 47.2 } };
+    ok(isReachable(r, [a, b, c]) && !isReachable(r, [a, c]) && !isReachable(r, [b, c]), 'on the route');
+    ok(isReachable({ kind: 'time' }, []), 'a time needs no place');
+    const [moved] = moveReminders([r], b, { name: 'Y', lng: 8.1, lat: 47.3 });
+    ok(moved.place.name === 'Y' && isReachable(moved, [a, { name: 'Y', lng: 8.1, lat: 47.3 }, c]), 'moved with it');
+});
+
 test('sizes of stored data', () => {
     equal([0, 1, 1500, 2.34e6, 45.6e6, 1.23e9].map(formatSize), ['0 kB', '1 kB', '2 kB', '2.3 MB', '46 MB', '1.2 GB'], 'sizes');
     equal(measure(new Blob(['12345'])), 5, 'file');
@@ -334,6 +508,26 @@ test('measured wind', () => {
     near(a.lng, 7.44, 0.01, 'longitude');
     equal(b.gust, null, 'gusts of another time');
     equal(rest.length, 0, 'without a value');
+});
+
+test('direct to a point of the route', () => {
+    const [a, b, c] = [{ lng: 7.5, lat: 46.9 }, { lng: 7.63, lat: 46.75 }, { lng: 7.61, lat: 46.42 }];
+    equal(findOnRoute({ lng: 7.6301, lat: 46.7501 }, { route: [a, b, c], activeLeg: 1 }), 1, 'nearly the same place');
+    equal(findOnRoute(b, { route: [a, b, c, b, a], activeLeg: 2 }), 3, 'the second time');
+    equal(findOnRoute(a, { route: [a, b, a], activeLeg: 1 }), 2, 'back at the departure');
+    equal(findOnRoute({ lng: 8, lat: 47 }, { route: [a, b, c], activeLeg: 1 }), -1, 'somewhere else');
+});
+
+test('search for airfields', () => {
+    const directory = new AirfieldDirectory();
+    const field = (ident, name, lng, lat, more) => ({ id: ident, kind: 'airfield', ident, name, lng, lat, runways: [], ...more });
+    directory.all = [field('EDLI', 'Bielefeld Airport', 8.54, 51.96, { size: 1 }), field('LSZP', 'Biel-Kappelen', 7.29, 47.09, { size: 1 }), field('CH-1', 'Biel Hospital', 7.26, 47.15, { isHeliport: true }), field('XX', 'Biel', 20, 60, { size: 1 })];
+    const near = { lng: 7.5, lat: 46.91 };
+    equal(directory.search('biel', 6, near).map(r => r.ident), ['LSZP', 'XX', 'EDLI', 'CH-1'], 'complete names, close, for aeroplanes');
+    equal(directory.search('Biel Kappelen').length + directory.search('biel-kappelen').length, 2, 'with and without a hyphen');
+    equal(directory.search('edli')[0].ident, 'EDLI', 'code');
+    directory.all = [field('DE-1', 'Hospital München', 11.5, 48.1, { isHeliport: true }), field('EDDM', 'Munich Airport', 11.8, 48.35, { size: 3 })];
+    equal(directory.search('München').map(r => r.ident), ['EDDM', 'DE-1'], 'other name of the city');
 });
 
 test('search for places', () => {
@@ -409,6 +603,7 @@ test('take-off and landing distance', () => {
         near(compute({ dir: 270, speed: 10, gust: 20 }).needed, 400 * 1.33 * 0.95, 0.5, 'half of the headwind');
         near(compute({ dir: 0, speed: 0 }, { surface: { departure: 'dry grass' } }).needed, 400 * 1.33 * 1.5, 0.5, 'factor of the manual');
         near(compute({ dir: 0, speed: 0 }, { surface: { departure: 'wet grass' } }).needed, 400 * 1.33 * 1.3, 0.5, 'general factor');
+        equal(compute({ dir: 0, speed: 0 }, { surface: { departure: 'wet grass', departureField: 'LSXX' } }).surface, 'hard', 'surface of another airfield');
         equal(compute({ dir: 0, speed: 0 }, { runwayEnds: { departure: 'LSZH 28' } }).end.ident, '27', 'choice of another airfield');
         equal(compute(null).headwind, null, 'without wind');
         equal(compute(null, {}, { runway: field.runways[0], end: field.runways[0].ends[0] }).available.length, 800, 'the runway the aircraft is on');
@@ -648,6 +843,11 @@ test('simulation on the planned path', async () => {
         near(distance(last, end), 0.25, 0.1, 'stands on the runway');
         near(path.at(-1).s, total, 2, 'length');
         ok(s.s === path.at(-1).s, 'reaches the end');
+        // Without a point between, the climb must be the planned one too
+        const direct = { ...flight, route: [field(FIELD), field(end)] };
+        const { at } = getAltitudeProfile(direct);
+        const onTheWay = (await createPath(direct)).filter(p => distance(p, direct.route[0]) > 4 && distance(p, direct.route[1]) > 4);
+        near(Math.max(...onTheWay.map(p => Math.abs(p.altitude - at(distance(direct.route[0], p))))), 0, 20, 'direct route');
         app.map = { charts: [] };
         equal(await createPath({ ...flight, route: [field(FIELD), field(FIELD)] }), null, 'around the airfield without a chart');
     } finally {
@@ -742,7 +942,10 @@ test('runway warnings', () => {
         ok(checkRunway(at(destination({ lng: 8, lat: 47 }, 90, 0.05), 90, 20), { isAirborne: false, height: 0 }, flight).text.startsWith('Runway 09'), 'on the runway');
         checkRunway(at({ lng: 8, lat: 47 }, 90, 2), { isAirborne: false, height: 0 }, flight);
         equal(checkRunway(at(destination({ lng: 8, lat: 47 }, 0, 0.3), 90, 45), { isAirborne: false, height: 0 }, flight).text, 'Not on a runway', 'on the taxiway');
-        const final = checkRunway(at(destination({ lng: 8, lat: 47 }, 270, 0.8), 90, 65), { isAirborne: true, height: 300 }, flight);
+        const onFinal = [at(destination({ lng: 8, lat: 47 }, 270, 0.8), 90, 65), { isAirborne: true, height: 300 }];
+        clearHeights();
+        equal(checkRunway(...onFinal, { ...flight, phase: 'departure' }), null, 'after take-off');
+        const final = checkRunway(...onFinal, { ...flight, phase: 'cruise' });
         ok(final.text.includes('Runway 09') && final.isSerious, 'not the destination');
     } finally {
         app.fields = fields;
@@ -846,6 +1049,11 @@ test('logbook import', () => {
     equal([foreflight.entries[0].minutes, foreflight.entries[0].departureTime, foreflight.entries[0].remarks], [48, '10:05', 'nice, calm'], 'other program');
     equal(parseMinutes('1,5'), 90, 'decimals');
     equal(parseDate('3/4/2026'), '2026-04-03', 'day first');
+    const american = parseLogbook('Date,From,To,TotalTime\n12/05/2026,KJFK,KBOS,1.0\n12/18/2026,KBOS,KJFK,1.0\n');
+    equal([american.entries.map(e => e.date), american.skipped], [['2026-12-05', '2026-12-18'], 0], 'month first');
+    const block = parseLogbook('Datum;Von;Blockzeit ab;Nach;Blockzeit an;Gesamtzeit;Wetter\n18.12.2026;LSZH;10:05;LSZB;10:50;0:45;gut\n');
+    equal([block.entries[0].arrivalTime, block.unknown], ['10:50', ['Wetter']], 'columns');
+    equal(parseLogbook('Date,From,To,Total,Engines\n2026-12-18,LSZH,LSZB,0:45,SE\n').unknown, [], 'own export');
     equal(parseCsv('a,b\n"x ""y""",2\n'), [{ a: 'x "y"', b: '2' }], 'quotes');
 });
 

@@ -1,3 +1,4 @@
+import { moveReminders } from './flight/reminders.js';
 import { createInactiveTest, getDabs, getDay } from './flight/activity.js';
 import { airspacesToGeoJson } from './flight/airspaces.js';
 import { setupClock, showClock } from './flight/clock.js';
@@ -20,13 +21,17 @@ import { loadObstacles, obstaclesToGeoJson } from './flight/obstacles.js';
 import { informationToGeoJson } from './flight/official.js';
 import { FEET, formatIcaoPosition } from './flight/nav.js';
 import { pointAt } from './flight/performance.js';
-import { openChartPages } from './flight/papers.js';
+import { openChartPages } from './flight/reader.js';
 import { loadNotes, loadOwnPoints, loadPoints, loadWebcams, pointToWaypoint, webcamsToGeoJson } from './flight/places.js';
 import { renderPlan, renderRouteEditor } from './flight/plan.js';
 import { renderPreflight } from './flight/preflight.js';
 import { matchFields, parseRouteLink } from './flight/routes.js';
 import { canSimulate, createCopy, createPath, createSimulationBar, isSimulating, startSimulation, stopSimulation } from './flight/simulator.js';
+import { resumeDownloads } from './flight/pending.js';
+import { changeRoute } from './flight/undo.js';
 import { speak } from './flight/speech.js';
+import { closeSplit, isSplit, setupSplit } from './flight/split.js';
+import { openInstruments } from './flight/instruments.js';
 import { getPoints } from './flight/tasks.js';
 import { is3d, set3d, update3d } from './flight/view3d.js';
 import { GpsTracker, LONG_TROUBLE } from './gps.js';
@@ -44,11 +49,16 @@ const RENDER = { plan: renderPlan, brief: renderBrief, preflight: renderPrefligh
 const GROUND_STAGES = ['plan', 'brief', 'preflight'];
 let hasPosition = false;
 let hasLoaded = false;
+let tapped = null; // What was tapped before that
 let view = null; // 'list' or 'flight', null while the panel is closed
 let phaseCleanup = null;
 let sheetOpener = null; // The button to return to when the menu or layers are closed
 
-setupNotes(() => closePanel(), () => mapUI?.map.resize());
+setupNotes(() => { closeSplit(); closePanel(); }, () => { });
+setupSplit(() => { closePanel(); $('notes-panel').hidden = true; $('btn-notes').setAttribute('aria-expanded', 'false'); }, () => { });
+setupBack();
+$('btn-plan').addEventListener('click', openPlan);
+sessionStorage.removeItem('flighttrack_return');
 setupSheets();
 setupUpdates();
 const setScreenOn = keepScreenOn();
@@ -65,6 +75,7 @@ try {
 }
 mapUI = new MapManager('map', storage, {
     onFollowChange: showFollowing,
+    onTurn: (bearing) => { $('btn-north').firstElementChild.style.transform = `rotate(${-bearing}deg)`; },
     onChartsChange: () => {
         renderLayers();
         renderExtraLayers();
@@ -77,34 +88,39 @@ mapUI = new MapManager('map', storage, {
         if (status === 'failed') $('map-status').textContent = 'The map could not be loaded. Check your connection.';
     },
     canDragRoute: () => hasLoaded && app.stage === 'plan' && app.flight?.route.length > 1,
+    onBaseMissing: (isMissing) => {
+        $('map-note').hidden = !isMissing;
+        $('map-note').textContent = t(navigator.onLine ? 'Parts of the map could not be loaded' : 'Offline, no map is stored here');
+    },
     onRouteDrag: ({ index, isNew }, position, { fieldId, pointId }) => {
         const { flight } = app;
         const airfield = fieldId && app.fields.all.find(f => f.id === fieldId);
         const point = pointId && app.points.find(p => p.id === pointId);
+        const { route } = flight;
+        const old = isNew ? null : route[index];
         const waypoint = airfield ? toWaypoint(airfield) : point ? pointToWaypoint(point) : { name: formatIcaoPosition(position), ...position };
-        const before = flight.route;
-        const { minAltitude, maxAltitude } = (!isNew && before[index]) || {};
-        if (minAltitude != null) waypoint.minAltitude = minAltitude;
-        if (maxAltitude != null) waypoint.maxAltitude = maxAltitude;
-        setRoute(before.toSpliced(index, isNew ? 0 : 1, waypoint)).catch(err => console.error(err));
-        const after = flight.route;
-        toast('Route changed', {
-            duration: 10000, action: { label: 'Undo', onClick: () => { if (app.flight === flight && flight.route === after) setRoute(before).catch(err => console.error(err)); } }
-        });
+        // What the pilot has entered stays. The name and the frequency belong to the old place if that was an airfield, or if this is one.
+        for (const key of ['minAltitude', 'maxAltitude', 'remark']) if (old?.[key] != null) waypoint[key] = old[key];
+        if (old && !old.fieldId && !airfield && !point) for (const key of ['label', 'frequency']) if (old[key] != null) waypoint[key] = old[key];
+        changeRoute(() => {
+            if (old && flight.reminders?.length) flight.reminders = moveReminders(flight.reminders, old, waypoint);
+            return setRoute(route.toSpliced(index, isNew ? 0 : 1, waypoint));
+        }, 'Route changed', () => { if (old && flight.reminders?.length) flight.reminders = moveReminders(flight.reminders, waypoint, old); }).catch(err => console.error(err));
     },
     onMapClick: (position, fieldId, others) => {
-        if (hasLoaded) openMapCard(position, fieldId, others).catch(err => console.error(err));
+        whenLoaded(() => openMapCard(position, fieldId, others).catch(err => console.error(err)));
     }
 });
 showFollowing(mapUI.following);
 renderLayers();
 renderExtraLayers();
 setupLive($('live-chips'));
+$('btn-north').setAttribute('aria-pressed', options.trackUp);
 setupClock($('clock'));
 setupForecastMap($('forecast-bar'), renderExtraLayers);
 for (const name of ['obstacles', 'webcams']) if (mapUI.extras[name]) loadExtra(name);
 
-Object.assign(app, { storage, map: mapUI, showList, showFlight, showStage, newFlight, closePanel, simulate });
+Object.assign(app, { storage, map: mapUI, showList, showFlight, showStage, newFlight, closePanel, simulate, explainLocation });
 // The higher one of the planned and the real altitude counts, in steps so that the map isn't drawn all the time
 function focusAirspaces() {
     const flight = app.flight;
@@ -143,19 +159,29 @@ events.addEventListener('flight', () => {
     // Speed, height and GPS messages only matter in flight
     document.querySelector('.app').classList.toggle('flying', isFlying());
     mapUI.hasDisplays = isFlying();
+    mapUI.setTrackUp(isFlying() && options.trackUp);
     if (isFlying() && gps?.parked) gps.start();
     else if (app.gps) showPosition(app.gps); // Problems matter more in flight
     updateScreen();
+    // For the pages that are not the map, see ui.js
+    if (isFlying() && !isSimulating() && !app.active.isSimulation) localStorage.setItem('flighttrack_flying', 'true');
+    else localStorage.removeItem('flighttrack_flying');
 });
 try {
     await loadContext();
-    await Promise.all([loadPoints(), loadNotes(), loadOwnPoints(), joinNotices()]);
-    emit('data');
-    mapUI.setInformation(informationToGeoJson());
+    // In flight the warnings need everything. On the ground, the flights can already be opened.
+    const loadRest = () => Promise.all([loadPoints(), loadOwnPoints(), joinNotices()]);
+    await Promise.all([loadNotes(), isFlying() && loadRest()]);
     await loadInk(storage);
     await setupFly();
+    if (app.flight && !app.flight.aircraftId && app.aircraft.length === 1) await updateFlight({ aircraftId: app.aircraft[0].id });
     hasLoaded = true;
+    resumeDownloads($('downloads')).catch(err => console.warn(err));
     setupPanel();
+    tapped?.();
+    if (!isFlying()) await loadRest();
+    emit('data');
+    mapUI.setInformation(informationToGeoJson());
     if (isAfterSetup && !app.flight) showList();
     if (!app.active) readCharts().catch(err => console.warn(err)); // Never in flight
     openRouteLink();
@@ -203,11 +229,20 @@ $('btn-center').addEventListener('click', () => {
     mapUI.centerOnAircraft(true);
     if (is3d()) update3d().catch(err => console.error(err));
 });
+$('btn-north').addEventListener('click', () => setTrackUp(!options.trackUp));
 $('btn-closer').addEventListener('click', () => mapUI.zoomBy(1));
 $('btn-further').addEventListener('click', () => mapUI.zoomBy(-1));
 $('chart-opacity').value = mapUI.layers.opacity;
 $('chart-opacity').addEventListener('input', (e) => mapUI.setChartOpacity(Number(e.target.value)));
 $('btn-gps-help').addEventListener('click', explainLocation);
+
+async function setTrackUp(isOn) {
+    setOptions({ trackUp: isOn });
+    $('btn-north').setAttribute('aria-pressed', isOn);
+    await nextPaint();
+    mapUI.setTrackUp(isFlying() && options.trackUp);
+    renderExtraLayers();
+}
 
 async function explainLocation() {
     const retry = await confirmDialog({
@@ -258,6 +293,7 @@ async function simulate() {
     if (!canSimulate()) return;
     const original = app.flight;
     if (original.route.length < 2) return toast('Add a departure and a destination first.', { type: 'error' });
+    await nextPaint(); // The button shows that it was pressed
     const copy = createCopy(original);
     const path = await createPath(copy);
     if (!path) return toast('This flight has no way to follow. Add a waypoint, or the approach chart with the circuit of the airfield.', { type: 'error', duration: 8000 });
@@ -378,6 +414,7 @@ async function toggle3d() {
         if (id !== start3d) return;
         await set3d(isWanted);
         if (isWanted) await mapUI.whenDrawn();
+        if (isWanted && app.active && id === start3d && !mapUI.following) toast('You can move the 3D view freely. Tap Follow to stay with the aircraft.', { duration: 6000 });
     } catch (err) {
         console.error(err);
         if (id !== start3d) return;
@@ -400,13 +437,30 @@ function showFollowing(following) {
 
 // --- Flights and their stages ---
 
+function whenLoaded(run) {
+    if (hasLoaded) return run();
+    tapped = run;
+}
+
+function openPlan() {
+    if (!hasLoaded) {
+        if (tapped) return;
+        $('phase-title').textContent = t('Flights');
+        $('phase-subtitle').textContent = '';
+        $('phase-content').replaceChildren(h('p', { class: 'secondary-text', role: 'status' }, 'Opening your flights…'), createProgressBar());
+        for (const id of ['phase-footer', 'phase-steps', 'btn-phase-back']) $(id).hidden = true;
+        $('phase-panel').hidden = false;
+        document.querySelector('.app').classList.add('open');
+        whenLoaded(() => { if (!view) openPlan(); });
+        return;
+    }
+    if (view) closePanel();
+    else if (app.flight && app.stage && !isFlying()) showStage(app.stage, app.isRouting); // Where it was closed
+    else if (app.flight) showFlight(app.flight);
+    else showList();
+}
+
 function setupPanel() {
-    $('btn-plan').addEventListener('click', () => {
-        if (view) closePanel();
-        else if (app.flight && app.stage && !isFlying()) showStage(app.stage, app.isRouting); // Where it was closed
-        else if (app.flight) showFlight(app.flight);
-        else showList();
-    });
     $('btn-phase-back').addEventListener('click', showList);
     $('btn-phase-close').addEventListener('click', () => ($('phase-panel').classList.contains('wide') ? explore() : closePanel()));
     $('panel-scrim').addEventListener('click', explore);
@@ -470,7 +524,6 @@ function closePanel() {
     // In flight the map belongs to this flight
     if (isFlying() && app.flight !== app.active) openFlight(null);
     if (isFlying()) app.stage = 'fly';
-    mapUI.map.resize();
 }
 
 // Leaves the flight, which is already stored, and shows the plain map
@@ -483,6 +536,7 @@ function explore() {
 
 function renderPanel() {
     cleanPanel();
+    closeSplit();
     const isList = view === 'list';
     $('notes-panel').hidden = true;
     $('btn-notes').setAttribute('aria-expanded', 'false');
@@ -494,7 +548,7 @@ function renderPanel() {
     $('btn-phase-back').hidden = isList;
     $('phase-title').textContent = t(isList ? 'Flights' : app.isRouting ? 'Route' : STAGES.find(s => s.id === app.stage).name);
     $('phase-content').replaceChildren();
-    mapUI.map.resize();
+    if (!isFlying()) mapUI.resize(); // The route has to fit on it. In flight the panel comes first.
     phaseCleanup = new AbortController();
     const { signal } = phaseCleanup;
     const showName = () => update($('phase-subtitle'), { textContent: isList ? '' : [getRouteName(app.flight), STAGES.find(s => s.id === app.stage).about].filter(Boolean).map(t).join(', ') });
@@ -606,6 +660,46 @@ function renderFooter(signal) {
     for (const name of ['flight', 'tasks']) events.addEventListener(name, refresh, { signal });
 }
 
+// --- Leaving the map ---
+
+// The back button and the swipe from the edge close what is open. In flight they never leave the map by accident.
+function setupBack() {
+    // Switches count at once, but a text or a signature would be lost
+    const note = (e) => {
+        if (e.type === 'input' ? e.target.matches('textarea, input:not([type=checkbox], [type=radio], [type=range], [type=file])') : e.target.matches('.signature')) e.target.closest('dialog')?.setAttribute('data-changed', '');
+    };
+    for (const name of ['input', 'pointerdown']) document.addEventListener(name, note, { capture: true, passive: true });
+    const leaveDialog = async (dialog) => {
+        if (dialog.hasAttribute('data-changed') && !await confirmDialog({ title: 'Discard your changes?', text: 'What you entered here is not saved yet.', confirm: 'Discard', cancel: 'Keep editing', danger: true })) return;
+        dialog.close();
+    };
+    const guard = () => { if (!history.state?.isGuard) history.pushState({ isGuard: true }, ''); };
+    events.addEventListener('flight', () => { if (isFlying()) guard(); });
+    // Browsers only count pages that were touched
+    window.addEventListener('pointerdown', guard, { capture: true, passive: true });
+    window.addEventListener('popstate', () => {
+        if (history.state?.isGuard) return;
+        const dialog = [...document.querySelectorAll('dialog[open]')].at(-1);
+        if (dialog) leaveDialog(dialog);
+        else if (sheetOpener) closeSheets();
+        else if (!$('map-card').hidden) closeMapCard();
+        else if (isSplit()) closeSplit();
+        else if (!$('notes-panel').hidden) $('btn-notes-close').click();
+        else if (view) $('btn-phase-close').click();
+        else if (isFlying()) toast('You stay on the map while you fly.');
+        else return history.back();
+        guard();
+    });
+    document.addEventListener('click', async (e) => {
+        const link = e.target.closest?.('a[href]');
+        if (!link || !isFlying() || link.target || link.hasAttribute('download') || link.origin !== location.origin) return;
+        e.preventDefault();
+        if (await confirmDialog({
+            title: 'Leave the map?', text: isSimulating() ? 'The simulation ends.' : 'There are no warnings and nothing is recorded until you come back.', confirm: 'Leave', cancel: 'Stay', danger: true
+        })) location.href = link.href;
+    }, true);
+}
+
 // --- Menu and layers ---
 
 function setupSheets() {
@@ -642,18 +736,29 @@ function renderExtraLayers() {
     $('extra-layers').replaceChildren(...Object.entries(names).map(([id, name]) => row(name, mapUI.extras[id], (isOn) => {
         mapUI.setExtra(id, isOn);
         if (isOn) loadExtra(id);
+        if (isOn && id === 'glide') explainGlide();
         if (is3d()) update3d().catch(err => console.error(err));
     })));
     $('live-layers').replaceChildren(...Object.entries({ radar: 'Rain radar', satellite: 'Satellite picture', metars: 'METAR of airfields', stations: 'Measured wind in Switzerland', traffic: 'Gliders and light aircraft' })
-        .map(([id, name]) => row(name, isLive(id), isOn => setLive(id, isOn))), row('Forecast map: clouds, rain, wind', isForecastMap(), (isOn) => {
+        .map(([id, name]) => row(name, isLive(id), isOn => setLive(id, isOn))), row('Forecast map: clouds, rain, wind, 0 °C', isForecastMap(), (isOn) => {
         setForecastMap(isOn);
         if (isOn) closeSheets();
     }));
     $('display-layers').replaceChildren(
+        row('Direction of flight at the top', options.trackUp, setTrackUp),
         row('Clock and stopwatch', options.clock, showClock),
         row('Spoken warnings', options.voice, isOn => setOptions({ voice: isOn })),
         row('Night colors', options.night, isOn => setOptions({ night: isOn })),
-        row('Simple mode', options.simple, isOn => setOptions({ simple: isOn })));
+        row('Simple mode', options.simple, isOn => setOptions({ simple: isOn })),
+        h('li', {}, h('b', { class: 'grow' }, 'Instruments in flight'), button('Choose', { onClick: () => { closeSheets(); openInstruments(); } })));
+}
+
+// This layer shows nothing on the ground or without the glide ratio
+function explainGlide() {
+    const flight = app.active || app.flight;
+    const isKnown = flight ? getAircraft(flight)?.glideRatio : app.aircraft.some(a => a.glideRatio);
+    if (!isKnown) toast('Enter the glide ratio of the aircraft in the settings, then the glide range is shown in flight.', { duration: 7000 });
+    else if (!app.active) toast('The glide range is shown in flight.');
 }
 
 // Layers with a lot of data are only read when somebody wants to see them
@@ -701,7 +806,10 @@ function setupUpdates() {
 
     if (!navigator.serviceWorker.controller) {
         // First start: reload once, so that the map data seen so far is stored for offline use
-        navigator.serviceWorker.addEventListener('controllerchange', () => location.reload(), { once: true });
+        // Not once somebody has begun to use the app
+        let isUsed = false;
+        for (const name of ['pointerdown', 'keydown']) window.addEventListener(name, () => { isUsed = true; }, { once: true, capture: true });
+        navigator.serviceWorker.addEventListener('controllerchange', () => { if (!isUsed) location.reload(); }, { once: true });
     }
     navigator.serviceWorker.register('./sw.js', { scope: './' }).then((registration) => {
         if (registration.waiting) showUpdate();

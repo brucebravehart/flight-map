@@ -4,9 +4,9 @@ import { createAircraftPicture } from './../aircraftPicture.js';
 import { AirfieldDirectory } from './../flight/airfields.js';
 import { DEFAULT_RADIUS, storeArea } from './../flight/areas.js';
 import { getPilot, savePilot } from './../flight/context.js';
-import { downloadFlightData } from './../flight/flightData.js';
+import { downloadFlightData, getPending, setPending } from './../flight/flightData.js';
 import { downloadNeighbours, hasNeighbours } from './../flight/neighbours.js';
-import { createAircraft, createAircraftForm } from './../settings/aircraft/form.js';
+import { clearAircraftDraft, createAircraft, createAircraftForm, readAircraftDraft } from './../settings/aircraft/form.js';
 import { StorageManager } from './../storageManager.js';
 import { addChartFiles, startAligning } from './../settings/overlays/queue.js';
 import { button, chartTitle, createProgressBar, field, h, setCodeInput, setFieldError, toast } from './../ui.js';
@@ -22,7 +22,7 @@ const addedCharts = []; // In this setup, they still have to be placed
 let charts = [];
 let aircraft = [];
 let form = null; // The aircraft that is being entered
-let draft = null; // What was entered, when the step was left without saving
+let draft = readAircraftDraft(); // What was entered, when the step was left without saving
 let home = JSON.parse(localStorage.getItem(HOME_KEY) || 'null');
 let location = 'unknown'; // 'unknown' | 'waiting' | 'on' | 'weak' | 'off' | 'missing'
 let data = { state: 'none' }; // 'none' | 'running' | 'done' | 'failed'
@@ -138,6 +138,11 @@ try {
     toast('The storage of this device could not be opened. Close the app and open it again.', { type: 'error' });
 }
 show();
+// The page was closed or loaded again in the middle of a download
+const pending = getPending();
+if (pending.includes('data') && data.state !== 'done') loadData();
+if (pending.includes('neighbours') && neighbours.state !== 'done') loadNeighbours();
+if (pending.includes('maps') && home && maps.state !== 'done') loadMaps();
 
 // --- Steps ---
 
@@ -175,7 +180,7 @@ function refresh() {
     const step = STEPS[current];
     if (!step) {
         const isLoading = [data.state, neighbours.state, maps.state].includes('running');
-        const label = isLoading ? 'Open map without waiting' : addedCharts.length ? 'Align the charts' : 'Open map';
+        const label = isLoading ? 'Open the map while it loads' : addedCharts.length ? 'Align the charts' : 'Open map';
         $('actions').replaceChildren(...[status, back, h('span', { class: 'grow' }), button(label, { className: 'primary', onClick: openMap })].filter(Boolean));
         return;
     }
@@ -316,6 +321,7 @@ function openForm(record) {
 }
 
 function closeForm() {
+    clearAircraftDraft();
     form.close();
     form = null;
     show();
@@ -388,6 +394,7 @@ async function loadMaps() {
         maps = result;
         refresh();
     };
+    setPending('maps', true);
     refresh();
     navigator.storage?.persist?.();
     try {
@@ -400,6 +407,7 @@ async function loadMaps() {
             }
         });
         if (isCurrent() && !missing) localStorage.setItem(HOME_KEY, JSON.stringify(home = { ...chosen, stored: new Date().toISOString() }));
+        if (isCurrent() && !missing) setPending('maps', false);
         finish(missing ? { state: 'failed', missing } : { state: 'done' });
     } catch (err) {
         console.error(err);

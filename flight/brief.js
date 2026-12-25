@@ -4,17 +4,18 @@ import { button, createProgressBar, h, toast } from './../ui.js';
 import { createActivityCard } from './activity.js';
 import { createDepartureCard, describeFoehn, fetchFoehn, findMinimumIssues } from './advice.js';
 import { describeSurface } from './airfields.js';
-import { buildFlightPlanText, computePlan, OFFICIAL_CHECKS } from './calculations.js';
+import { buildFlightPlanText, computePlan, getRouteKey, isCheckedHere, OFFICIAL_CHECKS, setCheck } from './calculations.js';
 import { app, emit, events, getField, updateFlight } from './context.js';
 import { coldAirError, formatClock, sunTimes, windComponents } from './nav.js';
 import { createNoticesCard } from './notam.js';
 import { describeSources } from './official.js';
 import { openForecast } from './placeForecast.js';
 import { createWebcamCard, getNote } from './places.js';
+import { options } from './../options.js';
 import { format, formatNumber } from './../units.js';
 import { createTasksCard } from './tasks.js';
 import { t } from './../translate.js';
-import { describeWeatherIssues, fetchForecast, fetchMetars, fetchTafs, formatVisibility, formatWind, splitTaf } from './weather.js';
+import { describeWeatherIssues, fetchForecast, fetchMetars, fetchTafs, formatVisibility, formatWind, splitTaf, getBriefing, getReports, getWeatherPlaces, isOldReport, isReportForLater } from './weather.js';
 
 // Only worth a line when it is more than the usual tolerance
 const COLD_AIR_LIMIT = 100; // ft
@@ -32,7 +33,14 @@ export function renderBrief(root, signal) {
     const places = h('div', { class: 'stack' });
     const filing = h('div', { class: 'card' });
     root.append(createTasksCard('brief', signal), weather, createDepartureCard(), checks, createActivityCard(signal), createNoticesCard(signal, () => computePlan()), createWebcamCard(), filing, places);
+    let tried = null;
     const refresh = () => {
+        // The departure or the route was changed. Without a connection this is tried only once for each change.
+        const key = JSON.stringify([app.flight.offBlock, getRouteKey(app.flight), app.flight.alternate?.name]);
+        if (app.flight.briefing && !getBriefing(app.flight) && navigator.onLine && !isLoading && tried !== key) {
+            tried = key;
+            loadBriefing();
+        }
         renderWeather(weather);
         renderChecks(checks);
         places.replaceChildren(createDaylight(), ...createAirfieldCards());
@@ -40,8 +48,8 @@ export function renderBrief(root, signal) {
     };
     refresh();
     for (const name of ['flight', 'weather']) events.addEventListener(name, refresh, { signal });
-    const age = app.flight.briefing ? Date.now() - Date.parse(app.flight.briefing.loaded) : Infinity;
-    if (age > 1800000 && navigator.onLine) loadBriefing();
+    const age = getBriefing(app.flight) ? Date.now() - Date.parse(app.flight.briefing.loaded) : Infinity;
+    if (age > 1800000 && navigator.onLine && !isLoading) loadBriefing();
 }
 
 let isLoading = false;
@@ -56,10 +64,11 @@ export async function loadBriefing() {
         const start = new Date(flight.offBlock);
         const destination = flight.route.at(-1);
         const arrival = plan.arrival || start;
-        const halfway = plan.legs[Math.floor(plan.legs.length / 2)];
+        const { offBlock } = flight;
+        const places = getWeatherPlaces(flight);
         const points = [
             { ...flight.route[0], time: start },
-            { ...(plan.legs.length > 1 ? halfway.from : middle(flight.route[0], destination)), name: 'On the way', time: new Date((start.getTime() + arrival.getTime()) / 2) },
+            { ...places[1], name: 'On the way', time: new Date((start.getTime() + arrival.getTime()) / 2) },
             { ...destination, time: arrival },
             ...(flight.alternate ? [{ ...flight.alternate, time: arrival }] : [])
         ];
@@ -75,11 +84,12 @@ export async function loadBriefing() {
         const reports = metars.value || [];
         const rows = (forecasts.value || []).map((f, i) => f && { name: points[i].name, ...f }).filter(Boolean);
         const at = (i) => forecasts.value?.[i] || null;
+        const loaded = new Date().toISOString();
         const briefing = {
-            loaded: new Date().toISOString(),
+            loaded, offBlock, points: places, // The flight it belongs to
             metars: reports, forecasts: rows, tafs: tafs.value || [], foehn: foehn.value ?? null,
             places: { departure: at(0), destination: at(2) },
-            qnh: reports[0]?.qnh ?? at(0)?.qnh ?? null
+            qnh: getReports({ loaded, offBlock, metars: reports })[0]?.qnh ?? at(0)?.qnh ?? null
         };
         isLoading = false;
         await updateFlight({ briefing }, flight);
@@ -94,13 +104,14 @@ export async function loadBriefing() {
     emit('weather');
 }
 
-const middle = (a, b) => ({ lng: (a.lng + b.lng) / 2, lat: (a.lat + b.lat) / 2 });
+const formatDay = (time) => new Date(time).toLocaleDateString(options.language === 'en' ? 'en-GB' : options.language, { day: 'numeric', month: 'short', timeZone: 'UTC' });
 
 function renderWeather(root) {
-    const { briefing } = app.flight;
+    const briefing = getBriefing(app.flight);
     const reload = isLoading ? h('div', {}, h('p', { class: 'secondary-text' }, 'Loading weather…'), createProgressBar())
         : button(briefing ? 'Update weather' : 'Load weather', { className: briefing ? '' : 'primary', onClick: loadBriefing });
-    if (!briefing) return root.replaceChildren(h('div', { class: 'card' }, h('h3', {}, 'Weather'), reload));
+    if (!briefing) return root.replaceChildren(h('div', { class: 'card' }, h('h3', {}, 'Weather'),
+        app.flight.briefing && !isLoading && h('p', { class: 'error-text' }, 'The departure or the route has changed. The weather that was loaded does not fit any more.'), reload));
     const minutes = Math.round((Date.now() - Date.parse(briefing.loaded)) / 60000);
     const issues = [...findMinimumIssues(app.flight), describeFoehn(briefing.foehn), ...describeWeatherIssues(briefing)].filter(Boolean);
     root.replaceChildren(
@@ -115,6 +126,8 @@ function renderWeather(root) {
             h('h3', {}, 'METAR'),
             briefing.metars.length ? h('ul', { class: 'plain-list' }, briefing.metars.map(m => h('li', {},
                 h('b', {}, `${m.ident}, ${formatClock(m.time)} UTC`),
+                isOldReport(m, briefing) && h('span', { class: 'error-text' }, `${Math.round((Date.now() - Date.parse(m.time)) / 3600000)} hours old, not used for calculations and warnings`),
+                !isOldReport(m, briefing) && isReportForLater(m, briefing) && h('span', { class: 'secondary-text' }, 'The weather now. For your departure time the forecast is used.'),
                 h('span', {}, [
                     m.wind && `Wind ${formatWind(m.wind)}`, m.visibility !== null && formatVisibility(m.visibility),
                     m.ceiling !== null ? `ceiling ${format('altitude', m.ceiling)}` : 'no ceiling', m.temperature !== null && `${m.temperature} °C`, m.qnh && `QNH ${m.qnh}`
@@ -128,7 +141,7 @@ function renderWeather(root) {
         h('div', { class: 'card' },
             h('h3', {}, 'Forecast at your time'),
             briefing.forecasts.length ? h('ul', { class: 'plain-list' }, briefing.forecasts.map(f => h('li', {},
-                h('b', {}, `${f.name}, ${formatClock(f.time)} UTC`),
+                h('b', {}, `${f.name}, ${formatDay(f.time)}, ${formatClock(f.time)} UTC`),
                 h('span', {}, [
                     `Ground wind ${formatWind(f.surfaceWind)}`, f.wind && `${format('altitude', app.flight.altitude)} ${formatWind(f.wind)}`,
                     f.visibility !== null && formatVisibility(f.visibility), `low cloud ${f.lowCloud}%`, `mid cloud ${f.midCloud}%`,
@@ -146,10 +159,10 @@ function renderChecks(root) {
         h('ul', { class: 'check-list' }, OFFICIAL_CHECKS.map(({ id, name, hint, url, label = 'Open' }) => h('li', {},
             h('label', {},
                 h('input', {
-                    type: 'checkbox', class: 'tick', 'data-place': `check-${id}`, checked: Boolean(checks[id]),
-                    onchange: e => updateFlight({ checks: { ...checks, [id]: e.target.checked ? new Date().toISOString() : null } })
+                    type: 'checkbox', class: 'tick', 'data-place': `check-${id}`, checked: isCheckedHere(app.flight, id),
+                    onchange: e => updateFlight({ checks: setCheck(app.flight, id, e.target.checked) })
                 }),
-                h('span', {}, name, h('small', { class: 'secondary-text' }, hint), checks[id] && h('small', { class: 'secondary-text' }, `Checked ${checks[id].slice(0, 10)} ${formatClock(checks[id])} UTC`))),
+                h('span', {}, name, h('small', { class: 'secondary-text' }, hint), checks[id] && !isCheckedHere(app.flight, id) && h('small', { class: 'error-text' }, 'You checked this for other airfields.'), isCheckedHere(app.flight, id) && h('small', { class: 'secondary-text' }, `Checked ${checks[id].slice(0, 10)} ${formatClock(checks[id])} UTC`))),
             url && h('a', { class: 'btn', href: url, target: '_blank', rel: 'noopener' }, label))))
     );
 }
@@ -169,11 +182,12 @@ function createDaylight() {
 }
 
 function createAirfieldCards() {
-    const { route, alternate, briefing } = app.flight;
+    const { route, alternate } = app.flight;
+    const briefing = getBriefing(app.flight);
     const list = [['departure', route[0]], ['destination', route.at(-1)], [null, alternate]].filter(([, w]) => getField(w));
     return list.filter(([, w], i) => list.findIndex(([, other]) => other.name === w.name) === i).map(([which, waypoint]) => {
         const airfield = getField(waypoint);
-        const report = briefing?.metars.find(m => m.ident === airfield.ident);
+        const report = getReports(briefing).find(m => m.ident === airfield.ident);
         const wind = report?.wind?.dir != null ? report.wind : briefing?.places?.[which]?.surfaceWind;
         return h('div', { class: 'card' }, h('h3', {}, `${airfield.ident} ${airfield.name}`), createFieldDetails(airfield, wind), getNote(airfield.ident)?.text && h('p', { class: 'phase-notes' }, getNote(airfield.ident).text),
             button('Forecast of the next days', { iconName: 'brief', onClick: () => openForecast(airfield, airfield.ident) }));
@@ -243,8 +257,8 @@ function renderFiling(root) {
             }),
             h('a', { class: 'btn', href: 'https://www.skybriefing.com/', target: '_blank', rel: 'noopener' }, 'File at skybriefing')),
         h('label', { class: 'check-line' }, h('input', {
-            type: 'checkbox', class: 'tick', checked: Boolean(flight.checks.filed),
-            onchange: e => updateFlight({ checks: { ...flight.checks, filed: e.target.checked ? new Date().toISOString() : null } })
+            type: 'checkbox', class: 'tick', 'data-place': 'filed', checked: Boolean(flight.checks.filed),
+            onchange: e => updateFlight({ checks: setCheck(flight, 'filed', e.target.checked) })
         }), h('span', {}, 'Filed. Remind me to close it after landing.'))
     );
 }

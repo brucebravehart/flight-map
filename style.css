@@ -244,6 +244,19 @@ body { display: flex; flex-direction: column; }
 .phase-steps [aria-disabled="true"]:not([aria-current]) { opacity: 0.7; }
 @media (min-width: 700px) { .wide .phase-steps button { flex-direction: row; gap: 8px; min-height: 48px; } }
 
+.map-note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; max-width: 320px; padding: 8px 12px; border-radius: var(--r-control); background: var(--surface); box-shadow: var(--shadow); font-size: 14px; }
+.map-note[hidden] { display: none; }
+.map-note .progress-bar { flex: 1 1 100%; }
+.app.flying #downloads { display: none; }
+
+/* Half of the screen in flight */
+.split-panel { width: calc(50% + var(--safe-right)); }
+.split-panel .with-chart { display: flex; padding: 0 8px 8px; overflow: hidden; }
+.split-panel .side-view .chart { margin: 0; }
+.split-panel .reader > .gps-banner { display: none; } /* The map beside it shows the warning */
+.chart .aircraft line { stroke: var(--text-2); stroke-dasharray: 2 4; }
+.chart .aircraft circle { fill: var(--accent); stroke: var(--bg); stroke-width: 2; }
+
 /* Shows where an open point is solved */
 .pointed { border-radius: var(--r-control); outline: 3px solid var(--accent); outline-offset: 4px; }
 
@@ -443,7 +456,21 @@ body { display: flex; flex-direction: column; }
 .nav-strip > span { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; padding: 8px 12px; }
 .nav-strip > span + span { border-left: 1px solid var(--divider); }
 .nav-strip small { font-size: 13px; line-height: 16px; white-space: nowrap; }
+#instrument-strip > span { padding: 8px 9px; }
+#instrument-strip small { font-size: 12px; }
+/* A value is never shortened, it rather gets a second row. Only the name of the next point can be long. */
+.nav-strip { flex-wrap: wrap; overflow: hidden; }
+#instrument-strip > span,
+#nav-strip > span + span { min-width: max-content; }
+#instrument-strip b,
+#nav-strip > span + span b { max-width: none; overflow: visible; }
 .nav-strip b { max-width: 110px; overflow: hidden; font-size: 22px; font-weight: 600; line-height: 28px; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
+/* The same warning above a dialog or the menu */
+.cover-alert { position: fixed; top: calc(12px + var(--safe-top, 0px)); right: 12px; left: 12px; z-index: 60; flex-wrap: nowrap; max-width: 640px; margin: 0 auto; }
+.cover-alert .btn { flex-shrink: 0; border-color: currentColor; color: inherit; background: transparent; }
+body:has(> .cover-alert) .sheet { padding-top: calc(96px + var(--safe-top)); }
+dialog.under-warning { max-height: calc(100dvh - 200px); overflow: auto; }
+
 #flight-alert { flex-wrap: nowrap; justify-content: space-between; }
 #flight-alert .btn { flex-shrink: 0; border-color: currentColor; }
 
@@ -467,6 +494,35 @@ body { display: flex; flex-direction: column; }
 }
 
 .map-card-content { min-height: 0; overflow-y: auto; }
+/* In flight the card never covers the warning above it or the emergency button below it */
+.app.flying .map-card { bottom: calc(var(--edge) + var(--safe-bottom) + 68px); max-height: 36%; overflow-y: auto; }
+.app.flying .map-card-content { overflow-y: visible; flex-shrink: 0; }
+@media (orientation: landscape) {
+  .app.flying:not(:has(.side-panel:not([hidden]), #split-panel:not([hidden]))) .map-card { right: calc(var(--edge) + var(--safe-right) + 72px); left: calc(var(--edge) + var(--safe-left) + 436px); max-height: 60%; margin-right: 0; }
+}
+@media (max-width: 600px) { .app.flying .map-card { max-height: 32%; } }
+/* Next to a panel the map is small: the card takes the place of the instruments, so the warning stays visible */
+.app.flying:has(.map-card:not([hidden])):has(.side-panel:not([hidden])) :is(.nav-strip, .phase-strip) { display: none; }
+@media (max-width: 600px) and (orientation: portrait) {
+  .app.flying:has(.map-card:not([hidden])) :is(#instrument-strip, .phase-strip) { display: none; }
+  /* If the space is still too small, the warning is on top */
+  .app.flying .top-bar { z-index: 3; }
+  .app.flying .map-card { z-index: 2; }
+  .app.flying:has(.side-panel:not([hidden])) .map-card { bottom: calc(var(--edge) + var(--safe-bottom)); }
+}
+@media (max-height: 500px) {
+  .map-card { max-height: calc(100% - 32px); overflow-y: auto; }
+  .map-card > * { flex-shrink: 0; }
+  .map-card-content { overflow-y: visible; }
+}
+/* Little space: the buttons come before the details, which can be scrolled */
+@media (max-width: 600px), (max-height: 500px) {
+  .app.flying .map-card > * { flex-shrink: 0; }
+  .app.flying .map-card-content { order: 1; }
+  /* An open panel has these values too, and the warning must not cover its tabs */
+  .app.flying:has(.side-panel:not([hidden])) :is(#instrument-strip, #phase-strip) { display: none; }
+  .segmented:has(.emergency-tab) button { padding: 0 3px; font-size: 14px; }
+}
 .map-card h2 { font-size: 18px; }
 .map-card a:not(.btn) { color: var(--accent); }
 
@@ -544,7 +600,10 @@ body { display: flex; flex-direction: column; }
 
 /* Help in flight */
 #btn-emergency { border-color: var(--danger); color: var(--danger); }
-.app:not(.flying) #btn-emergency { display: none; }
+.app:not(.flying) :is(#btn-emergency, #btn-split, #btn-north, #instrument-strip) { display: none; }
+#btn-split[aria-expanded="true"],
+#btn-north[aria-pressed="true"] { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
+.app:has(.view-3d) #btn-north { display: none; }
 .segmented .emergency-tab { color: var(--danger); }
 .segmented .emergency-tab[aria-pressed="true"] { background: var(--danger-fill); color: #fff; }
 .emergency { border: 2px solid var(--danger); }
@@ -625,14 +684,55 @@ body { display: flex; flex-direction: column; }
 
 .document-viewer { width: min(960px, 100vw); max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: auto; padding: calc(12px + var(--safe-top)) 16px 16px; border: 0; background: var(--surface); color: var(--text); overflow: auto; }
 .document-viewer :is(img, canvas) { display: block; width: 100%; height: auto; margin-top: 12px; background: #fff; }
+/* Reading charts and documents, also beside the map */
+.document-viewer.reading[open] { display: flex; flex-direction: column; overflow: hidden; }
+.reader { display: flex; flex: 1; flex-direction: column; gap: 8px; min-height: 0; }
+.reader > [hidden] { display: none; }
+.reader-navigation select { flex: 1; min-width: 0; }
+.reader-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.reader-tools .segmented { flex: 1 1 320px; max-width: 480px; }
+.reader-colors { display: flex; }
+.color-btn { display: grid; place-items: center; width: 48px; height: 48px; padding: 0; border: 0; background: transparent; cursor: pointer; }
+.color-btn i { width: 28px; height: 28px; border: 2px solid var(--surface); border-radius: 50%; box-shadow: 0 0 0 1px var(--border); }
+.color-btn[aria-pressed="true"] i { box-shadow: 0 0 0 3px var(--text); }
+.reader-pages { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+.reader { position: relative; }
+.reader-page { position: relative; width: calc(100% * var(--zoom, 1)); margin-bottom: 12px; background: #fff; }
+.reader-loading { position: absolute; top: 24px; right: 24px; left: 24px; max-width: 320px; margin: 0 auto; padding: 12px 16px; border-radius: var(--r-control); background: var(--surface); }
+.reader-zoom { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 8px; }
+.document-viewer .reader-page canvas,
+.reader-page canvas { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; }
+.reader-page .marks,
+.document-viewer .reader-page .marks { background: none; pointer-events: none; mix-blend-mode: multiply; }
+.drawing .reader-page .marks { pointer-events: auto; cursor: crosshair; touch-action: none; }
+.drawing.with-pen .reader-page .marks { touch-action: pan-x pan-y pinch-zoom; }
+.reader-pages { touch-action: pan-x pan-y; }
+.reader-pages img { display: block; width: calc(100% * var(--zoom, 1)); max-width: none; background: #fff; }
+
+.comparison .compare-choice { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 0 16px; margin: 8px 0; }
+.comparison .check-line span { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.table-scroll { overflow-x: auto; }
+.comparison table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.comparison :is(th, td) { padding: 12px 8px; border-top: 1px solid var(--divider); text-align: right; }
+.comparison th:first-child { color: var(--text-2); font-weight: 400; text-align: left; }
+.comparison thead :is(th, td) { border-top: 0; }
+
+/* Signature of the instructor */
+dialog.signing { max-width: 640px; max-height: calc(100% - 24px); overflow-y: auto; }
+.ink.signature { flex: none; height: 180px; }
+.print-page .ink-image { background: none; }
+.stack [hidden] { display: none; }
+
 .briefing-card { font-size: 20px; }
 .briefing-card > div { padding: 12px 0; border-top: 1px solid var(--divider); }
 .qr-code canvas { display: block; width: 100%; max-width: 300px; margin: 8px auto; image-rendering: pixelated; }
 
 /* Simple mode: in flight only the position, the next point and the way out of trouble */
-.simple .flying :is(#btn-layers, #btn-menu, #btn-notes) { display: none; }
+/* The layers stay, they have the switch that ends this mode */
+.simple .flying :is(#btn-menu, #btn-notes, #btn-split, #btn-north) { display: none; }
 .simple .data-strip dd { font-size: 34px; line-height: 38px; }
 .simple .nav-strip b { font-size: 28px; line-height: 34px; }
+@media (max-width: 600px) { .simple .nav-strip b { max-width: 100px; font-size: 22px; line-height: 28px; } }
 .simple .map-btn { min-width: 68px; min-height: 68px; font-size: 18px; }
 
 /* Night: dark red instead of white, so the eyes stay used to the dark. The map is dimmed. */
@@ -642,11 +742,29 @@ body { display: flex; flex-direction: column; }
   .app { flex-direction: column; }
   .side-panel { width: 100%; height: 50%; padding-top: 12px; }
   .notes-panel { height: 40%; }
+  .split-panel { width: 100%; height: 50%; }
   #phase-panel.wide { top: calc(56px + var(--safe-top)); left: 0; }
+}
+
+/* In flight there are more buttons beside the values. Upright or next to a panel only their symbols fit. */
+@media (orientation: portrait) {
+  .app.flying .map-buttons .map-btn { padding: 0; }
+  .app.flying .map-buttons .map-btn span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+.app.flying:has(.side-panel:not([hidden])) .map-buttons .map-btn { padding: 0; }
+.app.flying:has(.side-panel:not([hidden])) .map-buttons .map-btn span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+@media (orientation: landscape) {
+  .app:has(#split-panel:not([hidden])) .map-buttons { flex-direction: column; }
+  .app:has(#split-panel:not([hidden])) .center-btn { padding: 0; }
+  .app.flying:has(#split-panel:not([hidden])) #btn-notes { padding: 0; }
+  .app.flying:has(#split-panel:not([hidden])) #btn-notes span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .app:has(#split-panel:not([hidden])) .center-btn span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 
 /* Phones, upright or turned: icons only, the names stay readable for screen readers */
 @media (max-width: 600px), (max-height: 500px) {
+  /* Half of this screen would be too small for both */
+  #btn-split { display: none; }
   .map-buttons .map-btn,
   #btn-notes,
   .center-btn { padding: 0; }
@@ -701,9 +819,24 @@ body { display: flex; flex-direction: column; }
 }
 
 @media (max-height: 500px) and (orientation: landscape) {
+  /* Not enough height for everything. The warning has its own place above the buttons, the rest can be scrolled. */
+  .flight-info { max-height: calc(100dvh - 110px); overflow-y: auto; scrollbar-width: none; }
+  .flight-info > * { flex-shrink: 0; }
+  #flight-alert { position: fixed; bottom: calc(var(--edge) + var(--safe-bottom) + 64px); left: calc(var(--edge) + var(--safe-left)); z-index: 5; width: min(420px, calc(100vw - 32px)); }
+  .simple #flight-alert { bottom: calc(var(--edge) + var(--safe-bottom) + 76px); }
+  #gps-banner { order: -1; }
+  .toasts { left: min(452px, 55vw); }
   .zoom-buttons { flex-direction: row; right: calc(var(--edge) + var(--safe-right) + 72px); bottom: calc(var(--edge) + var(--safe-bottom)); }
   .side-panel { width: calc(320px + var(--safe-right)); }
-  .app.flying:has(.side-panel:not([hidden])) .map-buttons { display: none; }
+  .app.flying:has(.side-panel:not([hidden])) .map-buttons,
+  .app.flying:has(.side-panel:not([hidden])) .zoom-buttons { display: none; }
+  /* Beside a panel there is only space above the warning */
+  .app.flying:has(.side-panel:not([hidden])) #flight-alert { width: min(420px, calc(100vw - 352px - var(--safe-left) - var(--safe-right))); }
+  .app.flying:has(.side-panel:not([hidden])) .map-card { bottom: calc(var(--edge) + var(--safe-bottom) + 136px); max-height: 55%; }
+  .app.flying:not(:has(.side-panel:not([hidden]), #split-panel:not([hidden]))) .map-card { right: calc(var(--edge) + var(--safe-right)); max-height: calc(100dvh - 164px); }
+}
+@media (max-height: 500px) and (max-width: 800px) and (orientation: landscape) {
+  .app.flying:has(.side-panel:not([hidden])) :is(.center-btn, .nav-strip) { display: none; }
 }
 
 /* Operational flight plan on paper */

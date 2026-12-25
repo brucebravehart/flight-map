@@ -9,8 +9,12 @@ import {
 import { getInformationAlong } from './official.js';
 import { findUnknownLeg, hasNeighbours } from './neighbours.js';
 import { getClimb, getCruise, getLimits, getPlannedAltitude, getRouteClimb } from './performance.js';
-import { describeWeatherIssues } from './weather.js';
+import { findBrokenRules } from './currency.js';
+import { describeWeatherIssues, getBriefing, getReports } from './weather.js';
+import { options } from './../options.js';
 import { format } from './../units.js';
+
+export const LOW_PROFILE = 500; // ft above the ground on the way, less is an open point
 
 const DAY = 86400000;
 const SOON = 30; // Days before a date of the aircraft runs out
@@ -55,6 +59,26 @@ export function getAltitudeProfile(flight) {
     const elevation = (waypoint) => getField(waypoint)?.elevation ?? null;
     const way = { from: elevation(route[0]), to: elevation(route.at(-1)), limits };
     return { limits, total, at: (d) => getPlannedAltitude(aircraft, flight.altitude, { ...way, flown: d, left: total - d }) };
+}
+
+/**
+ * Another altitude doesn't help where the aircraft still climbs or already descends
+ * @returns {'climb'|'descent'|null} What the plan does at this place
+ */
+export function getSlopeAt(flight, d) {
+    const { at, total } = getAltitudeProfile(flight);
+    const [before, after] = [at(Math.max(0, d - 0.5)), at(Math.min(total, d + 0.5))];
+    return Math.abs(after - before) < 50 ? null : after > before ? 'climb' : 'descent';
+}
+
+/**
+ * @param {{ value: number, d: number }} least - See findLeastClearance()
+ */
+export function describeLowPlan(flight, { value, d }) {
+    const slope = d == null ? null : getSlopeAt(flight, d);
+    const where = d != null ? ` after ${format('distance', d)}` : '';
+    const what = slope === 'climb' ? `The climb from ${flight.route[0].name}` : slope === 'descent' ? `The descent to ${flight.route.at(-1).name}` : 'The planned altitude';
+    return value < 0 ? `${what} is below the ground${where}` : `${what} is only ${format('altitude', value, { step: 100, round: Math.floor })} above the ground${where}`;
 }
 
 // The clearance above the ground belongs to all of this
@@ -208,14 +232,16 @@ export function computeRunway(which, flight = app.flight, used = null) {
     const base = isTakeoff ? aircraft?.takeoffDistance : aircraft?.landingDistance;
     if (!field || field.elevation === null) return null;
 
-    const weather = flight.briefing?.places?.[which];
-    const report = flight.briefing?.metars?.find(m => m.ident === field.ident);
+    const briefing = getBriefing(flight);
+    const weather = briefing?.places?.[which];
+    const report = getReports(briefing).find(m => m.ident === field.ident);
     const temperature = report?.temperature ?? weather?.temperature ?? null;
     const qnh = report?.qnh ?? weather?.qnh ?? null;
     const wind = report?.wind ?? weather?.surfaceWind ?? null;
 
     const rate = ({ runway, end }) => {
-        const surface = flight.surface[which] || (runway && /GR|TURF/i.test(runway.surface) ? 'dry grass' : 'hard');
+        const isSameField = [undefined, field.ident].includes(flight.surface[`${which}Field`]);
+        const surface = (isSameField && flight.surface[which]) || (runway && /GR|TURF/i.test(runway.surface) ? 'dry grass' : 'hard');
         const parts = getWindParts(end, wind);
         const percent = aircraft?.factors?.surfaces?.[surface]?.[index] ?? SURFACES[surface][index];
         return {
@@ -272,6 +298,14 @@ export function describeUnknownAirspaces({ route, alternate }) {
     return isLoaded ? `The app doesn't know all airspaces between ${leg.from.name} and ${leg.to.name}` : 'The airspaces of the neighbouring countries are not loaded';
 }
 
+const getAirfieldsKey = ({ route, alternate }) => [route[0], route.at(-1), alternate].map(w => w?.name ?? '').join(' ');
+
+// What was checked belongs to the airfields of the flight at that time
+export const setCheck = (flight, id, isDone) => ({
+    ...flight.checks, [id]: isDone ? new Date().toISOString() : null, [`${id}Fields`]: isDone ? getAirfieldsKey(flight) : null, ...(id === 'filed' && { filedTime: isDone ? flight.offBlock : null })
+});
+export const isCheckedHere = (flight, id) => Boolean(flight.checks[id]) && (flight.checks[`${id}Fields`] ?? getAirfieldsKey(flight)) === getAirfieldsKey(flight);
+
 export function findOpenPoints(flight = app.flight) {
     const aircraft = getAircraft(flight);
     const pilot = getPilot();
@@ -296,7 +330,12 @@ export function findOpenPoints(flight = app.flight) {
     const unknownAirspaces = describeUnknownAirspaces(flight);
     if (unknownAirspaces) add('plan', unknownAirspaces, true);
     const ground = flight.highestGround?.key === getRouteKey(flight) ? flight.highestGround.value : null;
-    if (ground !== null && flight.altitude < ground + 1000) {
+    // Also the climb and the descent, near the airfields it is always less
+    const least = flight.leastClearance?.key === getProfileKey(flight) ? flight.leastClearance : null;
+    const isTooLow = flight.route.length > 1 && least !== null && least.value !== null && least.value < LOW_PROFILE && !(ground !== null && flight.altitude - ground <= least.value);
+    if (isTooLow) {
+        add('plan', describeLowPlan(flight, least), true, `low-${least.key}`, 'side-view');
+    } else if (ground !== null && flight.altitude < ground + 1000) {
         const height = flight.altitude - ground;
         add('plan', height < 0 ? `Planned altitude is below the terrain (${format('altitude', ground, { step: 100, round: Math.ceil })})` : `Only ${format('altitude', height, { step: 100, round: Math.floor })} above the highest ground`, true, undefined, 'altitude');
     }
@@ -307,8 +346,8 @@ export function findOpenPoints(flight = app.flight) {
             if (min !== null && planned < min - 50) add('plan', `${getLabel(waypoint)}: the minimum altitude of ${format('altitude', min)} is not reached`, true);
             else if (max !== null && planned > max + 50) add('plan', `${getLabel(waypoint)}: the plan is above the maximum altitude of ${format('altitude', max)}`, true);
         }
-        const clearance = flight.leastClearance?.key === getProfileKey(flight) ? flight.leastClearance.value : null;
-        if (limits.length && clearance !== null && clearance < 1000 && !(ground !== null && flight.altitude < ground + 1000)) {
+        const clearance = least?.value ?? null;
+        if (!isTooLow && limits.length && clearance !== null && clearance < 1000 && !(ground !== null && flight.altitude < ground + 1000)) {
             add('plan', clearance < 0 ? 'The altitudes of the waypoints lead below the terrain' : `The altitudes of the waypoints leave only ${format('altitude', clearance, { step: 100, round: Math.floor })} above the ground`, true);
         }
     }
@@ -319,14 +358,22 @@ export function findOpenPoints(flight = app.flight) {
         else if (sunset && sunset - plan.arrival < 3600000) add('brief', `Less than 1 hour from arrival to sunset (${formatClock(sunset)} UTC)`);
     }
 
-    const age = flight.briefing ? (Date.now() - Date.parse(flight.briefing.loaded)) / 3600000 : null;
-    if (age === null) add('brief', 'Weather not loaded, checked elsewhere?', false, undefined, 'weather');
-    else if (age > 3) add('brief', `Weather is ${Math.round(age)} hours old`, false, `old-${flight.briefing.loaded}`, 'weather');
-    for (const issue of flight.briefing ? describeWeatherIssues(flight.briefing) : []) add('brief', issue);
+    const briefing = getBriefing(flight);
+    const age = briefing ? (Date.now() - Date.parse(briefing.loaded)) / 3600000 : null;
+    // Not a task, because without a connection it couldn't be done
+    if (!briefing && flight.briefing) add('brief', 'Load the weather again, the departure or the route has changed', false, `weather-${flight.offBlock}-${getAirfieldsKey(flight)}`, 'weather');
+    else if (age === null) add('brief', 'Weather not loaded, checked elsewhere?', false, undefined, 'weather');
+    else if (age > 3) add('brief', `Weather is ${Math.round(age)} hours old`, false, `old-${briefing.loaded}`, 'weather');
+    for (const issue of briefing ? describeWeatherIssues(briefing) : []) add('brief', issue);
     for (const { id, name } of OFFICIAL_CHECKS) {
         const checked = flight.checks[id];
-        if (!checked) task('brief', `Check ${name}`, `check-${id}`);
+        if (!checked || !isCheckedHere(flight, id)) task('brief', `Check ${name}`, `check-${id}`);
         else if (Math.abs(day - Date.parse(checked)) > 12 * 3600000) add('brief', `${name} checked more than 12 hours before the flight`, false, `${id}-${checked}`, `check-${id}`);
+    }
+
+    const { filed, filedTime } = flight.checks;
+    if (filed && (!isCheckedHere(flight, 'filed') || (filedTime && Math.abs(day - Date.parse(filedTime)) > 30 * 60000))) {
+        add('brief', 'The flight plan was filed for another time or route, change it there too', true, `filed-${flight.offBlock}-${getAirfieldsKey(flight)}`, 'filed');
     }
 
     if (flight.fuelOnBoard === null) task('preflight', 'Enter the fuel on board', 'fuel');
@@ -357,6 +404,7 @@ export function findOpenPoints(flight = app.flight) {
         else if (Date.parse(pilot[key]) - day < 30 * DAY) add('preflight', `${name} expires on ${pilot[key]}`);
     }
     if (flight.persons > 1 && countRecentLandings(day) < 3) add('preflight', `Passengers: only ${countRecentLandings(day)} of 3 landings in 90 days in the logbook`, true);
+    for (const text of findBrokenRules(options.rules, aircraft, app.logbook, day.getTime())) add('preflight', text, true);
     if (!flight.checks.fit) task('preflight', 'Confirm that you are fit to fly', 'fit');
     return points.sort((a, b) => b.isSerious - a.isSerious);
 }

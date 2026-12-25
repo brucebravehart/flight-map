@@ -4,19 +4,17 @@ import { AirfieldDirectory } from './../../flight/airfields.js';
 import { parseOpenAir } from './../../flight/airspaces.js';
 import { AREA_CHARTS, DEFAULT_RADIUS, estimateArea, forgetHome, getAreas, removeArea, storeArea, SWITZERLAND } from './../../flight/areas.js';
 import { downloadFlightData } from './../../flight/flightData.js';
-import { downloadNeighbours, getCycle, hasNeighbours, OFM_SOURCE, OFM_URL } from './../../flight/neighbours.js';
+import { AIRFIELDS_DATE, getFreshness, NEIGHBOURS_DATE, updateItems } from './../../flight/freshness.js';
+import { downloadNeighbours, OFM_SOURCE, OFM_URL } from './../../flight/neighbours.js';
 import { StorageManager } from './../../storageManager.js';
 import { button, confirmDialog, createProgressBar, h, selectField, setCodeInput, toast } from './../../ui.js';
 import { createCoverage } from './coverage.js';
 import { formatSize, measure, measureAll, OWN_DATA, SEEN_CACHES } from './usage.js';
 
 const $ = (id) => document.getElementById(id);
-const MAX_AGE = 28 * 86400000;
 const LOW_SPACE = 300e6;
 const DATA_STORES = ['airfields', 'airspaces', 'points', 'distances', 'variations'];
 const OWN_STORES = OWN_DATA.flatMap(d => d.stores);
-const AIRFIELDS_DATE = 'flighttrack_airfields_date';
-const NEIGHBOURS_DATE = 'flighttrack_neighbours_date';
 const storage = new StorageManager();
 const fields = new AirfieldDirectory();
 const coverage = createCoverage($('coverage'));
@@ -75,7 +73,7 @@ async function run(id, work, area = null) {
     if (running) return;
     if (!navigator.onLine) return toast('You are offline. Connect to the internet to download.', { type: 'error' });
     if (area && usage.free !== null && estimateArea(area) * 1.1 > usage.free) return toast('Not enough free space on this device. Delete something first.', { type: 'error' });
-    const task = running = { id, area, isStopped: false, bar: createProgressBar() };
+    const task = running = { id, area, isStopped: false, bar: createProgressBar(), status: h('p', { class: 'small', role: 'status' }) };
     render();
     navigator.storage?.persist?.(); // Asks the browser not to clear the data
     const lock = await navigator.wakeLock?.request('screen').catch(() => null); // A dark screen stops downloads
@@ -99,7 +97,7 @@ async function run(id, work, area = null) {
 function renderSummary() {
     const { total, free, isPersistent } = usage;
     const add = (list) => list.reduce((a, b) => a + b, 0);
-    const isOld = getDataState().some(s => s.isOld);
+    const old = getDataState().filter(s => s.isOld);
     $('summary').replaceChildren(...[
         h('p', { class: 'total' }, `About ${formatSize(total)}`),
         h('p', { class: 'secondary-text' }, free === null ? 'used on this device' : `used on this device, up to ${formatSize(free)} more available`),
@@ -107,11 +105,13 @@ function renderSummary() {
         h('div', { class: 'sizes' },
             sizeRow('Flight data', sizeOf(DATA_STORES)), sizeRow('Stored areas', add(Object.values(usage.areas))), sizeRow('Maps you looked at', add(usage.seen.map(([, bytes]) => bytes))),
             sizeRow('Your own data', sizeOf(OWN_STORES)), sizeRow('The app itself', usage.app)),
-        isOld && action('Update flight data', { className: 'primary', iconName: 'download', onClick: updateOld }),
+        running?.id === 'all' ? h('div', {}, h('p', { class: 'small' }, 'Keep this page open until it is finished.'), running.status, running.bar, button('Stop', { onClick: () => { running.isStopped = true; } }))
+            : [h('p', { class: old.length ? 'warn-text' : 'ok-text' }, old.length ? `Old: ${old.map(s => s.name).join(', ')}` : 'Everything you have stored is up to date.'),
+                old.length > 0 && action('Update everything', { className: 'primary', iconName: 'download', onClick: updateOld })],
         h('p', { class: isPersistent ? 'ok-text' : 'secondary-text' }, isPersistent ? 'Protected: the browser does not delete this data by itself.'
             : 'Not protected: the browser may delete the data when space is low or the app is not used for a long time. Installing the app on the home screen helps.'),
         !isPersistent && navigator.storage?.persist && button('Protect the data', { onClick: protect })
-    ].filter(Boolean));
+    ].flat().filter(Boolean));
 }
 
 async function protect() {
@@ -125,14 +125,7 @@ async function protect() {
 
 function getDataState() {
     const { airspaces, stores } = usage;
-    const hasAirfields = stores.airfields.count > 0;
-    const hasAreas = airspaces.some(s => s.source === OFM_SOURCE);
-    const date = localStorage.getItem(NEIGHBOURS_DATE);
-    const isComplete = hasNeighbours(airspaces) && stores.distances.count > 0 && stores.variations.count > 0; // Earlier versions loaded less
-    return [
-        { id: 'data', isStored: hasAirfields, isOld: hasAirfields && !(Date.now() - Date.parse(localStorage.getItem(AIRFIELDS_DATE)) < MAX_AGE) },
-        { id: 'neighbours', isStored: hasAreas, isOld: hasAreas && !(date && getCycle(new Date(date)) === getCycle() && isComplete) }
-    ];
+    return getFreshness({ hasAirfields: stores.airfields.count > 0, airspaces, isComplete: stores.distances.count > 0 && stores.variations.count > 0 }); // Earlier versions loaded less
 }
 
 const loadData = () => run('data', async (task) => {
@@ -145,9 +138,14 @@ const loadNeighbours = () => run('neighbours', async (task) => {
 });
 
 async function updateOld() {
-    const [data, neighbours] = getDataState();
-    if (data.isOld) await loadData();
-    if (neighbours.isOld) await loadNeighbours();
+    const items = getDataState().filter(s => s.isOld);
+    await run('all', async (task) => {
+        const failed = await updateItems(storage, items, {
+            onStart: ({ name }, i) => { task.status.textContent = `${i + 1} of ${items.length}: ${name}`; }, onProgress: task.bar.set, isStopped: () => task.isStopped
+        });
+        if (failed.length) throw Object.assign(new Error('Not everything was updated'), { userMessage: `Not updated: ${failed.join(', ')}. Check your connection and try again.` });
+        return task.isStopped ? 'Stopped. What was loaded is kept.' : 'Everything is up to date';
+    });
 }
 
 function renderData() {
@@ -238,7 +236,7 @@ function renderAreas() {
     const items = areas.map(area => createItem({
         id: area.id, name: area.name, size: formatSize(usage.areas[area.id] || 0),
         state: [...listMaps(area), !isCountry(area) && `${area.radius} NM around`, area.stored && `Stored ${area.stored.slice(0, 10)}`].filter(Boolean).map(text => [text])
-            .concat([area.isComplete ? ['Complete', 'ok-text'] : ['Not complete', 'warn-text']]),
+            .concat([!area.isComplete ? ['Not complete', 'warn-text'] : getDataState().some(s => s.id === area.id && s.isOld) ? ['Update recommended', 'warn-text'] : ['Complete', 'ok-text']]),
         actions: [button('Show on map', { onClick: () => coverage.show(area) }), canStore && (area.isComplete ? action('Update', { iconName: 'download', onClick: () => loadArea(area, true) })
             : action('Continue', { className: 'primary', iconName: 'download', onClick: () => loadArea(area) })),
         action('Delete', { className: 'danger', onClick: () => deleteArea(area) })]
