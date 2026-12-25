@@ -1,7 +1,7 @@
 // Changes of the route that can be taken back
 
 import { toast } from './../ui.js';
-import { app, setRoute } from './context.js';
+import { app, updateFlight } from './context.js';
 
 const DURATION = 10000;
 
@@ -11,14 +11,15 @@ const DURATION = 10000;
  */
 export async function changeRoute(change, text = 'Route changed', onUndo = () => { }) {
     const { flight } = app;
-    const before = flight.route;
+    const { route, activeLeg, direct } = flight; // In flight, the guidance goes on where it was
     await change();
     const after = flight.route;
     toast(text, {
         duration: DURATION, action: { label: 'Undo', onClick: () => {
-                if (app.flight !== flight || flight.route !== after) return;
+                // The flight may be closed meanwhile
+                if (flight.isDeleted || flight.status === 'done' || flight.route !== after) return;
                 onUndo();
-                setRoute(before).catch(err => console.error(err));
+                updateFlight({ route, activeLeg, direct }, flight).catch(err => console.error(err));
             } }
     });
 }

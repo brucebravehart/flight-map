@@ -1,4 +1,4 @@
-const VERSION = '0.0.51'
+const VERSION = '0.0.52'
 // One app cache per version, so an update can't overwrite the files of the running version
 const CACHE_PREFIX = 'flight-tracker-';
 const CACHE_NAME = `${CACHE_PREFIX}${VERSION}`;

@@ -99,11 +99,13 @@ export function renderPlan(root, signal) {
                     const { aircraftId, loads, fuelOnBoard } = app.flight;
                     updateFlight({ aircraftId: id, loads: {}, fuelOnBoard: null });
                     if (fuelOnBoard !== null || Object.keys(loads).length) offerUndo('Another aircraft: enter fuel and load again.', () => {
-                        if (app.flight !== flight) return;
+                        if (flight.isDeleted || flight.status !== 'planned') return;
                         localStorage.setItem('flighttrack_last_aircraft', aircraftId);
                         const select = root.querySelector('.aircraft-choice select');
                         if (select) select.value = aircraftId;
-                        updateFlight({ aircraftId, loads, fuelOnBoard });
+                        updateFlight({ aircraftId, loads, fuelOnBoard }, flight).then(() => {
+                            if (app.flight === flight && app.stage !== 'plan') app.showStage(app.stage); // Its fields show the values from before
+                        });
                     });
                 }))
                 : h('a', { class: 'btn primary', href: './settings/aircraft/?new', 'data-place': 'aircraft' }, 'Add your aircraft'),

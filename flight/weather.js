@@ -191,7 +191,12 @@ export function getBriefing(flight) {
     if (!flight.route.length || Math.abs(Date.parse(flight.offBlock) - Date.parse(briefing.offBlock)) > MAX_SHIFT) return null;
     const places = getWeatherPlaces(flight);
     // The place on the way may move a little
-    return places.every((p, i) => briefing.points[i] && distance(p, briefing.points[i]) < (i === 1 ? 20 : 2)) ? briefing : null;
+    if (!places.every((p, i) => briefing.points[i] && distance(p, briefing.points[i]) < (i === 1 ? 20 : 2))) return null;
+    if (flight.alternate || !briefing.alternate) return briefing;
+    // The alternate was removed, so its weather doesn't matter any more
+    const isNeeded = ({ ident }) => !briefing.onlyAlternate.includes(ident);
+    const isEnd = ({ name }) => [flight.route[0].name, flight.route.at(-1).name].includes(name);
+    return { ...briefing, forecasts: briefing.forecasts.filter(f => f.name !== briefing.alternate || isEnd(f)), metars: briefing.metars.filter(isNeeded), tafs: briefing.tafs.filter(isNeeded) };
 }
 
 // Texts are made when they are shown, because the units can change

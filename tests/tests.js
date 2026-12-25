@@ -458,12 +458,22 @@ test('weather of another flight', () => {
     equal(getBriefing({ ...flight, route: [] }), null, 'no route');
     equal(getBriefing({ ...flight, alternate: { lng: 7.1, lat: 46.2 } }), null, 'an alternate without weather');
     ok(getBriefing({ ...flight, status: 'flying', offBlock: '2026-06-21T14:00:00Z' }), 'kept in flight');
+    const briefed = { ...flight, alternate: { name: 'LSGR', lng: 7.68, lat: 46.61 } };
+    briefed.briefing = { ...flight.briefing, points: getWeatherPlaces(briefed), alternate: 'LSGR', onlyAlternate: ['LSGR'], tafs: [], forecasts: [{ name: 'LSZB' }, { name: 'LSGR' }], metars: [{ ident: 'LSGR' }] };
+    equal(getBriefing(briefed).forecasts.length, 2, 'with the alternate');
+    const without = getBriefing({ ...briefed, alternate: null });
+    equal([without.forecasts.map(f => f.name), without.metars.length], [['LSZB'], 0], 'alternate removed');
     const find = (changes, text) => findOpenPoints({ ...flight, ...changes }).find(p => text.test(p.text));
     equal(find({ route: [bern, thun] }, /Load the weather again/)?.isTask, false, 'can be accepted without a connection');
     equal(getBriefing({ ...flight, status: 'flying', route: [bern, thun], briefing: { ...flight.briefing, places: { destination: {} } } }).places.destination, null, 'new destination in flight');
     // Ticks belong to the airfields
     flight.checks = setCheck(flight, 'notam', true);
     equal([find({}, /^Check NOTAM/), Boolean(find({ route: [bern, thun] }, /^Check NOTAM/))], [undefined, true], 'NOTAM');
+    const withAlternate = { ...flight, alternate: { name: 'LSGR', lng: 7.68, lat: 46.61 } };
+    withAlternate.checks = setCheck(withAlternate, 'notam', true);
+    equal(find(withAlternate, /^Check NOTAM/), undefined, 'with an alternate');
+    equal(find({ ...withAlternate, alternate: null }, /^Check NOTAM/), undefined, 'alternate removed');
+    ok(find({ ...withAlternate, alternate: { name: 'LSGK', lng: 7.25, lat: 46.48 } }, /^Check NOTAM/), 'another alternate');
     flight.checks = setCheck(flight, 'filed', true);
     equal([find({}, /was filed/), Boolean(find({ offBlock: '2026-06-21T12:00:00Z' }, /was filed/)), Boolean(find({ route: [bern, thun] }, /was filed/))], [undefined, true, true], 'filed');
 });

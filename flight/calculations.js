@@ -304,7 +304,13 @@ const getAirfieldsKey = ({ route, alternate }) => [route[0], route.at(-1), alter
 export const setCheck = (flight, id, isDone) => ({
     ...flight.checks, [id]: isDone ? new Date().toISOString() : null, [`${id}Fields`]: isDone ? getAirfieldsKey(flight) : null, ...(id === 'filed' && { filedTime: isDone ? flight.offBlock : null })
 });
-export const isCheckedHere = (flight, id) => Boolean(flight.checks[id]) && (flight.checks[`${id}Fields`] ?? getAirfieldsKey(flight)) === getAirfieldsKey(flight);
+export function isCheckedHere(flight, id) {
+    if (!flight.checks[id]) return false;
+    const now = getAirfieldsKey(flight);
+    const then = flight.checks[`${id}Fields`] ?? now;
+    // Without the alternate there is nothing new to read. But it is part of a filed flight plan.
+    return then === now || (!flight.alternate && id !== 'filed' && then.startsWith(now));
+}
 
 export function findOpenPoints(flight = app.flight) {
     const aircraft = getAircraft(flight);

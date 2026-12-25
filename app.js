@@ -73,7 +73,7 @@ try {
     console.error(err);
     toast('Saved charts could not be opened. Close the app and open it again.', { type: 'error' });
 }
-mapUI = new MapManager('map', storage, {
+const mapEvents = {
     onFollowChange: showFollowing,
     onTurn: (bearing) => { $('btn-north').firstElementChild.style.transform = `rotate(${-bearing}deg)`; },
     onChartsChange: () => {
@@ -110,7 +110,15 @@ mapUI = new MapManager('map', storage, {
     onMapClick: (position, fieldId, others) => {
         whenLoaded(() => openMapCard(position, fieldId, others).catch(err => console.error(err)));
     }
-});
+};
+try {
+    mapUI = new MapManager('map', storage, mapEvents);
+} catch (err) {
+    // Without the library of the map or without graphics memory
+    $('map-status').hidden = true;
+    toast('The map could not be started. Check your connection and try again.', { type: 'error', duration: 1e9, action: { label: 'Try again', onClick: () => location.reload() } });
+    throw err;
+}
 showFollowing(mapUI.following);
 renderLayers();
 renderExtraLayers();

@@ -9,7 +9,9 @@ import { downloadNeighbours, hasNeighbours } from './../flight/neighbours.js';
 import { clearAircraftDraft, createAircraft, createAircraftForm, readAircraftDraft } from './../settings/aircraft/form.js';
 import { StorageManager } from './../storageManager.js';
 import { addChartFiles, startAligning } from './../settings/overlays/queue.js';
-import { button, chartTitle, createProgressBar, field, h, setCodeInput, setFieldError, toast } from './../ui.js';
+import { button, chartTitle, createProgressBar, field, h, selectField, setCodeInput, setFieldError, toast } from './../ui.js';
+import { options, setOptions } from './../options.js';
+import { t } from './../translate.js';
 import { createUnitsForm } from './../units.js';
 
 const $ = (id) => document.getElementById(id);
@@ -45,7 +47,7 @@ const STEPS = [
             unknown: ['Not allowed yet', 'open'], waiting: ['Waiting for GPS…', 'open'], on: ['On', 'done'], weak: ['Allowed, no GPS signal yet', 'done'],
             off: ['Off. Allow it in the settings of your device, then try again.', 'open'], missing: ['This device has no location service', 'open']
         }[location]),
-        render: () => [createStatus()],
+        render: () => [createLanguageField(), createStatus()],
         getAction: () => location !== 'missing' && { label: location === 'off' ? 'Try again' : 'Allow location', run: requestLocation, disabled: location === 'waiting' }
     },
     {
@@ -163,10 +165,10 @@ function show() {
     message = '';
     updateStep = () => { };
     $('progress').replaceChildren(...STEPS.map((s, i) => h('li', { class: i < current ? 'past' : i === current ? 'current' : '' })));
-    $('progress').setAttribute('aria-label', step ? `Step ${current + 1} of ${STEPS.length}` : 'All steps');
-    $('count').textContent = step ? `Step ${current + 1} of ${STEPS.length}` : 'Overview';
-    $('title').textContent = step ? step.title : 'Ready';
-    $('text').textContent = step ? step.text : 'Lines with ! are not done yet. Tap one to add it now, or do it later in the settings.';
+    $('progress').setAttribute('aria-label', t(step ? `Step ${current + 1} of ${STEPS.length}` : 'All steps'));
+    $('count').textContent = t(step ? `Step ${current + 1} of ${STEPS.length}` : 'Overview');
+    $('title').textContent = t(step ? step.title : 'Ready');
+    $('text').textContent = t(step ? step.text : 'Lines with ! are not done yet. Tap one to add it now, or do it later in the settings.');
     $('btn-skip-all').hidden = !step;
     $('content').replaceChildren(...(step ? step.render() : renderOverview()));
     refresh();
@@ -196,11 +198,20 @@ function refresh() {
     ].filter(Boolean));
 }
 
+// Chosen first, so the other steps are easy to read
+function createLanguageField() {
+    const names = [['en', 'English'], ['de', 'Deutsch'], ['fr', 'Français'], ['it', 'Italiano']];
+    return h('div', { class: 'card fields' }, selectField('Language', options.language, names, (language) => {
+        setOptions({ language });
+        window.location.reload();
+    }));
+}
+
 function createStatus() {
     const status = h('p', { class: 'card status', role: 'status' });
     updateStep = () => {
         const [text, state, progress] = STEPS[current].getState();
-        status.replaceChildren(text, ...(state === 'running' ? [createProgressBar(progress)] : []));
+        status.replaceChildren(t(text), ...(state === 'running' ? [createProgressBar(progress)] : []));
         status.className = `card status ${state === 'done' ? 'ok-text' : /fail|Off\.|missing|no location/.test(text) ? 'error-text' : 'secondary-text'}`;
     };
     return status;
@@ -360,18 +371,18 @@ function renderHome() {
         }
     }, h('b', {}, f.ident), h('span', {}, f.name)))));
     const input = h('input', {
-        type: 'search', placeholder: 'ICAO code or name', oninput: search,
+        type: 'search', placeholder: t('ICAO code or name'), oninput: search,
         onkeydown: (e) => { if (e.key === 'Enter') results.querySelector('button')?.click(); }
     });
     setCodeInput(input);
-    input.setAttribute('aria-label', 'Home airfield');
+    input.setAttribute('aria-label', t('Home airfield'));
     const hint = h('p', { class: 'secondary-text' });
     updateStep = () => {
         updateStatus();
         input.disabled = fields.isEmpty;
         hint.hidden = !fields.isEmpty;
         const isRunning = data.state === 'running';
-        hint.replaceChildren(isRunning ? 'The airfields are still loading, one moment…' : 'The list of airfields is missing. Go back to the flight data to download it.',
+        hint.replaceChildren(t(isRunning ? 'The airfields are still loading, one moment…' : 'The list of airfields is missing. Go back to the flight data to download it.'),
             ...(isRunning ? [createProgressBar(data.progress)] : []));
     };
     return [h('div', { class: 'card search' }, input, results, hint), status];

@@ -73,9 +73,11 @@ export async function loadBriefing() {
             ...(flight.alternate ? [{ ...flight.alternate, time: arrival }] : [])
         ];
         // Small airfields have no METAR, so ask the larger ones around as well
-        const stations = [flight.route[0], destination, flight.alternate].filter(Boolean).flatMap(w => [
+        const getStations = (waypoints) => waypoints.filter(Boolean).flatMap(w => [
             w.name, ...app.fields.nearest(w, 3, f => f.size >= 2).filter(n => n.distance < 40).map(n => n.airfield.ident)
         ]).filter(ident => /^[A-Z]{4}$/.test(ident));
+        const stations = getStations([flight.route[0], destination, flight.alternate]);
+        const besides = getStations([flight.route[0], destination]);
         const [metars, forecasts, tafs, foehn] = await Promise.allSettled([
             fetchMetars([...new Set(stations)]), fetchForecast(points, flight.altitude), fetchTafs([...new Set(stations)]), fetchFoehn(flight)
         ]);
@@ -87,6 +89,8 @@ export async function loadBriefing() {
         const loaded = new Date().toISOString();
         const briefing = {
             loaded, offBlock, points: places, // The flight it belongs to
+            alternate: flight.alternate?.name ?? null,
+            onlyAlternate: [flight.alternate?.name, ...stations].filter(name => name && !besides.includes(name)),
             metars: reports, forecasts: rows, tafs: tafs.value || [], foehn: foehn.value ?? null,
             places: { departure: at(0), destination: at(2) },
             qnh: getReports({ loaded, offBlock, metars: reports })[0]?.qnh ?? at(0)?.qnh ?? null
