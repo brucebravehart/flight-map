@@ -4,6 +4,7 @@ import { button, createProgressBar, h, toast } from './../ui.js';
 import { format } from './../units.js';
 import { computePlan, getAltitudeProfile, getWindKey } from './calculations.js';
 import { app, getLabel, getRouteName, setRoute } from './context.js';
+import { getLegAltitudes } from './performance.js';
 import { formatDuration, windComponents } from './nav.js';
 import { getProfile } from './terrain.js';
 import { changeRoute } from './undo.js';
@@ -38,7 +39,7 @@ export function rateRoute(flight, route, winds, samples = []) {
 async function compare(flight, routes) {
     // The wind of all routes with one request
     const time = new Date(Date.parse(flight.offBlock) + HOUR / 2);
-    const middles = routes.map(({ route }) => route.slice(1).map((to, i) => ({ lng: (route[i].lng + to.lng) / 2, lat: (route[i].lat + to.lat) / 2, time })));
+    const middles = routes.map(({ route }) => route.slice(1).map((to, i) => ({ lng: (route[i].lng + to.lng) / 2, lat: (route[i].lat + to.lat) / 2, altitude: getLegAltitudes({ ...flight, route })[i], time })));
     let winds = null;
     if (!flight.manualWind) {
         try {
@@ -128,8 +129,8 @@ function createTable(rows, onUse) {
                 line('Highest ground', r => r.highest, v => format('altitude', v, { step: 100 }), Math.min),
                 line('Least clearance', r => r.clearance, v => format('altitude', v, { step: 100, round: Math.floor }), Math.max, true),
                 h('tr', {}, h('td'), rows.map(r => h('td', {}, r.id === 'own' ? 'Chosen' : button('Use', { onClick: () => onUse(r.route) }))))))),
-        rows.some(isLow) ? h('p', { class: 'error-text' }, `Red routes come closer than ${format('altitude', LOW)} to the ground at ${format('altitude', flight.altitude)}.`) : '',
+        rows.some(isLow) ? h('p', { class: 'error-text' }, `Red routes come closer than ${format('altitude', LOW)} to the ground at the planned altitudes.`) : '',
         rows.some(r => r.tailwind === null) ? h('p', { class: 'caution-text' }, 'Without wind, the forecast is not available.') : '',
-        h('p', { class: 'small secondary-text' }, `With the aircraft, the altitude and the time of ${getRouteName(flight)}. + is tailwind. Green: the best value. Airspaces and weather are not considered.`)
+        h('p', { class: 'small secondary-text' }, `With the aircraft and the time of ${getRouteName(flight)}. + is tailwind. Green: the best value. Airspaces and weather are not considered.`)
     ];
 }

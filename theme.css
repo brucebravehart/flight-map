@@ -380,6 +380,11 @@ button:active { filter: brightness(1.25); }
 .chart .second { stroke: var(--text); stroke-dasharray: 5 4; stroke-opacity: 0.75; }
 .key-line, .key-second { height: 0 !important; border-radius: 0 !important; border-top: 2px solid var(--accent); }
 .key-second { border-top: 2px dashed var(--text); }
+.chart .section rect { fill: var(--raised); }
+.chart .section text { fill: var(--text-2); font-weight: 600; }
+.chart .section line { stroke: var(--divider); stroke-width: 1; }
+.chart .section.current rect { fill: var(--accent); }
+.chart .section.current text { fill: var(--on-accent); }
 .chart .upright { stroke: var(--text-2); stroke-width: 1; stroke-dasharray: 2 4; }
 .chart-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--text-2); font-size: 14px; }
 .chart-legend span { display: flex; align-items: center; gap: 6px; }

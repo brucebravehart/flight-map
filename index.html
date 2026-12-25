@@ -96,7 +96,7 @@
                 <button id="btn-plan" class="btn map-btn primary" type="button" data-icon="plan" aria-controls="phase-panel"><span>Plan</span></button>
                 <button id="btn-notes" class="btn map-btn" type="button" data-icon="notes" aria-expanded="false"
                     aria-controls="notes-panel"><span>Notes</span></button>
-                <button id="btn-split" class="btn map-btn icon-only" type="button" data-icon="split" aria-label="Split view" aria-expanded="false" aria-controls="split-panel"></button>
+                <button id="btn-split" class="btn map-btn" type="button" data-icon="splitBelow" aria-expanded="false" aria-controls="split-panel"><span>Side view</span></button>
                 <button id="btn-emergency" class="btn map-btn" type="button" data-icon="sos"><span>Emergency</span></button>
             </div>
             <div id="zoom-buttons" class="zoom-buttons" hidden>
@@ -128,7 +128,9 @@
 
         <section id="split-panel" class="side-panel split-panel" aria-label="Split view" hidden>
             <div class="row">
+                <h2 id="split-title" class="grow">Side view</h2>
                 <div id="split-tabs" class="segmented grow" role="group" aria-label="Beside the map"></div>
+                <button id="btn-split-layout" class="btn quiet icon-only" type="button"></button>
                 <button id="btn-split-close" class="btn quiet icon-only" type="button" data-icon="close" aria-label="Close split view"></button>
             </div>
             <div id="split-content" class="stack phase-content"></div>

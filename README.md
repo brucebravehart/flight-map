@@ -8,7 +8,7 @@ This is both a website and Progressive Web-App (PWA) to plan and execute flights
 - In flight, the app follows the phases (departure, en route, arrival, landing) by itself and shows the prepared frequencies, charts, notes and checklist
 - Official ICAO and glider chart, topographic map and aerial photo of Switzerland, airspaces, airfields, navaids with their Morse code
 - Route with wind, times and fuel, and a side view with the ground, the airspaces, the climb and the descent
-- Waypoints with an own name, remark, frequency and a minimum or maximum altitude that the climb and descent take into account
+- An altitude for each waypoint: the plan climbs as soon as a point is passed and descends just in time for the next one. Own names, remarks and frequencies
 - Own places with a name and a remark, and a search for towns and mountains in Switzerland
 - Magnetic variation of the place by itself, from the airfields and navaids around it
 - Cruising altitudes and departure times compared, climb and descent, turn-back point, power settings
@@ -41,7 +41,8 @@ This is both a website and Progressive Web-App (PWA) to plan and execute flights
 - Own reminders at a time, after take-off, or before and after a place, for example "change frequency 5 NM before W"
 - More instruments in flight, chosen under Layers: vertical speed, distance off the route, distance, time and arrival at the destination
 - Map with the direction of flight at the top. It turns in steps, to save battery
-- Split view on tablets: the map next to the side view with the own position, the waypoints or a chart
+- Split view on tablets, while planning and in flight: the side view with terrain, airspaces, flight phases and the own position below or beside the map. In flight also the waypoints or a chart
+- Phones: in flight the displays cover about a third of the screen, the rest is map
 - Several routes side by side: distance, time, fuel, wind, highest ground and least clearance
 - Altimeter error in cold air at the planned altitude, in the briefing
 - Measuring distance, direction and time between two points, and planning an earlier flight again

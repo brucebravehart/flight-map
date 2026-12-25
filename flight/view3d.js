@@ -7,7 +7,7 @@ import { app, events, getAircraft, getField } from './context.js';
 import { addAirspace, createAircraftMesh, Lines, Solids, toColor } from './mesh.js';
 import { bearing, destination, distance, FEET, isInside, samplePath, turn } from './nav.js';
 import { loadObstacles } from './obstacles.js';
-import { getLimits, getPlannedAltitude } from './performance.js';
+import { getAltitudes, getLevels, getPlannedAltitude, getTopAltitude } from './performance.js';
 import { Scene3d } from './scene3d.js';
 import { getLiftedCircuit } from './places.js';
 import { getElevation } from './terrain.js';
@@ -377,7 +377,7 @@ async function showPlace() {
     }
     const { map, following } = app.map;
     const fix = app.gps?.fix;
-    const altitude = fix?.altitude ?? ((app.active || app.flight)?.altitude || 5000) / FEET;
+    const altitude = fix?.altitude ?? (app.active || app.flight ? getTopAltitude(app.active || app.flight) : 5000) / FEET;
     const place = following && fix ? fix : { ...map.getCenter(), altitude, time: fix?.time ?? Date.now() };
     isBuilding = true;
     try {
@@ -410,11 +410,14 @@ const toLocal = (origin) => {
  * Planned altitude on a way of getWay()
  * @returns {Function} (NM from its beginning) => ft
  */
-function getWayAltitude(flight, { points, flown, end }) {
+function getWayAltitude(flight, { points, flown, end, isDirect, altitude }) {
     const total = samplePath(points, 100).at(-1).d;
     const aircraft = getAircraft(flight);
-    const way = { from: getField(flight.route[0])?.elevation ?? null, to: getField(end)?.elevation ?? null, limits: getLimits(flight.route) };
-    return d => getPlannedAltitude(aircraft, flight.altitude, { ...way, flown: flown + d, left: total - d });
+    const way = { from: getField(flight.route[0])?.elevation ?? null, to: getField(end)?.elevation ?? null };
+    // A direct way keeps the altitude of the point it leads to
+    const levels = isDirect ? getLevels({ route: [points[0], { ...points[1], altitude }, ...points.slice(2)], altitude: flight.altitude }) : getLevels(flight);
+    if (isDirect) way.from = null;
+    return d => getPlannedAltitude(aircraft, levels, { ...way, flown: flown + d, left: total - d });
 }
 
 /**
@@ -579,10 +582,11 @@ function buildGates(fix) {
 }
 
 // The route from the beginning of the current leg. A direct-to leaves out what was before.
-function getWay({ route, direct, activeLeg }) {
+function getWay({ route, direct, activeLeg, altitude }) {
     if (direct) {
+        const altitudes = getAltitudes({ route, altitude });
         const index = route.findIndex((w, i) => i > 0 && w.lng === direct.to.lng && w.lat === direct.to.lat);
-        return { points: [direct.from, direct.to, ...(index > 0 ? route.slice(index + 1) : [])], flown: Infinity, end: index > 0 ? route.at(-1) : direct.to };
+        return { points: [direct.from, direct.to, ...(index > 0 ? route.slice(index + 1) : [])], flown: 0, isDirect: true, altitude: altitudes[index > 0 ? index : Math.max(1, activeLeg || 1)] ?? altitude, end: index > 0 ? route.at(-1) : direct.to };
     }
     const leg = Math.max(1, activeLeg || 1);
     if (!route[leg]) return null;

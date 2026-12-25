@@ -97,15 +97,18 @@ export async function fetchForecast(points, altitude) {
  */
 export async function loadForecast(points, from, to, altitude) {
     const hour = (time) => new Date(time).toISOString().slice(0, 13) + ':00';
-    const upper = Math.max(1, LEVELS.findIndex(([, height]) => height >= altitude));
-    const levels = altitude > LEVELS.at(-1)[1] ? LEVELS.slice(-2) : LEVELS.slice(upper - 1, upper + 1);
+    const altitudes = points.map(p => p.altitude ?? altitude);
+    const around = altitudes.map((feet) => {
+        const upper = Math.max(1, LEVELS.findIndex(([, height]) => height >= feet));
+        return feet > LEVELS.at(-1)[1] ? LEVELS.slice(-2) : LEVELS.slice(upper - 1, upper + 1);
+    });
     const params = new URLSearchParams({
         latitude: points.map(p => p.lat.toFixed(3)).join(),
         longitude: points.map(p => p.lng.toFixed(3)).join(),
         hourly: [
             'temperature_2m', 'pressure_msl', 'wind_speed_10m', 'wind_direction_10m', 'wind_gusts_10m', 'precipitation', 'weather_code',
             'cloud_cover_low', 'cloud_cover_mid', 'visibility', 'freezing_level_height',
-            ...levels.flatMap(([level]) => [`wind_speed_${level}hPa`, `wind_direction_${level}hPa`])
+            ...[...new Set(around.flat())].flatMap(([level]) => [`wind_speed_${level}hPa`, `wind_direction_${level}hPa`])
         ].join(),
         start_hour: hour(from.getTime()),
         end_hour: hour(to.getTime() + HOUR),
@@ -119,12 +122,12 @@ export async function loadForecast(points, from, to, altitude) {
         const index = hourly.time.findIndex(time => Math.abs(Date.parse(`${time}Z`) - moment) <= HOUR / 2);
         const get = (name) => (index < 0 ? null : hourly[name][index] ?? null);
         if (get('temperature_2m') === null) return null;
-        const winds = levels.map(([level]) => ({ dir: get(`wind_direction_${level}hPa`), speed: get(`wind_speed_${level}hPa`) }));
-        const [low, high] = levels.map(([, height]) => height);
+        const winds = around[i].map(([level]) => ({ dir: get(`wind_direction_${level}hPa`), speed: get(`wind_speed_${level}hPa`) }));
+        const [low, high] = around[i].map(([, height]) => height);
         const freezing = get('freezing_level_height');
         return {
-            time: moment.toISOString(),
-            wind: winds.some(w => w.speed === null) ? null : mixWinds(winds, Math.min(1, Math.max(0, (altitude - low) / (high - low)))),
+            time: moment.toISOString(), altitude: altitudes[i],
+            wind: winds.some(w => w.speed === null) ? null : mixWinds(winds, Math.min(1, Math.max(0, (altitudes[i] - low) / (high - low)))),
             surfaceWind: { dir: get('wind_direction_10m'), speed: Math.round(get('wind_speed_10m')), gust: Math.round(get('wind_gusts_10m')) },
             temperature: Math.round(get('temperature_2m')),
             qnh: Math.round(get('pressure_msl')),

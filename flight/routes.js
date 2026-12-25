@@ -2,6 +2,7 @@
 
 import { button, confirmDialog, downloadFile, field, h, toast } from './../ui.js';
 import { app, getField, getRouteName, setRoute, toWaypoint } from './context.js';
+import { getTopAltitude } from './performance.js';
 import { openComparison } from './compare.js';
 import { distance, FEET } from './nav.js';
 import { changeRoute } from './undo.js';
@@ -270,7 +271,7 @@ export function createRoutesCard() {
                     button('KML', { iconName: 'download', onClick: () => downloadFile(`${getRouteName(app.flight)}.kml`, toKml(getRouteName(app.flight), app.flight.route), 'application/vnd.google-earth.kml+xml') }),
                     button('Garmin FPL', { iconName: 'download', onClick: () => downloadFile(`${getRouteName(app.flight)}.fpl`, toFpl(app.flight.route, getRouteName(app.flight)), 'application/xml') }),
                     button('Share', { onClick: () => openShare(app.flight.route) })]),
-            hasRoute && h('div', { class: 'button-row' }, h('a', { class: 'btn', href: toForeFlight(app.flight.route, app.flight.altitude) }, 'Open in ForeFlight'),
+            hasRoute && h('div', { class: 'button-row' }, h('a', { class: 'btn', href: toForeFlight(app.flight.route, getTopAltitude(app.flight)) }, 'Open in ForeFlight'),
                 button('Send to Garmin Pilot', { onClick: () => sendToGarmin(app.flight.route, getRouteName(app.flight)) })),
             hasRoute && h('p', { class: 'small secondary-text' }, 'The other app has to be installed on this device. For Garmin Pilot, choose it in the share menu.'), input
         ].filter(Boolean));

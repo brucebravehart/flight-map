@@ -7,7 +7,10 @@ import { findSections, formatLimits } from './airspaces.js';
 import { describeLowPlan, getAltitudeProfile, getSlopeAt, LOW_PROFILE } from './calculations.js';
 import { createChart } from './charts.js';
 import { app, getLabel } from './context.js';
-import { format, toUnit, unitOf } from './../units.js';
+import { getTopAltitude } from './performance.js';
+import { getPhaseSections } from './phases.js';
+import { t } from './../translate.js';
+import { format, formatNumber, toUnit, unitOf } from './../units.js';
 
 const AROUND_FIELDS = 5; // NM, here the aircraft is close to the ground anyway
 const KINDS = { CTR: 'CTR', TMA: 'TMA', R: 'Restricted', P: 'Restricted', Q: 'Danger area', NOTAM: 'NOTAM, DABS' };
@@ -26,25 +29,27 @@ export function findLeastClearance(flight, samples) {
 
 /**
  * @param {Array|null} samples - null while they are loading
- * @returns {HTMLElement} with setPosition(NM to the destination, ft), null hides the aircraft
+ * @param {{ isCompact: boolean }} options - Without explanations, for the split view
+ * @returns {HTMLElement} with setPosition(NM to the destination, ft), null hides the aircraft, and setPhase(id)
  */
-export function createSideViewCard(samples, { flight = app.flight, width, height: chartHeight } = {}) {
-    const card = h('div', { class: 'card side-view', 'data-place': 'side-view' }, h('h3', {}, 'Side view'));
+export function createSideViewCard(samples, { flight = app.flight, width, height: chartHeight, isCompact = false } = {}) {
+    const card = h('div', { class: 'card side-view', 'data-place': 'side-view' }, !isCompact && h('h3', {}, 'Side view'));
     card.setPosition = () => { };
+    card.setPhase = () => { };
     const known = samples?.filter(s => s.ground !== null) || [];
     if (!known.length) {
         card.append(h('p', { class: 'secondary-text' }, samples ? 'Terrain could not be loaded.' : 'Loading terrain…'));
         if (!samples) card.append(createProgressBar());
         return card;
     }
-    const { at, limits } = getAltitudeProfile(flight);
+    const { at, levels } = getAltitudeProfile(flight);
     const highest = known.reduce((a, b) => (b.ground > a.ground ? b : a));
     const least = findLeastClearance(flight, samples);
     const reached = Math.max(...samples.map(s => at(s.d)));
     const height = (value) => format('altitude', value, { step: 100 });
     const x = (d) => toUnit('distance', d);
     const y = (feet) => toUnit('altitude', feet);
-    const top = Math.max(flight.altitude, highest.ground, ...samples.map(s => at(s.d))) + 2000;
+    const top = Math.max(getTopAltitude(flight), highest.ground, ...samples.map(s => at(s.d))) + 2000;
     const sections = findSections(getActiveSpaces(flight), samples, flight.briefing?.qnh ?? undefined, Date.parse(flight.offBlock))
         .map(({ space, runs }) => ({ space, runs: runs.filter(run => run.some(p => p.lower < top)) })).filter(s => s.runs.length);
     const colorOf = (space) => AIRSPACE_COLORS[space.type] || AIRSPACE_COLORS.other;
@@ -75,26 +80,28 @@ export function createSideViewCard(samples, { flight = app.flight, width, height
             { points: samples.map(s => [x(s.d), y(at(s.d))]) }
         ],
         lines: waypoints,
-        markers: limits.flatMap(l => [l.min !== null && { x: x(l.d), y: y(l.min), label: 'min' }, l.max !== null && { x: x(l.d), y: y(l.max), label: 'max' }].filter(Boolean)),
+        sections: getPhaseSections(flight, samples).map(({ id, name, from, to }) => ({ id, label: t(name), from: x(from), to: x(to) })),
+        markers: levels.slice(0, -1).map(l => ({ x: x(l.d), y: y(at(l.d)), label: formatNumber('altitude', at(l.d), { step: 100 }) })),
         describe,
-        hint: 'Line: planned altitude with climb and descent. Gray: ground. Tap for values.',
+        hint: isCompact ? '' : 'Line: planned altitude with climb and descent. Gray: ground. Tap for values.',
         formatX: value => `${value} ${unitOf('distance')}`
     });
     card.setPosition = (left, altitude) => (left === null || altitude === null ? chart.setPosition(null) : chart.setPosition(x(Math.min(end, Math.max(0, end - left))), y(altitude)));
+    card.setPhase = chart.setSection;
     // Every flight is low for a while after the departure and before the destination
     const slope = least?.d == null ? null : getSlopeAt(flight, least.d);
     const isLow = least !== null && least.value < (slope ? LOW_PROFILE : 1000);
     card.append(...[
-        h('p', { class: isLow ? 'error-text' : '' }, !least ? `Highest ground ${height(highest.ground)}.`
+        (!isCompact || isLow) && h('p', { class: isLow ? 'error-text' : '' }, !least ? `Highest ground ${height(highest.ground)}.`
             : least.value < 0 ? `${describeLowPlan(flight, least)}.`
                 : `Highest ground ${height(highest.ground)}. Least clearance ${height(least.value)} after ${format('distance', least.d)}.`),
-        isLow && h('p', {}, { climb: 'A higher altitude does not help here, the aircraft is still climbing. Choose a way around, or add a point near the departure to have more distance for the climb.',
+        isLow && !isCompact && h('p', {}, { climb: 'A higher altitude does not help here, the aircraft is still climbing. Choose a way around, or add a point near the departure to have more distance for the climb.',
             descent: 'A higher altitude does not help here, the aircraft is already descending. Choose a way around, or add a point after the mountain to have more distance for the descent.' }[slope] || 'Choose a higher altitude or a way around.'),
-        reached < flight.altitude - 100 && h('p', { class: 'secondary-text' }, `The route is too short for the planned altitude. The highest point is ${height(reached)}.`),
+        !isCompact && reached < getTopAltitude(flight) - 100 && h('p', { class: 'secondary-text' }, `The route is too short for the planned altitude. The highest point is ${height(reached)}.`),
         chart,
         legend.length ? h('p', { class: 'chart-legend' }, legend.map(([name, color]) => h('span', {}, h('i', { style: `background:${color}` }), name))) : '',
         known.length < samples.length ? h('p', { class: 'error-text small' }, 'Parts of the terrain are unknown.') : '',
-        h('p', { class: 'small secondary-text' }, 'Ground without obstacles and trees. Peaks can be higher than shown. Climb and descent are estimates, and flight levels change with the air pressure.')
+        !isCompact && h('p', { class: 'small secondary-text' }, 'Ground without obstacles and trees. Peaks can be higher than shown. Climb and descent are estimates, and flight levels change with the air pressure.')
     ].filter(Boolean));
     return card;
 }

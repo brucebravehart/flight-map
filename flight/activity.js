@@ -5,6 +5,7 @@
 import { button, h } from './../ui.js';
 import { findNear, formatLimits, toAltitude } from './airspaces.js';
 import { app, events, updateFlight } from './context.js';
+import { getTopAltitude } from './performance.js';
 
 const MARKABLE = ['R', 'Q', 'TMA'];
 const DABS_KEY = 'flighttrack_dabs'; // { day, version, areas: ["R83", "D12"], isComplete }
@@ -68,7 +69,7 @@ export function setInactive(spaces, isOff, flight = getShown()) {
 // --- Brief ---
 
 export function findMarkable(flight) {
-    const top = Math.max(flight.altitude || 0, ...flight.route.map(w => w.minAltitude || 0)) + ABOVE;
+    const top = getTopAltitude(flight) + ABOVE;
     const spaces = app.airspaces.filter(s => canBeInactive(s) && toAltitude(s.lower, { ground: 0, qnh: flight.briefing?.qnh ?? undefined }, false) <= top);
     return [...new Map(findNear(spaces, flight.route, MARGIN).map(s => [getKey(s), s])).values()]; // Areas with several parts once
 }
@@ -78,7 +79,7 @@ export function createActivityCard(signal) {
     let found = { key: null, spaces: [] };
     const render = () => {
         const { flight } = app;
-        const key = JSON.stringify([flight.route.map(w => [w.lng, w.lat, w.minAltitude]), flight.altitude, flight.briefing?.qnh, app.airspaces.length]);
+        const key = JSON.stringify([flight.route.map(w => [w.lng, w.lat]), getTopAltitude(flight), flight.briefing?.qnh, app.airspaces.length]);
         if (key !== found.key) found = { key, spaces: flight.route.length > 1 ? findMarkable(flight) : [] };
         const { spaces } = found;
         const dabs = getCurrentDabs(flight);

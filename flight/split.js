@@ -1,7 +1,10 @@
-// Half of the screen in flight: the side view, the waypoints or a chart, next to the map
+// A part of the screen beside or below the map: the side view, also while planning. In flight also the waypoints or a chart.
 
-import { h } from './../ui.js';
-import { app, events } from './context.js';
+import { icon, h, perFrame } from './../ui.js';
+import { t } from './../translate.js';
+import { unitOf } from './../units.js';
+import { app, emit, events } from './context.js';
+import { getAltitudes } from './performance.js';
 import { getRouteKey } from './calculations.js';
 import { findChart, getFolderItems } from './folder.js';
 import { createRouteView, getGuidance, getShownPhase } from './fly.js';
@@ -11,38 +14,83 @@ import { createSideViewCard } from './sideView.js';
 import { getProfile } from './terrain.js';
 
 const INTERVAL = 5000; // ms, the map shows the position more often
+const OPEN_KEY = 'flighttrack_split_open'; // Comes back until the pilot closes it
+const LAYOUT_KEY = 'flighttrack_split_layout'; // 'below'|'beside'
+const SMALL = '(max-width: 600px), (max-height: 500px)'; // The same as in style.css
 const VIEWS = [['side', 'Side view'], ['route', 'Waypoints'], ['chart', 'Charts']];
 
 const $ = (id) => document.getElementById(id);
 let view = localStorage.getItem('flighttrack_split') || 'side';
 let cleanup = null;
 let profile = { key: null, samples: null };
-let onResize = () => { };
+let layout = localStorage.getItem(LAYOUT_KEY) || 'below';
+let isWanted = localStorage.getItem(OPEN_KEY) === 'true';
 
 export const isSplit = () => Boolean(cleanup);
 
+const getFlight = () => app.active || app.flight;
+const isUpright = () => window.matchMedia('(orientation: portrait)').matches;
+const isBelow = () => layout === 'below' || isUpright();
+// Upright or side by side there is no space for the map, this and another panel
+const hasSpace = () => (isBelow() && !isUpright()) || ($('phase-panel').hidden && $('notes-panel').hidden);
+
 /**
- * @param {Function} onShow - Called before it opens, closes the other panels
+ * @param {Function} onShow - Closes the other panels, if there is no space for both
  */
-export function setupSplit(onShow, afterResize) {
-    onResize = afterResize;
+export function setupSplit(onShow) {
     $('btn-split').addEventListener('click', () => {
         if (isSplit()) return closeSplit();
-        onShow();
-        open();
+        setWanted(true);
+        if (!hasSpace()) onShow();
+        update();
     });
     $('btn-split-close').addEventListener('click', closeSplit);
-    events.addEventListener('flight', () => { if (!app.active) closeSplit(); });
+    $('btn-split-layout').addEventListener('click', () => {
+        layout = layout === 'below' ? 'beside' : 'below';
+        localStorage.setItem(LAYOUT_KEY, layout);
+        if (!hasSpace()) onShow();
+        update(true);
+    });
+    const observer = new MutationObserver(() => update());
+    for (const id of ['phase-panel', 'notes-panel']) observer.observe($(id), { attributes: true, attributeFilter: ['hidden', 'class'] });
+    window.addEventListener('resize', () => update());
+    events.addEventListener('flight', () => update());
+    update();
+}
+
+function setWanted(isOpen) {
+    isWanted = isOpen;
+    localStorage.setItem(OPEN_KEY, isOpen);
 }
 
 export function closeSplit() {
-    if (!cleanup) return;
-    cleanup.abort();
+    setWanted(false);
+    update();
+}
+
+// Opens and closes it with what is on the screen. It makes room for another panel and comes back after it.
+let shown = null;
+function update(isChanged = false) {
+    const flight = getFlight();
+    const canOpen = !window.matchMedia(SMALL).matches && Boolean(flight) && flight.status !== 'done' && (Boolean(app.active) || flight.route.length > 1);
+    const root = document.querySelector('.app');
+    root.classList.toggle('can-split', canOpen);
+    const isShown = canOpen && isWanted && hasSpace() && !$('phase-panel').matches('.wide:not([hidden])');
+    root.classList.toggle('split-below', isShown && isBelow());
+    const state = isShown ? JSON.stringify([Boolean(app.active), flight.id, isBelow()]) : null;
+    if (state === shown && !isChanged) return;
+    shown = state;
+    if (isShown) open();
+    else close();
+    emit('split');
+}
+
+function close() {
+    cleanup?.abort();
     cleanup = null;
     $('split-panel').hidden = true;
     $('split-content').replaceChildren();
     $('btn-split').setAttribute('aria-expanded', 'false');
-    onResize();
 }
 
 function open() {
@@ -51,6 +99,14 @@ function open() {
     const { signal } = cleanup;
     $('split-panel').hidden = false;
     $('btn-split').setAttribute('aria-expanded', 'true');
+    const layoutButton = $('btn-split-layout');
+    layoutButton.setAttribute('aria-label', t(isBelow() ? 'Beside the map' : 'Below the map'));
+    layoutButton.replaceChildren(icon(isBelow() ? 'split' : 'splitBelow'));
+    // The other views belong to the flight in the air
+    const isFlying = Boolean(app.active);
+    const current = isFlying ? view : 'side';
+    $('split-tabs').hidden = !isFlying;
+    $('split-title').hidden = isFlying;
     $('split-tabs').replaceChildren(...VIEWS.map(([id, name]) => h('button', {
         type: 'button', 'aria-pressed': String(id === view), onclick: () => {
             view = id;
@@ -60,9 +116,9 @@ function open() {
     }, name)));
     const content = $('split-content');
     content.replaceChildren();
-    content.classList.toggle('with-chart', view === 'chart');
-    onResize();
-    const show = { side: showSideView, route: showRoute, chart: showCharts }[view];
+    content.classList.toggle('with-chart', current === 'chart');
+    content.classList.toggle('with-side-view', current === 'side');
+    const show = { side: showSideView, route: showRoute, chart: showCharts }[current];
     Promise.resolve(show(content, signal)).catch(err => console.error(err));
 }
 
@@ -82,33 +138,41 @@ function follow(refresh, signal) {
 
 async function showSideView(root, signal) {
     let figure = null;
-    let shown = null;
+    let state = null;
     const place = () => {
+        figure?.setPhase(app.active ? getShownPhase() : null);
+        if (!app.active) return;
         const guidance = getGuidance();
         const isOnRoute = guidance?.left !== undefined && !app.active?.direct;
         const altitude = app.gps?.fix?.altitude ?? null;
         figure?.setPosition(isOnRoute ? guidance.totalLeft : null, isOnRoute && altitude !== null ? altitude * FEET : null);
     };
     const build = async () => {
-        const flight = app.active;
+        const flight = getFlight();
         if (!flight) return;
         const key = getRouteKey(flight);
-        const state = JSON.stringify([key, flight.altitude, flight.inactive, flight.route]);
-        if (state === shown) return;
-        shown = state;
+        const width = Math.max(320, root.clientWidth - 24);
+        const height = Math.max(150, isBelow() ? root.clientHeight - 84 : Math.min(460, root.clientHeight * 0.7));
+        const wanted = JSON.stringify([key, getAltitudes(flight), flight.inactive, flight.route, flight.radii, flight.aircraftId, flight.offBlock.slice(0, 13), flight.briefing?.qnh, app.airspaces.length, width, height, unitOf('altitude'), unitOf('distance')]);
+        if (wanted === state) return;
+        state = wanted;
         if (flight.route.length < 2) return root.replaceChildren(h('p', { class: 'secondary-text' }, 'Needs a route.'));
         if (profile.key !== key) {
-            root.replaceChildren(createSideViewCard(null, { flight }));
+            root.replaceChildren(createSideViewCard(null, { flight, isCompact: true }));
             const samples = await getProfile(flight.route);
             profile = { key: samples.some(s => s.ground === null) ? null : key, samples };
         }
-        if (signal.aborted || state !== shown) return;
-        const card = createSideViewCard(profile.samples, { flight, height: Math.min(420, Math.max(220, root.clientHeight * 0.55)), width: Math.min(720, Math.max(340, root.clientWidth - 32)) });
+        if (signal.aborted || state !== wanted) return;
+        const card = createSideViewCard(profile.samples, { flight, height, width, isCompact: true });
         figure = card;
         root.replaceChildren(card);
         place();
     };
-    events.addEventListener('flight', () => build().catch(err => console.error(err)), { signal });
+    const rebuild = () => build().catch(err => console.error(err));
+    for (const name of ['flight', 'data']) events.addEventListener(name, rebuild, { signal });
+    const observer = new ResizeObserver(perFrame(rebuild));
+    observer.observe(root);
+    signal.addEventListener('abort', () => observer.disconnect());
     await build();
     if (!signal.aborted) follow(place, signal);
 }

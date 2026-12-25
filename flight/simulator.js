@@ -6,7 +6,7 @@ import { computePlan, getAltitudeProfile } from './calculations.js';
 import { getCircuitSlopes, getRunwayEnds, orientLines } from './circuits.js';
 import { app, getAircraft, getField } from './context.js';
 import { bearing, destination, distance, FEET, normalize, turn } from './nav.js';
-import { chooseRunway, getCruise } from './performance.js';
+import { chooseRunway, getCruise, getTopAltitude } from './performance.js';
 import { findCircuit, findWind, getNote } from './places.js';
 import { getElevation } from './terrain.js';
 
@@ -212,7 +212,7 @@ function describePath(flight, { points, touchdown, altitudeAt, altitude: level }
 
     const aircraft = getAircraft(flight);
     const plan = computePlan(flight);
-    const cruise = getCruise(aircraft, flight.altitude).tas || 100;
+    const cruise = getCruise(aircraft, getTopAltitude(flight)).tas || 100;
     const climbSpeed = aircraft?.climbSpeed || 75;
     const circuit = getCircuitSlopes(aircraft);
     const ends = []; // Of the legs, with their ground speeds
@@ -323,9 +323,13 @@ export function createSimulationBar() {
         SPEEDS.map((factor) => {
             const element = button(`${factor}×`, {
                 className: 'quiet', onClick: () => {
-                    state.factor = factor;
+                    const all = [...element.parentNode.querySelectorAll('.btn')];
+                    // Phones only have space for the current speed, a tap goes to the next one
+                    const isAlone = all.every(b => b === element || !b.offsetWidth);
+                    const chosen = isAlone ? (SPEEDS.indexOf(factor) + 1) % SPEEDS.length : SPEEDS.indexOf(factor);
+                    state.factor = SPEEDS[chosen];
                     run();
-                    element.parentNode.querySelectorAll('.btn').forEach(b => b.setAttribute('aria-pressed', String(b === element)));
+                    all.forEach((b, i) => b.setAttribute('aria-pressed', String(i === chosen)));
                 }
             });
             element.setAttribute('aria-pressed', String(factor === state?.factor));

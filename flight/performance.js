@@ -32,14 +32,15 @@ export function getRouteClimb(aircraft) {
 /**
  * Climb and descent as distances along the route
  * @param {{ from: number, to: number }} elevation - Of the airfields in ft
+ * @param {number} last - Altitude before the descent
  * @returns {{ minutes, distance, flow, descentDistance }|null} null if the aircraft has no climb data. Without a descent
  *   rate descentDistance is null.
  */
-export function getClimb(aircraft, altitude, elevation, groundSpeed, total) {
+export function getClimb(aircraft, altitude, elevation, groundSpeed, total, last = altitude) {
     const { rate, speed } = getRouteClimb(aircraft);
     if (!rate || !speed || elevation.from === null) return null;
     let up = Math.max(0, altitude - elevation.from);
-    const down = elevation.to === null ? 0 : Math.max(0, altitude - elevation.to - CIRCUIT_HEIGHT);
+    const down = elevation.to === null ? 0 : Math.max(0, last - elevation.to - CIRCUIT_HEIGHT);
     const climbDistance = (feet) => (feet / rate / 60) * speed;
     let descentDistance = aircraft.descentRate && elevation.to !== null ? (down / aircraft.descentRate / 60) * groundSpeed : null;
     const needed = climbDistance(up) + (descentDistance || 0);
@@ -53,29 +54,68 @@ export function getClimb(aircraft, altitude, elevation, groundSpeed, total) {
 
 /**
  * Altitude of the plan at a place of the route: climb, cruise and descent. A short route doesn't reach the cruise.
- * @param {object} way - { from, to: elevation of both airfields in ft|null, flown, left: NM since the departure and to the end,
- *   limits: see getLimits() }
+ * @param {number|Array} levels - One altitude for the whole way, or see getLevels()
+ * @param {object} way - { from, to: elevation of both airfields in ft|null, flown, left: NM since the departure and to the end }
  */
-export function getPlannedAltitude(aircraft, altitude, { from, to, flown, left, limits = [] }) {
+export function getPlannedAltitude(aircraft, levels, { from, to, flown, left }) {
+    const list = Array.isArray(levels) ? levels : [{ d: Infinity, altitude: levels }];
     const climb = getRouteClimb(aircraft);
     const up = climb.rate && climb.speed ? (climb.rate * 60) / climb.speed : USUAL_SLOPE;
-    const speed = getCruise(aircraft, altitude).tas;
+    const speed = getCruise(aircraft, Math.max(...list.map(l => l.altitude))).tas;
     const down = aircraft?.descentRate && speed ? (aircraft.descentRate * 60) / speed : USUAL_SLOPE;
-    // Descends before a maximum and climbs again after it. A minimum comes last, it is usually there because of the terrain.
-    let wanted = altitude;
-    for (const { d, max } of limits) if (max !== null) wanted = Math.min(wanted, max + (flown < d ? down * (d - flown) : up * (flown - d)));
-    for (const { d, min } of limits) if (min !== null) wanted = Math.max(wanted, min - (flown < d ? up * (d - flown) : down * (flown - d)));
-    return Math.min(wanted, from === null ? Infinity : from + up * flown, to === null ? Infinity : Math.max(to, to + CIRCUIT_HEIGHT + down * (left - FINAL)));
+    return Math.min(getLevelAt(list, flown, up, down, from), from === null ? Infinity : from + up * flown, to === null ? Infinity : Math.max(to, to + CIRCUIT_HEIGHT + down * (left - FINAL)));
 }
 
-// Minimum and maximum altitudes of the waypoints between departure and destination: [{ d (NM from the start), min, max, waypoint }]
-export function getLimits(route) {
-    let d = 0;
-    return route.slice(1, -1).map((waypoint, i) => {
-        d += distance(route[i], waypoint);
-        return { d, min: waypoint.minAltitude ?? null, max: waypoint.maxAltitude ?? null, waypoint };
-    }).filter(l => l.min !== null || l.max !== null);
+// Climbs as soon as the last point is passed, and descends as late as possible. So it is never lower than necessary.
+// If a leg is too short for the change, it goes on behind the point.
+function getLevelAt([first, ...rest], flown, up, down, from) {
+    if (flown <= first.d) return first.altitude;
+    let [start, wanted] = [first.d, first.altitude];
+    let reached = from === null ? first.altitude : Math.min(first.altitude, from + up * first.d);
+    for (const { d, altitude, isLast } of rest) {
+        const before = reached;
+        const hold = Math.max(wanted, altitude); // A descent that was too short goes on first
+        const at = (x) => {
+            if (altitude >= before) return Math.min(altitude, before + up * x);
+            return isLast ? Math.max(altitude, before - down * x) : Math.min(Math.max(hold, before - down * x), before, Math.max(before - down * x, altitude + down * (d - start - x)));
+        };
+        if (flown <= d) return at(flown - start);
+        reached = at(d - start);
+        [start, wanted] = [d, altitude];
+    }
+    return reached;
 }
+
+/**
+ * Planned altitude of every point in ft, null for the departure. Points without their own have the one of the flight.
+ * Flights from before had a minimum and a maximum instead.
+ */
+export const getAltitudes = ({ route, altitude }) => route.map((w, i) => (i ? w.altitude ?? Math.min(w.maxAltitude ?? Infinity, Math.max(w.minAltitude ?? 0, altitude)) : null));
+
+/**
+ * The same with the way to each point: [{ d (NM from the start), altitude, waypoint, isLast }]
+ * isLast: an airfield where the flight ends. Its altitude is flown before the descent, so it counts from the point before.
+ */
+export function getLevels(flight) {
+    const { route } = flight;
+    const altitudes = getAltitudes(flight);
+    let d = 0;
+    return route.slice(1).map((waypoint, i) => {
+        d += distance(route[i], waypoint);
+        return { d, altitude: altitudes[i + 1], waypoint, isLast: i === route.length - 2 && Boolean(waypoint.fieldId) };
+    });
+}
+
+// The altitude in which most of each leg is flown
+export function getLegAltitudes(flight) {
+    const levels = getLevels(flight);
+    return levels.map(({ altitude, isLast }, i) => (i && !isLast ? Math.max(altitude, levels[i - 1].altitude) : altitude));
+}
+
+export const getTopAltitude = (flight) => (flight.route.length > 1 ? Math.max(...getAltitudes(flight).slice(1)) : flight.altitude);
+
+// What to change for one altitude on the whole route
+export const setOneAltitude = (flight, altitude) => ({ altitude, route: flight.route.map(({ altitude: _, minAltitude, maxAltitude, ...waypoint }) => waypoint) });
 
 // Position "d" NM after the start of the route
 export function pointAt(legs, d) {

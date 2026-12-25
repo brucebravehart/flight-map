@@ -14,7 +14,7 @@ import { addHeight, clearHeights, renderInstruments } from './instruments.js';
 import { bearing, distance, FEET, formatClock, formatDirection, formatDuration, turn } from './nav.js';
 import { finishNotes } from './notes.js';
 import { findObstacle, loadObstacles, OBSTACLE_NAMES } from './obstacles.js';
-import { getCruise, getGlideRing } from './performance.js';
+import { getAltitudes, getCruise, getGlideRing, getTopAltitude } from './performance.js';
 import { detectPhase, FLIGHT_PHASES, getCurrentPhase, getEnd, getPhase, getPhaseSetup } from './phases.js';
 import { followCircuit } from './places.js';
 import { getInformationAt } from './official.js';
@@ -560,7 +560,7 @@ function createProgress() {
     const row = (label, value) => h('div', { class: 'value-row' }, h('span', {}, label), h('b', {}, value));
     const aircraft = getAircraft(flight);
     const start = flight.times.offBlock;
-    const { flow } = getCruise(aircraft, flight.altitude);
+    const { flow } = getCruise(aircraft, getTopAltitude(flight));
     const burned = flow && start ? (aircraft.taxiFuel || 0) + (flight.times.takeoff ? ((now - Date.parse(flight.times.takeoff)) / 3600000) * flow : 0) : 0;
     const endName = (guidance.target.index < 0 ? guidance.target.to : flight.route.at(-1)).name;
     return h('div', { class: 'card' },
@@ -577,6 +577,7 @@ export function createRouteView() {
     const flight = app.active;
     const guidance = getGuidance();
     const plan = computePlan(flight);
+    const altitudes = getAltitudes(flight);
     const views = guidance ? [] : [h('p', { class: 'card secondary-text' }, 'No route. Tap an airfield on the map and choose "Direct to", or use Nearest.')];
     if (flight.route.length > 1) {
         views.push(h('ol', { class: 'card leg-list' }, flight.route.slice(1).map((waypoint, i) => {
@@ -587,7 +588,7 @@ export function createRouteView() {
                 h('span', { class: 'grow' }, h('b', {}, getLabel(waypoint)),
                     h('small', { class: 'secondary-text' }, [
                         format('distance', leg.distance), leg.magneticHeading !== undefined && `MH ${formatDirection(leg.magneticHeading)}°`,
-                        leg.minutes && formatDuration(leg.minutes), field?.frequencies.slice(0, 2).map(f => f.mhz.toFixed(3)).join(' / '), describeDetails(waypoint)
+                        leg.minutes && formatDuration(leg.minutes), field?.frequencies.slice(0, 2).map(f => f.mhz.toFixed(3)).join(' / '), format('altitude', altitudes[i + 1]), describeDetails(waypoint)
                     ].filter(Boolean).join(', ')),
                     leg.information.length > 0 && h('small', { class: 'information' }, describeInformation(leg.information))),
                 button('Direct', { onClick: () => flyDirect(waypoint) }));

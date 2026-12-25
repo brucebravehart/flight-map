@@ -29,6 +29,23 @@ export const RADII = { departure: 5, arrival: 12, approach: 4 }; // NM around th
 const LOW = 2500; // ft above the airfield
 const CIRCUIT_TIME = 240000; // After this time near the airfield it is a flight in the circuit
 
+/**
+ * The phases in the air along the route, with the same distances from both airfields as in flight
+ * @param {Array} samples - See getProfile() in terrain.js
+ * @returns {Array} [{ id, name, from, to }] in NM from the start
+ */
+export function getPhaseSections(flight, samples) {
+    const [start, end] = [flight.route[0], flight.route.at(-1)];
+    const radii = getRadii(flight);
+    const total = samples.at(-1).d;
+    const isAway = (place, radius) => (s) => distance(s, place) > radius;
+    const departure = samples.find(isAway(start, radii.departure))?.d ?? 0;
+    // The last time the route comes this close
+    const from = (radius) => Math.max(departure, samples.findLast(isAway(end, radius))?.d ?? 0);
+    const borders = [0, departure, from(radii.arrival), from(radii.approach), total];
+    return ['departure', 'cruise', 'arrival', 'approach'].map((id, i) => ({ id, name: getPhase(id).name, from: borders[i], to: borders[i + 1] })).filter(p => p.to - p.from > 0.1);
+}
+
 export const getPhase = (id) => FLIGHT_PHASES.find(p => p.id === id);
 const sameField = (a, b) => Boolean(a && b) && distance(a, b) < 1;
 

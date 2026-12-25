@@ -2,7 +2,8 @@
 
 import { perFrame } from './../ui.js';
 
-const MARGIN = { left: 44, right: 10, top: 10, bottom: 22 };
+const SPACE = { left: 44, right: 10, top: 10, bottom: 22 };
+const SECTION_HEIGHT = 22;
 const svg = (tag, attributes = {}, text) => {
     const element = document.createElementNS('http://www.w3.org/2000/svg', tag);
     for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
@@ -24,10 +25,12 @@ function getTicks(min, max, count) {
  *   series: [{ points: [[x, y|null], ...], kind: 'line'|'area'|'envelope', className }]
  *   bands: [{ points: [[x, lower, upper], ...], color, label }], lines: upright ones [{ x, label }]
  *   width: of the drawing, ticksX: instead of the automatic ones
+ *   sections: parts of the way, named above the chart [{ from, to, label, id }], see setSection()
  *   markers: [{ x, y, label }]
  *   describe(x): text for the spot under the finger, hint: text before that
  */
-export function createChart({ title, series, markers = [], bands = [], lines = [], width: WIDTH = 340, height = 150, yMin, yMax, ticksX, describe, hint = '', formatX = String, formatY = String, onSelect }) {
+export function createChart({ title, series, markers = [], bands = [], lines = [], sections = [], width: WIDTH = 340, height = 150, yMin, yMax, ticksX, describe, hint = '', formatX = String, formatY = String, onSelect }) {
+    const MARGIN = { ...SPACE, top: SPACE.top + (sections.length ? SECTION_HEIGHT : 0) };
     const all = [...series.flatMap(s => s.points), ...markers.map(m => [m.x, m.y])].filter(([, y]) => y !== null);
     const xs = all.map(p => p[0]);
     const ys = all.map(p => p[1]);
@@ -53,6 +56,15 @@ export function createChart({ title, series, markers = [], bands = [], lines = [
     for (const x of ticksX || getTicks(x0, x1, 4)) {
         root.append(svg('text', { x: Math.min(px(x), WIDTH - 16), y: height - 5, 'text-anchor': 'middle' }, formatX(x)));
     }
+    const parts = sections.map(({ from, to, label, id }) => {
+        const [left, right] = [px(from), px(to)];
+        const part = svg('g', { class: 'section' });
+        part.append(svg('rect', { x: left + 1, y: 2, width: Math.max(1, right - left - 2), height: SECTION_HEIGHT - 2, rx: 4 }));
+        if (right - left > label.length * 6.6 + 6) part.append(svg('text', { x: (left + right) / 2, y: SECTION_HEIGHT - 6, 'text-anchor': 'middle' }, label));
+        if (from > x0) part.append(svg('line', { x1: left, x2: left, y1: SECTION_HEIGHT, y2: height - MARGIN.bottom }));
+        root.append(part);
+        return { id, part };
+    });
     const clamp = (y) => py(Math.min(y1, Math.max(y0, y)));
     for (const { points, color } of bands) {
         const edge = [...points.map(([x, , upper]) => [x, upper]), ...points.toReversed().map(([x, lower]) => [x, lower])];
@@ -105,6 +117,8 @@ export function createChart({ title, series, markers = [], bands = [], lines = [
     const caption = document.createElement('figcaption');
     caption.textContent = hint;
     figure.append(root, caption);
+
+    figure.setSection = (current) => parts.forEach(({ id, part }) => part.classList.toggle('current', id === current));
 
     // The aircraft, moved without drawing the chart again. Hidden while it is unknown.
     let aircraft = null;

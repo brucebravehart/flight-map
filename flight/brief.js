@@ -6,6 +6,7 @@ import { createDepartureCard, describeFoehn, fetchFoehn, findMinimumIssues } fro
 import { describeSurface } from './airfields.js';
 import { buildFlightPlanText, computePlan, getRouteKey, isCheckedHere, OFFICIAL_CHECKS, setCheck } from './calculations.js';
 import { app, emit, events, getField, updateFlight } from './context.js';
+import { getAltitudes, getTopAltitude } from './performance.js';
 import { coldAirError, formatClock, sunTimes, windComponents } from './nav.js';
 import { createNoticesCard } from './notam.js';
 import { describeSources } from './official.js';
@@ -23,8 +24,9 @@ const COLD_AIR_LIMIT = 100; // ft
 function describeColdAir({ ident, temperature }) {
     const field = app.fields.byIdent.get(ident);
     if (temperature === null || field?.elevation == null || !app.flight?.altitude) return null;
-    const error = coldAirError(app.flight.altitude, field.elevation, temperature);
-    return error > COLD_AIR_LIMIT && h('span', { class: 'caution' }, `Cold air: at ${format('altitude', app.flight.altitude)} you are really about ${format('altitude', error, { step: 10 })} lower than the altimeter shows`);
+    const altitude = getTopAltitude(app.flight);
+    const error = coldAirError(altitude, field.elevation, temperature);
+    return error > COLD_AIR_LIMIT && h('span', { class: 'caution' }, `Cold air: at ${format('altitude', altitude)} you are really about ${format('altitude', error, { step: 10 })} lower than the altimeter shows`);
 }
 
 export function renderBrief(root, signal) {
@@ -67,7 +69,7 @@ export async function loadBriefing() {
         const { offBlock } = flight;
         const places = getWeatherPlaces(flight);
         const points = [
-            { ...flight.route[0], time: start },
+            { ...flight.route[0], altitude: getAltitudes(flight)[1], time: start },
             { ...places[1], name: 'On the way', time: new Date((start.getTime() + arrival.getTime()) / 2) },
             { ...destination, time: arrival },
             ...(flight.alternate ? [{ ...flight.alternate, time: arrival }] : [])
@@ -79,7 +81,7 @@ export async function loadBriefing() {
         const stations = getStations([flight.route[0], destination, flight.alternate]);
         const besides = getStations([flight.route[0], destination]);
         const [metars, forecasts, tafs, foehn] = await Promise.allSettled([
-            fetchMetars([...new Set(stations)]), fetchForecast(points, flight.altitude), fetchTafs([...new Set(stations)]), fetchFoehn(flight)
+            fetchMetars([...new Set(stations)]), fetchForecast(points, getTopAltitude(flight)), fetchTafs([...new Set(stations)]), fetchFoehn(flight)
         ]);
         if (metars.status === 'rejected' && forecasts.status === 'rejected') throw metars.reason;
 
@@ -147,7 +149,7 @@ function renderWeather(root) {
             briefing.forecasts.length ? h('ul', { class: 'plain-list' }, briefing.forecasts.map(f => h('li', {},
                 h('b', {}, `${f.name}, ${formatDay(f.time)}, ${formatClock(f.time)} UTC`),
                 h('span', {}, [
-                    `Ground wind ${formatWind(f.surfaceWind)}`, f.wind && `${format('altitude', app.flight.altitude)} ${formatWind(f.wind)}`,
+                    `Ground wind ${formatWind(f.surfaceWind)}`, f.wind && `${format('altitude', f.altitude ?? app.flight.altitude)} ${formatWind(f.wind)}`,
                     f.visibility !== null && formatVisibility(f.visibility), `low cloud ${f.lowCloud}%`, `mid cloud ${f.midCloud}%`,
                     f.precipitation > 0 ? `rain ${f.precipitation} mm/h` : 'dry', f.freezingLevel !== null && `0 °C at ${format('altitude', f.freezingLevel)}`
                 ].filter(Boolean).join(', '))))) : h('p', { class: 'secondary-text' }, 'No forecast for this time, it reaches about 15 days ahead.'),

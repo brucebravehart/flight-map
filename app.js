@@ -20,7 +20,7 @@ import { joinNotices } from './flight/notam.js';
 import { loadObstacles, obstaclesToGeoJson } from './flight/obstacles.js';
 import { informationToGeoJson } from './flight/official.js';
 import { FEET, formatIcaoPosition } from './flight/nav.js';
-import { pointAt } from './flight/performance.js';
+import { getTopAltitude, pointAt } from './flight/performance.js';
 import { openChartPages } from './flight/reader.js';
 import { loadNotes, loadOwnPoints, loadPoints, loadWebcams, pointToWaypoint, webcamsToGeoJson } from './flight/places.js';
 import { renderPlan, renderRouteEditor } from './flight/plan.js';
@@ -54,8 +54,8 @@ let view = null; // 'list' or 'flight', null while the panel is closed
 let phaseCleanup = null;
 let sheetOpener = null; // The button to return to when the menu or layers are closed
 
-setupNotes(() => { closeSplit(); closePanel(); }, () => { });
-setupSplit(() => { closePanel(); $('notes-panel').hidden = true; $('btn-notes').setAttribute('aria-expanded', 'false'); }, () => { });
+setupNotes(() => closePanel(), () => { });
+setupSplit(() => { closePanel(); $('notes-panel').hidden = true; $('btn-notes').setAttribute('aria-expanded', 'false'); });
 setupBack();
 $('btn-plan').addEventListener('click', openPlan);
 sessionStorage.removeItem('flighttrack_return');
@@ -100,8 +100,9 @@ const mapEvents = {
         const old = isNew ? null : route[index];
         const waypoint = airfield ? toWaypoint(airfield) : point ? pointToWaypoint(point) : { name: formatIcaoPosition(position), ...position };
         // What the pilot has entered stays. The name and the frequency belong to the old place if that was an airfield, or if this is one.
-        for (const key of ['minAltitude', 'maxAltitude', 'remark']) if (old?.[key] != null) waypoint[key] = old[key];
+        for (const key of ['altitude', 'minAltitude', 'maxAltitude', 'remark']) if (old?.[key] != null) waypoint[key] = old[key];
         if (old && !old.fieldId && !airfield && !point) for (const key of ['label', 'frequency']) if (old[key] != null) waypoint[key] = old[key];
+        if (isNew) takeAltitude(waypoint, route, index);
         changeRoute(() => {
             if (old && flight.reminders?.length) flight.reminders = moveReminders(flight.reminders, old, waypoint);
             return setRoute(route.toSpliced(index, isNew ? 0 : 1, waypoint));
@@ -134,7 +135,7 @@ function focusAirspaces() {
     const flight = app.flight;
     const isInAir = isFlying() && flight === app.active;
     const actual = isInAir && app.gps?.fix?.altitude != null ? Math.ceil((app.gps.fix.altitude * FEET) / 500) * 500 : 0;
-    mapUI.setAirspaceFocus(flight?.route.length > 1 && flight.altitude ? Math.max(flight.altitude, actual, ...flight.route.map(w => w.minAltitude || 0)) : null);
+    mapUI.setAirspaceFocus(flight?.route.length > 1 && flight.altitude ? Math.max(getTopAltitude(flight), actual) : null);
 }
 const drawAirspaces = () => mapUI.setAirspaces(airspacesToGeoJson(app.airspaces, createInactiveTest(app.flight)));
 const drawPoints = () => mapUI.setPoints(pointsToGeoJson((app.points || []).map(p => ({ ...p, ident: p.label }))));
@@ -409,6 +410,7 @@ async function welcome() {
 
 // --- 3D view ---
 
+const FREE_3D_KEY = 'flighttrack_free_3d';
 let start3d = 0; // Number of the latest press, an earlier start must not change anything anymore
 
 // Starting it keeps the device busy for a moment, so the animation has to be on the screen before
@@ -422,7 +424,10 @@ async function toggle3d() {
         if (id !== start3d) return;
         await set3d(isWanted);
         if (isWanted) await mapUI.whenDrawn();
-        if (isWanted && app.active && id === start3d && !mapUI.following) toast('You can move the 3D view freely. Tap Follow to stay with the aircraft.', { duration: 6000 });
+        if (isWanted && app.active && id === start3d && !mapUI.following && !localStorage.getItem(FREE_3D_KEY)) {
+            localStorage.setItem(FREE_3D_KEY, 'true'); // Once is enough, it covers a part of the map
+            toast('You can move the 3D view freely. Tap Follow to stay with the aircraft.', { duration: 6000 });
+        }
     } catch (err) {
         console.error(err);
         if (id !== start3d) return;
@@ -544,7 +549,6 @@ function explore() {
 
 function renderPanel() {
     cleanPanel();
-    closeSplit();
     const isList = view === 'list';
     $('notes-panel').hidden = true;
     $('btn-notes').setAttribute('aria-expanded', 'false');

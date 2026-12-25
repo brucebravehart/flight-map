@@ -26,6 +26,7 @@ const ICONS = {
     down: '<path d="m6 9 6 6 6-6"/>',
     download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
     units: '<path d="M3 8h18v8H3zM7 8v3M11 8v4M15 8v3M19 8v4"/>',
+    splitBelow: '<path d="M3 5h18v14H3zM3 13h18M7 16h4M14 16h3"/>',
     split: '<path d="M3 5h18v14H3zM12 5v14M15 9h3M15 13h3"/>',
     north: '<path d="m12 3 5 17-5-3.500L7 20z"/>',
     sos: '<circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.500v.1"/>',

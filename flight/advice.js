@@ -5,8 +5,9 @@ import { options } from './../options.js';
 import { computePlan, getRouteKey, getVariation, getWindKey } from './calculations.js';
 import { app, getAircraft, getField, updateFlight } from './context.js';
 import { formatClock, formatDuration, isNight, normalize, sunTimes, windComponents } from './nav.js';
-import { getCruise, getPointOfReturn } from './performance.js';
+import { getCruise, getLegAltitudes, getPointOfReturn, getTopAltitude, setOneAltitude } from './performance.js';
 import { format } from './../units.js';
+import { changeRoute } from './undo.js';
 import { fetchForecast, findWeatherIssues, loadForecast, getBriefing, getReports } from './weather.js';
 
 const HOUR = 3600000;
@@ -20,10 +21,10 @@ async function compareAltitudes(flight) {
     const ground = flight.highestGround?.key === getRouteKey(flight) ? flight.highestGround.value : null;
     const lowest = Math.max(2500, ground === null ? 0 : ground + 1000);
     const base = Math.ceil((lowest - 500) / 1000) * 1000 + 500;
-    const altitudes = [...new Set([flight.altitude, ...[0, 1, 2, 3, 4, 5].map(i => base + i * 1000)])].filter(a => a <= 12500 || a === flight.altitude).sort((a, b) => a - b);
+    const altitudes = [...new Set([getTopAltitude(flight), ...[0, 1, 2, 3, 4, 5].map(i => base + i * 1000)])].filter(a => a <= 12500 || a === getTopAltitude(flight)).sort((a, b) => a - b);
     const points = flight.route.slice(1).map((to, i) => ({ ...middleOf(flight.route[i], to), time: new Date(Date.parse(flight.offBlock) + HOUR / 2) }));
     return Promise.all(altitudes.map(async (altitude) => {
-        const copy = { ...flight, altitude, manualWind: null };
+        const copy = { ...flight, ...setOneAltitude(flight, altitude), manualWind: null };
         const winds = (await fetchForecast(points, altitude)).map(f => f?.wind || null);
         if (!winds.every(Boolean)) return { altitude, plan: null };
         copy.legWinds = { key: getWindKey(copy), winds };
@@ -38,6 +39,13 @@ async function compareAltitudes(flight) {
 export function isUsualAltitude(altitude, legs) {
     const east = legs.reduce((sum, { course, distance: d }) => sum + (course < 180 ? d : -d), 0);
     return altitude % 1000 === 500 && (Math.floor(altitude / 1000) % 2 === 1) === east >= 0;
+}
+
+// The altitudes of all points can be brought back
+export function useOneAltitude(altitude) {
+    const { flight } = app;
+    const before = flight.altitude;
+    return changeRoute(() => updateFlight(setOneAltitude(flight, altitude), flight), `${format('altitude', altitude)} for all points`, () => { flight.altitude = before; });
 }
 
 export function createAltitudeCard() {
@@ -63,9 +71,9 @@ export function createAltitudeCard() {
                             h('th', { scope: 'row' }, format('altitude', r.altitude), r === best && h('small', { class: 'ok-text' }, ' fastest'), isUsual(r) && h('small', { class: 'secondary-text' }, ' usual')),
                             h('td', {}, `${help >= 0 ? '+' : '−'}${format('speed', Math.abs(help))}`), h('td', {}, formatDuration(r.plan.minutes)),
                             h('td', {}, r.plan.fuel ? format('fuel', r.plan.fuel.trip) : '--'),
-                            h('td', {}, r.altitude === app.flight.altitude ? 'Chosen' : button('Use', { className: 'quiet', onClick: () => updateFlight({ altitude: r.altitude }) })));
+                            h('td', {}, getLegAltitudes(app.flight).every(a => a === r.altitude) ? 'Chosen' : button('Use', { className: 'quiet', onClick: () => useOneAltitude(r.altitude) })));
                     }))),
-                h('p', { class: 'small secondary-text' }, '+ is tailwind. The power of the aircraft only changes with the altitude if its power settings are entered. Red: less than 1000 ft above the highest ground. Airspaces are not considered. "usual": the cruising altitude for this direction, from 3000 ft above the ground.'));
+                h('p', { class: 'small secondary-text' }, 'One altitude for the whole route. + is tailwind. The power of the aircraft only changes with the altitude if its power settings are entered. Red: less than 1000 ft above the highest ground. Airspaces are not considered. "usual": the cruising altitude for this direction, from 3000 ft above the ground.'));
             } catch (err) {
                 console.warn(err);
                 result.replaceChildren(h('p', { class: 'secondary-text' }, 'No wind forecast available. Check your connection and the date.'));
@@ -96,7 +104,7 @@ async function compareTimes(flight) {
     const duration = (plan.minutes || 60) * 60000;
     const places = [flight.route[0], middleOf(flight.route[0], flight.route.at(-1)), flight.route.at(-1)];
     const first = Math.max(Math.ceil(Date.now() / HOUR), Math.floor(Date.parse(flight.offBlock) / HOUR) - 4) * HOUR;
-    const read = await loadForecast(places, new Date(first), new Date(first + PERIOD * HOUR + duration + HOUR), flight.altitude);
+    const read = await loadForecast(places, new Date(first), new Date(first + PERIOD * HOUR + duration + HOUR), getTopAltitude(flight));
     return Array.from({ length: PERIOD }, (_, i) => {
         const start = new Date(first + i * HOUR);
         const arrival = new Date(start.getTime() + duration);
@@ -145,7 +153,7 @@ export function createDepartureCard() {
  * @returns {{ time: Date, distance: number, reason: string }|null} null if returning is possible from the whole route
  */
 export function computeReturn(flight = app.flight, plan = computePlan(flight)) {
-    const { tas } = getCruise(getAircraft(flight), flight.altitude);
+    const { tas } = getCruise(getAircraft(flight), getTopAltitude(flight));
     if (!plan.minutes || !tas || plan.distance < 1) return undefined;
     const start = Date.parse(flight.times.takeoff || flight.offBlock);
     const { dusk } = sunTimes(new Date(start), flight.route[0]);

@@ -33,7 +33,7 @@ import { findUnknownLeg, getCycle, mergeSpaces, parseDistances, parsePoints, par
 import { parseDabs, parseNotams, toAirspace } from './../flight/notam.js';
 import { distanceToLine, findObstacle, loadObstacles } from './../flight/obstacles.js';
 import { addAirspace, Lines, Solids, triangulate } from './../flight/mesh.js';
-import { chooseRunway, getClimb, getCruise, getGlideRing, getLimits, getPlannedAltitude, getPointOfReturn, rateApproach } from './../flight/performance.js';
+import { chooseRunway, getClimb, getCruise, getAltitudes, getGlideRing, getLegAltitudes, getLevels, getPlannedAltitude, setOneAltitude, getPointOfReturn, rateApproach } from './../flight/performance.js';
 import { detectPhase } from './../flight/phases.js';
 import { toForeFlight, toKml, parseRouteFile, parseRouteLink, simplify, toFpl, toGpx, toRouteLink } from './../flight/routes.js';
 import { checkRevalidation, computeCost, parseDate, parseLogbook, parseMinutes } from './../flight/statistics.js';
@@ -391,18 +391,31 @@ test('KML and Morse code', () => {
     ok(lines[1].textContent.includes('8,47,1000'), 'altitude in meters');
 });
 
-test('altitude limits of waypoints', () => {
-    const route = [ZURICH, { lng: 8.1, lat: 47.2, name: 'A', maxAltitude: 3000 }, { lng: 7.9, lat: 47.1, name: 'B' }, BERN];
-    const limits = getLimits(route);
-    equal(limits.map(l => [l.min, l.max]), [[null, 3000]], 'only the waypoints between with an altitude');
-    const at = (flown, list = limits) => getPlannedAltitude(null, 5500, { from: 1400, to: 1700, flown, left: 54 - flown, limits: list });
-    near(at(limits[0].d), 3000, 1, 'at the waypoint');
-    near(at(limits[0].d - 5), 4500, 1, 'descends before it');
-    near(at(limits[0].d + 9), 5500, 1, 'climbs again');
-    const higher = [{ d: 27, min: 7000, max: null }];
-    near(at(27, higher), 7000, 1, 'minimum above the cruising altitude');
-    near(at(17, higher), 5500, 1, 'before the climb');
-    near(at(2, [{ d: 2, min: 7000, max: null }]), 2000, 1, 'never faster than the aircraft climbs');
+test('an altitude for each waypoint', () => {
+    // 300 ft per NM up and down without numbers of the aircraft
+    const at = (levels, flown) => getPlannedAltitude(null, levels, { from: 1400, to: 1700, flown, left: 100 - flown });
+    const levels = [{ d: 20, altitude: 4500 }, { d: 40, altitude: 7500 }, { d: 60, altitude: 5000 }, { d: 100, altitude: 6000, isLast: true }];
+    near(at(levels, 5), 2900, 1, 'climb after the departure');
+    near(at(levels, 20), 4500, 1, 'at the first point');
+    near(at(levels, 25), 6000, 1, 'climbs as soon as the point is passed');
+    near(at(levels, 40), 7500, 1, 'at the second point');
+    near(at(levels, 50), 7500, 1, 'stays high');
+    near(at(levels, 55), 6500, 1, 'and descends just in time');
+    near(at(levels, 60), 5000, 1, 'at the third point');
+    near(at(levels, 70), 6000, 1, 'altitude before the descent');
+    near(at(levels, 97), 2700, 1, 'arrives like without points');
+    near(at([{ d: 5, altitude: 9500 }, { d: 50, altitude: 3000 }], 5), 2900, 1, 'never faster than the aircraft climbs');
+    near(at([{ d: 5, altitude: 9500 }, { d: 50, altitude: 3000 }], 50), 3000, 1, 'and no climb to an altitude that was missed');
+    near(at([{ d: 40, altitude: 9500 }, { d: 45, altitude: 3000 }, { d: 90, altitude: 3000 }], 45), 8000, 1, 'too short for the descent');
+    near(at([{ d: 40, altitude: 9500 }, { d: 45, altitude: 3000 }, { d: 90, altitude: 3000 }], 65), 3000, 1, 'which goes on behind it');
+    near(at([{ d: 40, altitude: 7500 }, { d: 100, altitude: 4500, isLast: true }], 50), 4500, 1, 'the last leg descends first');
+
+    const flight = { altitude: 5500, route: [ZURICH, { lng: 8.1, lat: 47.2, name: 'A', altitude: 7500 }, { lng: 7.9, lat: 47.1, name: 'B', maxAltitude: 4000 }, { ...BERN, fieldId: 'x' }] };
+    equal(getAltitudes(flight), [null, 7500, 4000, 5500], 'own, limited and usual altitude');
+    equal(getLegAltitudes(flight), [7500, 7500, 5500], 'altitude of the legs');
+    ok(getLevels(flight).at(-1).isLast && !getLevels(flight)[0].isLast, 'the airfield at the end');
+    const same = { ...flight, ...setOneAltitude(flight, 6500) };
+    equal(getAltitudes(same), [null, 6500, 6500, 6500], 'one altitude for all');
 });
 
 test('magnetic variation', () => {

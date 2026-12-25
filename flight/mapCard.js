@@ -8,7 +8,7 @@ import { canBeInactive, isInactive, isInDabs, setInactive } from './activity.js'
 import { addToRoute, app, getAircraft, getLabel, setRoute, toWaypoint, updateFlight } from './context.js';
 import { flyDirect } from './fly.js';
 import { bearing, distance, formatDirection, formatDuration, formatIcaoPosition } from './nav.js';
-import { getCruise } from './performance.js';
+import { getCruise, getTopAltitude } from './performance.js';
 import { suggestCharts } from './phases.js';
 import { openForecast } from './placeForecast.js';
 import { describePoint, createNoteForm, findCircuit, loadWebcams, openOwnPoint, ownToWaypoint, pointToWaypoint, showCircuit } from './places.js';
@@ -26,7 +26,7 @@ export function closeMapCard() {
 
 // Distance, direction and time without wind from the point where measuring has begun
 function describeMeasured(position) {
-    const { tas } = getCruise(getAircraft(), app.flight?.altitude ?? 5500);
+    const { tas } = getCruise(getAircraft(), app.flight ? getTopAltitude(app.flight) : 5500);
     const d = distance(measured, position);
     return `${format('distance', d)}, ${formatDirection(bearing(measured, position))}°T${tas ? `, ${formatDuration((d / tas) * 60)} without wind` : ''} from ${measured.name}`;
 }

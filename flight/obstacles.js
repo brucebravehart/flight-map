@@ -82,11 +82,11 @@ export function findObstacle(samples) {
 /**
  * Obstacles near the route that reach close to the planned altitude. "top" includes the ground.
  */
-export function findOnRoute(route, altitude) {
+export function findOnRoute(route, at) {
     if (!data || route.length < 2) return [];
     const found = new Map();
     for (const s of samplePath(route, 0.5)) {
-        for (const o of around(s)) if (!found.has(o) && o[2] + 500 > altitude && distanceToLine(s, o[3]) < 0.5) found.set(o, { kind: o[0], height: o[1], top: o[2], d: s.d, at: o[3][0] });
+        for (const o of around(s)) if (!found.has(o) && o[2] + 500 > at(s.d) && distanceToLine(s, o[3]) < 0.5) found.set(o, { kind: o[0], height: o[1], top: o[2], d: s.d, at: o[3][0] });
     }
     return [...found.values()].sort((a, b) => a.d - b.d);
 }

@@ -6,7 +6,7 @@ import { createInactiveTest } from './activity.js';
 import { findCrossings, formatLimits } from './airspaces.js';
 import { describeNavaid, longestRunway } from './airfields.js';
 import { computePlan, describeUnknownAirspaces, getAltitudeProfile, getProfileKey, getRouteKey, getVariation, getWindKey } from './calculations.js';
-import { createAltitudeCard, createReturnCard } from './advice.js';
+import { createAltitudeCard, createReturnCard, useOneAltitude } from './advice.js';
 import {
     addToRoute, app, createFlight, deleteFlight, emitData, events, getAircraft, getField, getLabel, getRouteName, setRoute, toWaypoint, updateFlight
 } from './context.js';
@@ -23,12 +23,14 @@ import { createSideViewCard, findLeastClearance } from './sideView.js';
 import { createReadyCard } from './prepare.js';
 import { createReminderCard } from './reminders.js';
 import { createTasksCard } from './tasks.js';
+import { getAltitudes, getLegAltitudes } from './performance.js';
 import { changeRoute, offerUndo } from './undo.js';
 import { getProfile } from './terrain.js';
 import { t } from './../translate.js';
 import { format, formatNumber, toUnit, unitField, unitOf } from './../units.js';
 import { fetchForecast, formatWind } from './weather.js';
 
+const $ = (id) => document.getElementById(id);
 const DOUBLE_TAP = 600; // ms
 let lastRemoved = 0;
 
@@ -42,7 +44,8 @@ export function renderRouteEditor(root, signal) {
     const data = h('div');
     const route = h('div', { class: 'card' });
     const summary = h('div');
-    root.append(data, route, summary, createRoutesCard());
+    const picture = h('div', { class: 'stack' });
+    root.append(data, route, summary, picture, createRoutesCard());
     const refresh = () => {
         renderRoute(route);
         const plan = computePlan();
@@ -51,6 +54,13 @@ export function renderRouteEditor(root, signal) {
             h('div', { class: 'value-row' }, h('span', {}, 'Distance'), h('b', {}, format('distance', plan.distance))),
             plan.minutes && h('div', { class: 'value-row' }, h('span', {}, 'Time'), h('b', {}, formatDuration(plan.minutes))))] : []));
         loadWinds();
+        showProfile();
+        loadProfile(() => !signal.aborted && showProfile());
+    };
+    // What the altitudes mean, while they are set. The split view shows the same, but larger.
+    const showProfile = () => {
+        const isShown = app.flight.route.length > 1 && distance(app.flight.route[0], app.flight.route[1]) > 0.1 && $('split-panel').hidden;
+        picture.replaceChildren(...(isShown ? [createSideViewCard(profile.samples, { width: 340, height: 230 })] : []));
     };
     const refreshData = () => {
         data.replaceChildren(...(app.fields.isEmpty ? [createDataCard()] : []));
@@ -59,6 +69,7 @@ export function renderRouteEditor(root, signal) {
     refreshData();
     events.addEventListener('flight', refresh, { signal });
     events.addEventListener('data', refreshData, { signal });
+    events.addEventListener('split', showProfile, { signal });
 }
 
 /**
@@ -77,12 +88,7 @@ export function renderPlan(root, signal) {
         const isSet = wind.dir != null && wind.speed != null;
         if (isSet || flight.manualWind) updateFlight({ manualWind: isSet ? { ...wind } : null });
     };
-    const altitude = unitField('Altitude', 'altitude', flight.altitude, (v) => {
-        if (v) return updateFlight({ altitude: v });
-        // Without a new one the old one stays, also on the screen
-        const input = altitude.querySelector('input');
-        if (!input.value) input.value = Number(formatNumber('altitude', flight.altitude));
-    }, { step: unitOf('altitude') === 'm' ? 50 : 100, min: 100, max: unitOf('altitude') === 'm' ? 6000 : 20000, 'data-place': 'altitude' });
+    const altitudes = h('span', { class: 'grow' });
     const start = h('p', { class: 'secondary-text small wide' });
     const offBlock = field('Departure, off-block (UTC)', flight.offBlock.slice(0, 16), (value) => {
         if (value) updateFlight({ offBlock: new Date(`${value}Z`).toISOString() });
@@ -109,7 +115,7 @@ export function renderPlan(root, signal) {
                     });
                 }))
                 : h('a', { class: 'btn primary', href: './settings/aircraft/?new', 'data-place': 'aircraft' }, 'Add your aircraft'),
-            altitude,
+            h('div', { class: 'wide row', 'data-place': 'altitude' }, altitudes, button('Change', { onClick: () => app.showStage('plan', true) })),
             alternate,
             h('details', { class: 'wide' },
                 h('summary', {}, 'Wind and variation'),
@@ -137,6 +143,7 @@ export function renderPlan(root, signal) {
     const refresh = () => {
         renderAlternate(alternate);
         start.textContent = t(describeStart(flight));
+        altitudes.replaceChildren(h('b', {}, 'Altitudes'), h('small', { class: 'secondary-text altitude-list' }, describeAltitudes(flight)));
         variation.textContent = describeVariation(flight);
         picture.replaceChildren(...(getAircraft() ? [createAircraftPicture(getAircraft())] : []));
         renderResults(results);
@@ -147,6 +154,11 @@ export function renderPlan(root, signal) {
     refresh();
     events.addEventListener('flight', refresh, { signal });
     events.addEventListener('data', refresh, { signal });
+}
+
+function describeAltitudes(flight) {
+    const altitudes = getAltitudes(flight);
+    return flight.route.length > 1 ? flight.route.slice(1).map((w, i) => `${getLabel(w)} ${format('altitude', altitudes[i + 1])}`).join(', ') : 'Needs a route.';
 }
 
 // All times are in UTC, but the pilot lives by the clock on the wall
@@ -172,7 +184,7 @@ async function planNextLeg() {
     const plan = computePlan();
     const start = (plan.arrival ? plan.arrival.getTime() : Date.parse(flight.offBlock) + 3600000) + 45 * 60000;
     const next = {
-        ...createFlight(), offBlock: new Date(Math.ceil(start / 900000) * 900000).toISOString(), aircraftId: flight.aircraftId, altitude: flight.altitude, variation: flight.variation,
+        ...createFlight(), offBlock: new Date(Math.ceil(start / 900000) * 900000).toISOString(), aircraftId: flight.aircraftId, altitude: getAltitudes(flight).at(-1), variation: flight.variation,
         route: [structuredClone(flight.route.at(-1))], loads: { ...flight.loads }, persons: flight.persons, previous: flight.id, expectedFuel: plan.fuel?.atLanding ?? null
     };
     await updateFlight({}, next);
@@ -229,13 +241,15 @@ function renderRoute(root) {
                 if (Date.now() - lastRemoved < DOUBLE_TAP) return;
                 lastRemoved = Date.now();
                 changeRoute(() => setRoute(route.toSpliced(i, 1)), `${getLabel(waypoint)} removed`);
-            } })
+            } }),
+        i > 0 && createAltitudeRow(waypoint, i)
     ));
     const list = h('ol', { class: 'route-list' }, rows);
     const isLocal = route.length === 2 && distance(route[0], route[1]) < 0.1;
     const local = route.length === 1 ? h('div', { class: 'button-row local' }, button('Only around this airfield', { onClick: () => setRoute([route[0], route[0]]) }))
         : isLocal && h('div', { class: 'local' }, field('Time in the air', app.flight.localMinutes, v => updateFlight({ localMinutes: v || null }), { type: 'number', unit: 'min', step: 1, max: 600 }));
     const tools = route.length > 1 && h('div', { class: 'button-row' },
+        route.length > 2 && button('One altitude for all', { onClick: openOneAltitude }),
         button('Reverse', { onClick: () => changeRoute(() => setRoute(route.toReversed())) }),
         button('Show on map', { onClick: () => app.map.showPoints(route) }),
         h('p', { class: 'small secondary-text' }, 'On the map, hold a point or the line for a moment, then move it.'));
@@ -246,8 +260,58 @@ function renderRoute(root) {
         || ['Add places on the way if you like, or continue below.', 'Airfield, place or coordinates'];
     lead.replaceChildren(t(question));
     search.querySelector('input').placeholder = t(placeholder);
+    // The field or button in use is a new one now
+    const { key } = root.contains(document.activeElement) ? document.activeElement.dataset : {};
     root.querySelectorAll('.route-list, .button-row, .local').forEach(e => e.remove());
     root.append(...[list, local, tools].filter(Boolean));
+    if (key) root.querySelector(`[data-key="${key}"]`)?.focus({ preventScroll: true });
+}
+
+// The altitude at which this point is passed. For the airfield at the end the one before the descent.
+function createAltitudeRow(waypoint, index) {
+    const { flight } = app;
+    const isMetric = unitOf('altitude') === 'm';
+    const value = getAltitudes(flight)[index];
+    const set = (feet) => {
+        const { minAltitude, maxAltitude, ...rest } = waypoint;
+        updateFlight({ route: flight.route.with(index, { ...rest, altitude: feet }) }, flight);
+    };
+    // To the next full step
+    const change = (direction, label) => {
+        const step = isMetric ? 100 : 500;
+        const shown = Math.round(toUnit('altitude', value));
+        const next = direction > 0 ? (Math.floor(shown / step) + 1) * step : (Math.ceil(shown / step) - 1) * step;
+        const element = button(label, { className: 'quiet', iconName: direction > 0 ? 'plus' : 'minus', iconOnly: true, onClick: () => set(next / toUnit('altitude', 1)) });
+        element.disabled = next < step || next > (isMetric ? 6000 : 20000);
+        element.dataset.key = `${direction}-${index}`;
+        return element;
+    };
+    const input = unitField('Altitude', 'altitude', value, (v) => {
+        // After the focus has moved on, the list is built again. Without a new value the old one stays.
+        setTimeout(() => { if (v) set(v); else if (!input.querySelector('input').value) updateFlight({}, flight); });
+    }, { step: isMetric ? 50 : 100, min: 100, max: isMetric ? 6000 : 20000, 'data-key': `altitude-${index}`, 'aria-label': `Altitude at ${getLabel(waypoint)}` });
+    const isEnd = index === flight.route.length - 1 && waypoint.fieldId;
+    // Too close to the departure for the climb, or to the destination for the descent
+    const { at, levels } = getAltitudeProfile(flight);
+    const planned = isEnd ? value : at(levels[index - 1].d);
+    const note = Math.abs(planned - value) > 50 && h('small', { class: 'caution-text' }, `Not possible, about ${format('altitude', planned, { step: 100 })}`);
+    return h('div', { class: 'altitude-row' }, h('span', { class: 'grow secondary-text' }, h('span', {}, isEnd ? 'Until the descent' : 'Altitude here', ` (${unitOf('altitude')})`), note),
+        change(-1, `Lower at ${getLabel(waypoint)}`), input, change(1, `Higher at ${getLabel(waypoint)}`));
+}
+
+function openOneAltitude() {
+    const isMetric = unitOf('altitude') === 'm';
+    let altitude = Math.max(...getAltitudes(app.flight).slice(1));
+    const dialog = h('dialog', { class: 'confirm' }, h('h2', {}, 'One altitude for all'),
+        unitField('Altitude', 'altitude', altitude, (v) => { altitude = v; }, { step: isMetric ? 50 : 100, min: 100, max: isMetric ? 6000 : 20000 }),
+        h('div', { class: 'button-row' }, button('Cancel', { onClick: () => dialog.close() }), button('Use', { className: 'primary', onClick: () => {
+                if (!altitude || dialog.querySelector('.field-error')) return;
+                dialog.close();
+                useOneAltitude(altitude);
+            } })));
+    dialog.addEventListener('close', () => dialog.remove());
+    document.body.append(dialog);
+    dialog.showModal();
 }
 
 function describeWaypoint({ name, lng, lat }) {
@@ -263,25 +327,17 @@ function createInformationLines(from, to) {
 }
 
 export const describeDetails = (w) => [
-    w.frequency && w.frequency.toFixed(3), w.minAltitude != null && `at least ${format('altitude', w.minAltitude)}`,
-    w.maxAltitude != null && `at most ${format('altitude', w.maxAltitude)}`, w.remark
+    w.frequency && w.frequency.toFixed(3), w.remark
 ].filter(Boolean).join(', ');
 
-// Own name, remark, frequency and altitude limits of a waypoint
+// Own name, remark and frequency of a waypoint
 function openWaypoint(index) {
     const { flight } = app;
     const waypoint = flight.route[index];
-    const { label, remark, frequency, minAltitude, maxAltitude, ...base } = waypoint;
-    const change = { label, remark, frequency, minAltitude, maxAltitude };
-    const isBetween = index > 0 && index < flight.route.length - 1;
-    const step = unitOf('altitude') === 'm' ? 50 : 100;
-    const error = h('p', { class: 'error-text', role: 'alert' });
+    const { label, remark, frequency, ...base } = waypoint;
+    const change = { label, remark, frequency };
     const save = () => {
         if (dialog.querySelector('.field-error')) return;
-        if (change.minAltitude != null && change.maxAltitude != null && change.minAltitude > change.maxAltitude) {
-            error.textContent = 'The minimum is above the maximum.';
-            return;
-        }
         dialog.close();
         const kept = Object.fromEntries(Object.entries(change).filter(([, v]) => v !== undefined && v !== null && v !== ''));
         updateFlight({ route: flight.route.with(index, { ...base, ...kept }) }, flight);
@@ -290,11 +346,8 @@ function openWaypoint(index) {
         h('h2', {}, getLabel(waypoint)),
         h('div', { class: 'fields' },
             field('Own name', label, (v) => { change.label = v.trim(); }, { maxLength: 24, placeholder: waypoint.name }),
-            field('Frequency', frequency, (v) => { change.frequency = v; }, { type: 'number', unit: 'MHz', min: 108, max: 137 }),
-            isBetween && unitField('Minimum altitude', 'altitude', minAltitude, (v) => { change.minAltitude = v; }, { step }),
-            isBetween && unitField('Maximum altitude', 'altitude', maxAltitude, (v) => { change.maxAltitude = v; }, { step })),
+            field('Frequency', frequency, (v) => { change.frequency = v; }, { type: 'number', unit: 'MHz', min: 108, max: 137 })),
         field('Remark', remark, (v) => { change.remark = v.trim(); }, { maxLength: 200 }),
-        isBetween && h('p', { class: 'small secondary-text' }, 'Climb and descent are planned so that these altitudes fit.'), error,
         h('div', { class: 'button-row' }, button('Cancel', { onClick: () => dialog.close() }), button('Save', { className: 'primary', onClick: save })));
     dialog.addEventListener('close', () => dialog.remove());
     document.body.append(dialog);
@@ -382,8 +435,9 @@ async function loadWinds() {
     loadWinds.pending = key;
     try {
         const start = Date.parse(flight.offBlock);
+        const altitudes = getLegAltitudes(flight);
         const points = flight.route.slice(1).map((to, i) => ({
-            lng: (flight.route[i].lng + to.lng) / 2, lat: (flight.route[i].lat + to.lat) / 2, time: new Date(start + 1800000)
+            lng: (flight.route[i].lng + to.lng) / 2, lat: (flight.route[i].lat + to.lat) / 2, altitude: altitudes[i], time: new Date(start + 1800000)
         }));
         const forecasts = await fetchForecast(points, flight.altitude);
         const winds = forecasts.map(f => f?.wind || null);
@@ -470,13 +524,14 @@ export function toNavLogCsv(plan, flight = app.flight) {
 }
 
 function createNavLog(plan) {
+    const altitudes = getAltitudes(app.flight);
     const cell = (text) => h('td', {}, text);
     return h('div', { class: 'card nav-log' },
         h('h3', {}, 'Legs'),
         h('table', {},
             h('thead', {}, h('tr', {}, ['To', 'MH', unitOf('distance'), `GS ${unitOf('speed')}`, 'Time', 'ETA'].map(t => h('th', { scope: 'col' }, t)))),
-            h('tbody', {}, plan.legs.map(leg => h('tr', {},
-                h('th', { scope: 'row' }, getLabel(leg.to), describeDetails(leg.to) && h('small', { class: 'leg-details' }, describeDetails(leg.to)),
+            h('tbody', {}, plan.legs.map((leg, i) => h('tr', {},
+                h('th', { scope: 'row' }, getLabel(leg.to), h('small', { class: 'leg-details' }, [format('altitude', altitudes[i + 1]), describeDetails(leg.to)].filter(Boolean).join(', ')),
                     leg.information?.length > 0 && h('small', { class: 'leg-details information' }, describeInformation(leg.information))),
                 cell(`${formatDirection(leg.magneticHeading)}°`), cell(formatNumber('distance', leg.distance)),
                 cell(formatNumber('speed', leg.groundSpeed)), cell(formatDuration(leg.minutes)), cell(formatClock(leg.eta)))))),
@@ -484,8 +539,7 @@ function createNavLog(plan) {
 }
 
 function createObstacleCard() {
-    const { route, altitude } = app.flight;
-    const found = findOnRoute(route, altitude);
+    const found = findOnRoute(app.flight.route, getAltitudeProfile(app.flight).at);
     if (!found.length) return '';
     return h('div', { class: 'card' }, h('h3', {}, 'Obstacles near your altitude'),
         h('ul', { class: 'plain-list' }, found.slice(0, 12).map(o => h('li', {}, h('b', {}, `${OBSTACLE_NAMES[o.kind]}, top ${format('altitude', o.top)}`), h('span', { class: 'secondary-text' }, `After ${format('distance', o.d)}, ${format('altitude', o.height)} above ground`)))),

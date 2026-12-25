@@ -5,8 +5,8 @@
 //
 // Flight record:
 // { id, status: 'planned'|'flying'|'done', stage: the stage reached while planned, closed: true after the debriefing, created,
-//   offBlock: ISO time, aircraftId, altitude (ft), variation (deg, east positive)|null for the one of the place,
-//   route: [{ name, lng, lat, fieldId?, label?, remark?, frequency? (MHz), minAltitude?, maxAltitude? (ft) }], localMinutes: time in the air if it starts and ends at the same place, alternate: waypoint|null,
+//   offBlock: ISO time, aircraftId, altitude (ft, for the waypoints without their own), variation (deg, east positive)|null for the one of the place,
+//   route: [{ name, lng, lat, fieldId?, label?, remark?, frequency? (MHz), altitude? (ft) }], localMinutes: time in the air if it starts and ends at the same place, alternate: waypoint|null,
 //   manualWind: { dir, speed }|null, legWinds: { key, winds, loaded }, highestGround: { key, value (ft) }, fuelOnBoard (l),
 //   loads: { station index: kg }, persons, surface and runwayEnds: { departure, destination }, briefing, checks: { name: ISO time }, accepted: { point: ISO time },
 //   checklists: { list index: [item index] }, activeLeg, direct: { from, to }|null,
@@ -175,19 +175,26 @@ export function setRoute(route, activeLeg = 1) {
     return updateFlight({ route, activeLeg, direct: null });
 }
 
+// A new point on the way is flown at the altitude of the points around it
+export function takeAltitude(waypoint, route, index) {
+    const altitude = route[index]?.altitude ?? (index > 1 ? route[index - 1].altitude : undefined);
+    if (altitude !== undefined) waypoint.altitude ??= altitude;
+    return waypoint;
+}
+
 // Airfields become the new destination, other points go where they cause the smallest detour
 export function addToRoute(waypoint, distance) {
     const { route, status } = app.flight;
     // In flight, the legs behind the aircraft don't change
     const next = status === 'flying' ? app.flight.activeLeg : 1;
     const hasDestination = route.length > 1 && route.at(-1).fieldId;
-    if (waypoint.fieldId || !hasDestination) return setRoute([...route, waypoint], next);
+    if (waypoint.fieldId || !hasDestination) return setRoute([...route, takeAltitude({ ...waypoint }, route, route.length)], next);
     let best = { index: next, detour: Infinity };
     for (let i = next; i < route.length; i++) {
         const detour = distance(route[i - 1], waypoint) + distance(waypoint, route[i]) - distance(route[i - 1], route[i]);
         if (detour < best.detour) best = { index: i, detour };
     }
-    return setRoute(route.toSpliced(best.index, 0, waypoint), next);
+    return setRoute(route.toSpliced(best.index, 0, takeAltitude({ ...waypoint }, route, best.index)), next);
 }
 
 export const toWaypoint = (record) => ({
